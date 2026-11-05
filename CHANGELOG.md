@@ -8,6 +8,46 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Outbound webhooks: school leaders can register URLs
+  (`GET/POST/DELETE /api/webhooks`) that receive a signed JSON event
+  (`X-Solvanta-Signature: sha256=HMAC(secret, body)`) when a student is
+  registered, a payment recorded or a gate event logged. Delivery is async,
+  best-effort with retries, and never affects the triggering request; the
+  signing secret is shown once and never returned again.
+
+- Student health records: an optional emergency medical record per pupil (blood
+  group, allergies, conditions, medications, immunizations, notes), carried on
+  the student model/API (migration adds a `health` JSONB column) and shown as a
+  "Health & emergency" section on the student profile — visible to staff and the
+  child's own family, with allergies highlighted. (An in-app editor form for it
+  is a small follow-up; the data is settable via the student API today.)
+
+- Remote push notifications (infrastructure): an `internal/push` provider
+  (Firebase Cloud Messaging via `FCM_SERVER_KEY`, log-only until set), device
+  token registration (`POST /api/push/register`), and fan-out — every in-app
+  notification now also pushes to that user's registered devices (best-effort).
+  Ships working with no keys; add `FCM_SERVER_KEY` and the client's Firebase
+  config to light it up.
+- CD: a `deploy` workflow builds and publishes the backend container image to
+  GHCR on every push to `main` and every version tag (authenticates with the
+  built-in token — no external credentials), ready to pull and run.
+
+- Super admins can move every tenant from one plan to another in one step, with
+  a dry-run count first: `GET /api/plans/:id/move?fromPlanId=…` and
+  `POST /api/plans/:id/move`.
+- `docs/OPERATIONS.md`: backup/restore runbook (per-schema `pg_dump`, retention,
+  PITR), the offline sync & conflict strategy (idempotent client ids,
+  last-writer-wins on mutable rows, server-enforced protected transitions), and
+  observability/security-ops notes.
+
+- Transactional email channel (`internal/email`, env-configured SMTP, log-only
+  until set — mirrors the SMS design) and self-service password reset:
+  `POST /auth/password/forgot` emails a short-lived, one-time reset code (always
+  answering the same way, so it never reveals whether an address is registered),
+  and `POST /auth/password/reset` exchanges the code plus a new password. A
+  "Forgot password?" link on the login screen drives the flow. The reset token
+  is accepted only by the reset endpoint, never as a session.
+
 - Tamper-evident audit log: every entry is hash-chained to the previous one, so
   altering or dropping any entry breaks the chain. `GET /api/audit/verify`
   recomputes it and reports whether it is intact (and the first broken index).

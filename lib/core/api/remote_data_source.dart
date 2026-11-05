@@ -144,6 +144,27 @@ class RemoteDataSource {
     );
   }
 
+  /// Registers this device's push token so remote notifications reach it.
+  /// Call this once the app obtains a token from the messaging SDK. (Acquiring
+  /// the token needs the project's Firebase config; the server side is ready.)
+  Future<void> registerPushToken(String token, {String platform = ''}) async {
+    await client.request('POST', '/api/push/register',
+        body: {'token': token, 'platform': platform}, offlineQueue: false);
+  }
+
+  /// Requests a password-reset email. Always succeeds server-side (it never
+  /// reveals whether the address is registered).
+  Future<void> forgotPassword(String email) async {
+    await client.request('POST', '/auth/password/forgot',
+        body: {'email': email}, offlineQueue: false);
+  }
+
+  /// Sets a new password using the code from the reset email.
+  Future<void> resetPassword(String token, String newPassword) async {
+    await client.request('POST', '/auth/password/reset',
+        body: {'token': token, 'newPassword': newPassword}, offlineQueue: false);
+  }
+
   /// Whether two-factor is on for the signed-in user.
   Future<bool> mfaEnabled() async {
     final res = await client.get('/auth/me') as JsonMap;

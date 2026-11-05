@@ -20,8 +20,10 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"solvanta/backend/internal/domain"
+	"solvanta/backend/internal/email"
 	"solvanta/backend/internal/metrics"
 	"solvanta/backend/internal/ocr"
+	"solvanta/backend/internal/push"
 	"solvanta/backend/internal/sms"
 	"solvanta/backend/internal/store"
 )
@@ -40,6 +42,12 @@ type Server struct {
 	// sms texts parents; smsJobs feeds the background sender.
 	sms     sms.Sender
 	smsJobs chan smsJob
+
+	// email sends transactional mail (password resets).
+	email email.Sender
+
+	// push delivers remote notifications to registered devices.
+	push push.Sender
 
 	// ocrs routes a page to Mathpix, Cloud Vision, or the mock. It is built
 	// once at startup from the environment: absent credentials are the normal
@@ -86,9 +94,19 @@ func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
 	if sender == nil {
 		sender = sms.FromEnv()
 	}
+	mailer := cfg.Email
+	if mailer == nil {
+		mailer = email.FromEnv()
+	}
+	pusher := cfg.Push
+	if pusher == nil {
+		pusher = push.FromEnv()
+	}
 	srv := &Server{
 		tenants:  t,
 		sms:      sender,
+		email:    mailer,
+		push:     pusher,
 		cfg:      cfg,
 		secret:   []byte(cfg.Secret),
 		ocrs:     ocr.NewRouter(ocr.FromEnv()),
@@ -130,12 +148,28 @@ func (s *Server) signMFAChallenge(u domain.User) string {
 	return s.signClaims(u, 5*time.Minute, true)
 }
 
+// signReset issues a short-lived token emailed for a password reset; only
+// /auth/password/reset accepts it.
+func (s *Server) signReset(u domain.User) string {
+	now := time.Now()
+	claims, _ := json.Marshal(tokenClaims{
+		Sub: u.ID, Sch: u.SchoolID, Exp: now.Add(30 * time.Minute).Unix(),
+		Iat: now.Unix(), Jti: randomHex(16), Reset: true,
+	})
+	return s.signBytes(claims)
+}
+
 func (s *Server) signClaims(u domain.User, ttl time.Duration, mfa bool) string {
 	now := time.Now()
 	claims, _ := json.Marshal(tokenClaims{
 		Sub: u.ID, Sch: u.SchoolID, Exp: now.Add(ttl).Unix(), Iat: now.Unix(),
 		Jti: randomHex(16), Mfa: mfa,
 	})
+	return s.signBytes(claims)
+}
+
+// signBytes HMACs a claims payload into the "<b64claims>.<b64mac>" token form.
+func (s *Server) signBytes(claims []byte) string {
 	mac := hmac.New(sha256.New, s.secret)
 	mac.Write(claims)
 	return base64.RawURLEncoding.EncodeToString(claims) + "." +
@@ -246,9 +280,14 @@ func (s *Server) requireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		// A challenge token only unlocks /auth/mfa/verify, never the API.
+		// Challenge/reset tokens unlock only their one endpoint, never the API.
 		if tc.Mfa {
 			fail(c, http.StatusUnauthorized, "Complete two-factor sign-in first")
+			c.Abort()
+			return
+		}
+		if tc.Reset {
+			fail(c, http.StatusUnauthorized, "This link is for resetting your password only")
 			c.Abort()
 			return
 		}
@@ -523,6 +562,9 @@ func (s *Server) Router() *gin.Engine {
 		auth.POST("/mfa/enable", s.requireAuth(), s.mfaEnable)
 		auth.POST("/mfa/disable", s.requireAuth(), s.mfaDisable)
 		auth.POST("/mfa/verify", s.loginRateLimit(), s.mfaVerify)
+		// Self-service password reset (public; the token arrives by email).
+		auth.POST("/password/forgot", s.loginRateLimit(), s.forgotPassword)
+		auth.POST("/password/reset", s.loginRateLimit(), s.selfResetPassword)
 		auth.POST("/logout", s.requireAuth(), s.logout)
 		auth.GET("/me", s.requireAuth(), func(c *gin.Context) {
 			sendJSON(c, gin.H{"user": currentUser(c), "mfaEnabled": currentUser(c).MFAEnabled})
@@ -560,6 +602,9 @@ func (s *Server) Router() *gin.Engine {
 		plans.GET("", s.listPlans)
 		plans.POST("", s.createPlan)
 		plans.PUT("/:id", s.updatePlan)
+		// Move every tenant from one plan to another (with a dry-run count).
+		plans.GET("/:id/move", s.movePlanPreview)
+		plans.POST("/:id/move", s.movePlan)
 	}
 	api.POST("/subscriptions", requireRole(domain.RoleSuperAdmin), s.assignPlan)
 	// Any signed-in user can read their own billing status (Account badge/banner).
@@ -568,6 +613,18 @@ func (s *Server) Router() *gin.Engine {
 	// Data-subject rights: export a copy of your own data, or erase your account.
 	api.GET("/me/export", s.meExport)
 	api.DELETE("/me", s.meDelete)
+
+	// Register this device for remote push notifications.
+	api.POST("/push/register", s.registerPushToken)
+
+	// Outbound webhooks (school leaders): wire SOLVANTA into other systems.
+	webhooks := api.Group("/webhooks", s.schoolScope(),
+		requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher))
+	{
+		webhooks.GET("", s.listWebhooks)
+		webhooks.POST("", s.createWebhook)
+		webhooks.DELETE("/:id", s.deleteWebhook)
+	}
 
 	// Texts to parents (sms.go): what the school sends, and what went out.
 	leaders := requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher)
