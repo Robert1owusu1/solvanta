@@ -73,6 +73,40 @@ func (s *Server) canViewStudent(u domain.User, st domain.Student) bool {
 	return false
 }
 
+// canViewStudentDetail gates GET /api/students/:id — the pupil's full record,
+// which since student health data landed also carries blood group, allergies,
+// conditions and medications. It deliberately does not reuse canViewStudent's
+// "any staff may see anyone" rule: that stays right for the narrower
+// attendance, gate and analytics reads, but is too wide for a record that now
+// includes medical detail.
+//
+// The scope mirrors what listStudents already enforces:
+//   - leaders (superAdmin, schoolAdmin, headteacher) read everyone — the same
+//     oversight model draft finalization settled on;
+//   - a teacher reads their own class only;
+//   - a parent reads their own children, a pupil themselves;
+//   - staff read nothing here. Their duties are attendance, gate and
+//     announcements, served by the endpoints guarded by canViewStudent —
+//     medical data is not implied by "is staff". A narrower emergency-access
+//     need would be its own explicit feature, not a widening of this rule.
+func (s *Server) canViewStudentDetail(u domain.User, st domain.Student) bool {
+	switch u.Role {
+	case domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher:
+		return true
+	case domain.RoleTeacher:
+		return st.ClassID == u.ClassID
+	case domain.RoleParent:
+		for _, id := range u.StudentIDs {
+			if id == st.ID {
+				return true
+			}
+		}
+	case domain.RoleStudent:
+		return stringToStudentID(u.ID) == st.ID
+	}
+	return false
+}
+
 type studentRequest struct {
 	ID                string                `json:"id"`
 	FirstName         string                `json:"firstName"`
@@ -146,8 +180,8 @@ func (s *Server) studentDetail(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Student not found")
 		return
 	}
-	if !s.canViewStudent(currentUser(c), st) {
-		fail(c, http.StatusForbidden, "You may only view your own records")
+	if !s.canViewStudentDetail(currentUser(c), st) {
+		fail(c, http.StatusForbidden, "You may not view this student's record")
 		return
 	}
 	var parent *domain.User
