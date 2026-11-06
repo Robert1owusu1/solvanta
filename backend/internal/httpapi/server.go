@@ -1,0 +1,880 @@
+// Package httpapi exposes the SOLVANTA REST API (Gin). Endpoint groups mirror
+// the doc's feature sections; every response uses the same camelCase JSON
+// contracts as the Flutter client.
+package httpapi
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"reflect"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"solvanta/backend/internal/domain"
+	"solvanta/backend/internal/email"
+	"solvanta/backend/internal/metrics"
+	"solvanta/backend/internal/ocr"
+	"solvanta/backend/internal/push"
+	"solvanta/backend/internal/sms"
+	"solvanta/backend/internal/store"
+)
+
+// tokenTTL is how long a bearer token stays valid.
+const tokenTTL = 24 * time.Hour
+
+// Server bundles the schools' stores, signer, and session blacklist.
+type Server struct {
+	// tenants holds one store per school. Handlers never see it: they get
+	// the request's own school store from db(c).
+	tenants store.Tenants
+	cfg     Config
+	secret  []byte
+
+	// sms texts parents; smsJobs feeds the background sender.
+	sms     sms.Sender
+	smsJobs chan smsJob
+
+	// email sends transactional mail (password resets).
+	email email.Sender
+
+	// push delivers remote notifications to registered devices.
+	push push.Sender
+
+	// ocrs routes a page to Mathpix, Cloud Vision, or the mock. It is built
+	// once at startup from the environment: absent credentials are the normal
+	// state today and must leave the server answering, not failing to boot.
+	ocrs *ocr.Router
+
+	// platform holds the platform-wide billing data (mode switch, plans,
+	// subscriptions, usage) that lives in `public`, shared by every tenant.
+	platform store.Platform
+
+	// metrics collects request counts/latency for the /metrics endpoint.
+	metrics *metrics.Registry
+
+	sessionsMu sync.Mutex
+	// revoked maps a token's jti to the time it expires (when it can be
+	// dropped from the blacklist).
+	revoked map[string]time.Time
+}
+
+// NewServer builds the API server. When cfg.Secret is empty the server uses a
+// fresh random key (invalidating old tokens on restart); in Production that is
+// a boot error instead.
+func NewServer(s store.Store, cfg Config) (*Server, error) {
+	return NewTenantServer(store.SingleSchool(s), cfg)
+}
+
+// NewTenantServer builds the API server over every school's store.
+func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
+	for _, p := range cfg.TrustedProxies {
+		if net.ParseIP(p) == nil {
+			if _, _, err := net.ParseCIDR(p); err != nil {
+				return nil, fmt.Errorf("TRUSTED_PROXIES: %q is not an IP address or CIDR range", p)
+			}
+		}
+	}
+	if cfg.Secret == "" {
+		if cfg.Production {
+			return nil, errors.New("SECRET must be set in production (set SECRET env)")
+		}
+		// per-process random key: safer than a hardcoded default
+		cfg.Secret = randomSecret()
+	}
+	sender := cfg.SMS
+	if sender == nil {
+		sender = sms.FromEnv()
+	}
+	mailer := cfg.Email
+	if mailer == nil {
+		mailer = email.FromEnv()
+	}
+	pusher := cfg.Push
+	if pusher == nil {
+		pusher = push.FromEnv()
+	}
+	srv := &Server{
+		tenants:  t,
+		sms:      sender,
+		email:    mailer,
+		push:     pusher,
+		cfg:      cfg,
+		secret:   []byte(cfg.Secret),
+		ocrs:     ocr.NewRouter(ocr.FromEnv()),
+		platform: store.NewMemoryPlatform(time.Now().Format("2006-01-02 15:04")),
+		metrics:  metrics.New(),
+		revoked:  map[string]time.Time{},
+	}
+	if !cfg.SMSInline {
+		srv.smsJobs = make(chan smsJob, 1000)
+		go srv.smsWorker()
+	}
+	return srv, nil
+}
+
+// OCRStatus is the startup summary of which engine serves which route and
+// why. Printed once at boot so nobody has to guess whether a key took effect,
+// and so a deployment on the mock says so out loud instead of quietly
+// pretending to be a paid engine.
+// SMSStatus says which gateway texts parents, printed once at boot.
+func (s *Server) SMSStatus() string {
+	if s.sms.Name() == "log" {
+		return "SMS: log only — no texts are sent (set SMS_PROVIDER and its keys to send)"
+	}
+	return "SMS: sending through " + s.sms.Name()
+}
+
+func (s *Server) OCRStatus() string {
+	return s.ocrs.Status()
+}
+
+// sign issues a full session token for a user for the given ttl.
+func (s *Server) sign(u domain.User, ttl time.Duration) string {
+	return s.signClaims(u, ttl, false)
+}
+
+// signMFAChallenge issues a short-lived token that only /auth/mfa/verify
+// accepts — the user must still pass their one-time code to get a real session.
+func (s *Server) signMFAChallenge(u domain.User) string {
+	return s.signClaims(u, 5*time.Minute, true)
+}
+
+// signReset issues a short-lived token emailed for a password reset; only
+// /auth/password/reset accepts it.
+func (s *Server) signReset(u domain.User) string {
+	now := time.Now()
+	claims, _ := json.Marshal(tokenClaims{
+		Sub: u.ID, Sch: u.SchoolID, Exp: now.Add(30 * time.Minute).Unix(),
+		Iat: now.Unix(), Jti: randomHex(16), Reset: true,
+	})
+	return s.signBytes(claims)
+}
+
+func (s *Server) signClaims(u domain.User, ttl time.Duration, mfa bool) string {
+	now := time.Now()
+	claims, _ := json.Marshal(tokenClaims{
+		Sub: u.ID, Sch: u.SchoolID, Exp: now.Add(ttl).Unix(), Iat: now.Unix(),
+		Jti: randomHex(16), Mfa: mfa,
+	})
+	return s.signBytes(claims)
+}
+
+// signBytes HMACs a claims payload into the "<b64claims>.<b64mac>" token form.
+func (s *Server) signBytes(claims []byte) string {
+	mac := hmac.New(sha256.New, s.secret)
+	mac.Write(claims)
+	return base64.RawURLEncoding.EncodeToString(claims) + "." +
+		base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// parseToken validates a token and returns its claims, or zero values.
+func (s *Server) parseToken(token string) (tokenClaims, bool) {
+	parts := strings.SplitN(token, ".", 2)
+	if len(parts) != 2 {
+		return tokenClaims{}, false
+	}
+	claims, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil || base64.RawURLEncoding.EncodeToString(claims) != parts[0] {
+		return tokenClaims{}, false
+	}
+	want := hmac.New(sha256.New, s.secret)
+	want.Write(claims)
+	given, err := base64.RawURLEncoding.DecodeString(parts[1])
+	// Go's raw base64 decoder ignores the trailing bits a 32-byte HMAC does
+	// not use, so several distinct strings decode to the same signature: the
+	// final character of the signature may be any of four characters sharing
+	// one top nibble ("w", "x", "y", "z" all decode alike). Re-encoding and
+	// comparing rejects those twins. Without it a single session would
+	// authenticate under many different bearer strings, so any code that
+	// compares a token as text — denylists, audit records, caches — would see
+	// strings it never issued.
+	if err != nil || !hmac.Equal(given, want.Sum(nil)) ||
+		base64.RawURLEncoding.EncodeToString(given) != parts[1] {
+		return tokenClaims{}, false
+	}
+	var tc tokenClaims
+	if err := json.Unmarshal(claims, &tc); err != nil {
+		return tokenClaims{}, false
+	}
+	if tc.Sub == "" || tc.Jti == "" || tc.Exp < time.Now().Unix() {
+		return tokenClaims{}, false
+	}
+	return tc, true
+}
+
+// claimsFromRequest returns the claims of the bearer token on a request.
+func (s *Server) claimsFromRequest(c *gin.Context) (tokenClaims, bool) {
+	h := c.GetHeader("Authorization")
+	token := strings.TrimPrefix(h, "Bearer ")
+	return s.parseToken(token)
+}
+
+// revoke marks a jti invalid until its expiry.
+func (s *Server) revoke(jti string, exp time.Time) {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	if exp.IsZero() || exp.After(s.revoked[jti]) {
+		s.revoked[jti] = exp
+	}
+}
+
+func (s *Server) isRevoked(jti string) bool {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	exp, ok := s.revoked[jti]
+	if !ok {
+		return false
+	}
+	if exp.Before(time.Now()) {
+		delete(s.revoked, jti)
+		return false
+	}
+	return true
+}
+
+const ctxUserKey = "solvanta.user"
+
+// currentUser returns the authenticated user from the context.
+func currentUser(c *gin.Context) domain.User {
+	v, _ := c.Get(ctxUserKey)
+	u, _ := v.(domain.User)
+	return u
+}
+
+const ctxStoreKey = "solvanta.store"
+
+// db is the store of the school this request acts on — the caller's own, or
+// for the super admin the school ?schoolId= names (else the default one).
+// requireAuth sets it; every handler reads and writes through it, so one
+// school's request cannot reach another school's data.
+func (s *Server) db(c *gin.Context) store.Store {
+	return c.MustGet(ctxStoreKey).(store.Store)
+}
+
+// requireAuth binds the bearer token to the request context and rejects
+// revoked or malformed tokens.
+func (s *Server) requireAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		h := c.GetHeader("Authorization")
+		token := strings.TrimPrefix(h, "Bearer ")
+		if token == h {
+			token = ""
+		}
+		if token == "" {
+			fail(c, http.StatusUnauthorized, "Authorization required")
+			c.Abort()
+			return
+		}
+		tc, ok := s.parseToken(token)
+		if !ok || s.isRevoked(tc.Jti) {
+			fail(c, http.StatusUnauthorized, "Invalid or expired token")
+			c.Abort()
+			return
+		}
+		// Challenge/reset tokens unlock only their one endpoint, never the API.
+		if tc.Mfa {
+			fail(c, http.StatusUnauthorized, "Complete two-factor sign-in first")
+			c.Abort()
+			return
+		}
+		if tc.Reset {
+			fail(c, http.StatusUnauthorized, "This link is for resetting your password only")
+			c.Abort()
+			return
+		}
+		home, err := s.tenants.For(tc.Sch)
+		if err != nil {
+			fail(c, http.StatusUnauthorized, "Unknown school")
+			c.Abort()
+			return
+		}
+		u, ok := home.UserByID(tc.Sub)
+		if !ok || u.SchoolID != tc.Sch {
+			fail(c, http.StatusUnauthorized, "Unknown user")
+			c.Abort()
+			return
+		}
+		// A suspended school's staff and families are signed out everywhere
+		// at once; the platform's super admin can still reach it.
+		if !u.IsSuperAdmin() && s.tenants.Suspended(tc.Sch) {
+			fail(c, http.StatusForbidden, suspendedMessage)
+			c.Abort()
+			return
+		}
+		st := home
+		if id := c.Query("schoolId"); id != "" && u.IsSuperAdmin() {
+			if st, err = s.tenants.For(id); err != nil {
+				fail(c, http.StatusNotFound, "School not found")
+				c.Abort()
+				return
+			}
+		}
+		c.Set(ctxUserKey, u)
+		c.Set(ctxStoreKey, st)
+		c.Next()
+	}
+}
+
+// requireRole allows only users with one of the given roles. Every school
+// *management* gate lists domain.RoleSuperAdmin explicitly: the platform
+// operator may act anywhere (mirroring schoolScope), while purely student-self
+// gates (assignment completion, assessment submission) stay student-only so
+// an operator can never pollute a learner's records.
+func requireRole(roles ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u := currentUser(c)
+		for _, r := range roles {
+			if u.Role == r {
+				c.Next()
+				return
+			}
+		}
+		fail(c, http.StatusForbidden, "You do not have permission for this action")
+		c.Abort()
+	}
+}
+
+// requireAIMarkingAllowed refuses the AI capture/marking routes for a school
+// whose markingMode is `manual`. The school marks on paper, so the AI entry
+// points are closed on the API as well as in the UI — existing data is left
+// untouched, only new AI actions are blocked. Runs after requireAuth, so the
+// request's own school store is already bound.
+func (s *Server) requireAIMarkingAllowed() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !s.db(c).School().AllowsAIMarking() {
+			fail(c, http.StatusForbidden,
+				"This school records scores manually; AI marking is turned off")
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+// requireManualScoresAllowed refuses manual score entry for a school whose
+// markingMode is `ai`. Mirror of requireAIMarkingAllowed for the other path.
+func (s *Server) requireManualScoresAllowed() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !s.db(c).School().AllowsManualScores() {
+			fail(c, http.StatusForbidden,
+				"This school records scores through AI marking; manual entry is turned off")
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+// requireFeature refuses a request whose school's kind does not include the
+// given feature (domain.SchoolAllows). This is how an independent teacher's
+// workspace is kept out of the school-only modules — fees, gate, SMS, staff
+// management, announcements, audit — on the API, matching the hidden module
+// grid on the client. Runs after requireAuth so the school store is bound.
+func (s *Server) requireFeature(feature string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !domain.SchoolAllows(s.db(c).School().EffectiveKind(), feature) {
+			fail(c, http.StatusForbidden, "This workspace does not include this feature")
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+// afterSuccess runs fn after the handler, only when it answered 2xx — used to
+// record usage counters after a successful write without editing handlers.
+func (s *Server) afterSuccess(fn func(*gin.Context)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Next()
+		if c.Writer.Status() < 300 {
+			fn(c)
+		}
+	}
+}
+
+// blockArchivedWrites makes a transferred (archived) workspace read-only: every
+// write is refused, reads still work. Applied once on the /api group.
+func (s *Server) blockArchivedWrites() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		switch c.Request.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			c.Next()
+			return
+		}
+		if s.db(c).School().Archived {
+			fail(c, http.StatusForbidden, "This workspace has been transferred to a school and is read-only")
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+// schoolScope ensures the user belongs to the school being addressed, or is a
+// super admin (which may address any school).
+func (s *Server) schoolScope() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u := currentUser(c)
+		schoolID := c.DefaultQuery("schoolId", c.Param("schoolId"))
+		if u.IsSuperAdmin() {
+			c.Next()
+			return
+		}
+		if u.SchoolID != "" && (schoolID == "" || schoolID == u.SchoolID) {
+			c.Next()
+			return
+		}
+		fail(c, http.StatusForbidden, "School outside your scope")
+		c.Abort()
+	}
+}
+
+func (s *Server) userSchool(u domain.User) string {
+	if u.SchoolID != "" {
+		return u.SchoolID
+	}
+	if u.IsSuperAdmin() {
+		return domain.DefaultSchoolID()
+	}
+	return u.SchoolID
+}
+
+// observeMetrics records every request's status and latency for /metrics.
+func (s *Server) observeMetrics() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		c.Next()
+		s.metrics.Observe(c.Writer.Status(), time.Since(start))
+	}
+}
+
+// structuredLogger emits one structured line per request (method, path,
+// status, latency, client) — greppable and ready for log shipping, instead of
+// Gin's default coloured line.
+func structuredLogger() gin.HandlerFunc {
+	return gin.LoggerWithFormatter(func(p gin.LogFormatterParams) string {
+		return fmt.Sprintf(
+			"level=info ts=%s method=%s path=%q status=%d latency=%s ip=%s\n",
+			p.TimeStamp.UTC().Format(time.RFC3339), p.Method, p.Path,
+			p.StatusCode, p.Latency, p.ClientIP)
+	})
+}
+
+// sendJSON writes a JSON body. Nil slices are emitted as [] so clients can
+// always decode list endpoints as arrays, never null.
+func sendJSON(c *gin.Context, v any) {
+	v = nonNilLists(v)
+	c.JSON(http.StatusOK, v)
+}
+
+// sendCreated writes 201.
+func sendCreated(c *gin.Context, v any) {
+	c.JSON(http.StatusCreated, nonNilLists(v))
+}
+
+// nonNilLists converts top-level nil slices to empty ones so JSON output is
+// always an array for list endpoints.
+func nonNilLists(v any) any {
+	rv := reflect.ValueOf(v)
+	if rv.Kind() == reflect.Slice && rv.IsNil() {
+		return reflect.MakeSlice(rv.Type(), 0, 0).Interface()
+	}
+	return v
+}
+
+// fail writes an error body: {"error": "<message>"}.
+func fail(c *gin.Context, status int, msg string) {
+	c.JSON(status, gin.H{"error": msg})
+}
+
+// bind decodes the JSON body, distinguishing oversize bodies (413) from other
+// invalid input (400).
+func bind(c *gin.Context, v any) bool {
+	if err := c.ShouldBindJSON(v); err != nil {
+		if isBodyTooLarge(err) {
+			fail(c, http.StatusRequestEntityTooLarge, "Request body too large")
+		} else {
+			fail(c, http.StatusBadRequest, "Invalid request body: "+err.Error())
+		}
+		return false
+	}
+	return true
+}
+
+// Router registers every route against the store.
+func (s *Server) Router() *gin.Engine {
+	r := gin.New()
+	// Trust only the configured proxies (none by default). Gin otherwise
+	// honours X-Forwarded-For from anyone, and ClientIP() feeds the rate
+	// limiter below — a spoofable IP would let an attacker reset their own
+	// login throttle (and forge audit addresses). The list was validated in
+	// NewServer, so this cannot fail.
+	_ = r.SetTrustedProxies(s.cfg.TrustedProxies)
+	r.Use(structuredLogger(), gin.Recovery(), s.securityHeaders(), s.cors(), s.observeMetrics())
+
+	// Prometheus metrics. Gated behind METRICS_TOKEN when set, open otherwise
+	// (dev / a private network where the scrape port is firewalled).
+	r.GET("/metrics", func(c *gin.Context) {
+		if s.cfg.MetricsToken != "" &&
+			c.GetHeader("Authorization") != "Bearer "+s.cfg.MetricsToken {
+			fail(c, http.StatusUnauthorized, "metrics token required")
+			return
+		}
+		c.Header("Content-Type", "text/plain; version=0.0.4")
+		c.String(http.StatusOK, s.metrics.Render())
+	})
+
+	// Liveness stays "ok" while the process is up: the client reads this to
+	// decide whether the server is reachable, and treating storage trouble as
+	// "down" would push it to offline-only mode right when it should be
+	// syncing. Failures are therefore reported alongside, not instead.
+	r.GET("/health", func(c *gin.Context) {
+		body := gin.H{"status": "ok"}
+		for _, id := range s.tenants.Schools() {
+			st, _ := s.tenants.For(id)
+			if pg, ok := store.Unwrap(st).(*store.Postgres); ok {
+				if n, last, at := pg.StoreErrors(); n > 0 {
+					body["storageErrors"] = n
+					body["lastStorageError"] = last.Error()
+					body["lastStorageErrorAt"] = at.UTC().Format(time.RFC3339)
+				}
+			}
+		}
+		sendJSON(c, body)
+	})
+
+	// Public API reference: GET /openapi.json (the spec) and GET /docs (a Redoc
+	// viewer over it).
+	s.registerDocs(r)
+
+	auth := r.Group("/auth", limitRequestBody())
+	{
+		auth.POST("/login", s.loginRateLimit(), s.login)
+		auth.POST("/register", s.loginRateLimit(), s.register)
+		// Two-factor: setup/enable/disable need a session; verify is the public
+		// second step of sign-in (it carries the challenge token in the body).
+		auth.POST("/mfa/setup", s.requireAuth(), s.mfaSetup)
+		auth.POST("/mfa/enable", s.requireAuth(), s.mfaEnable)
+		auth.POST("/mfa/disable", s.requireAuth(), s.mfaDisable)
+		auth.POST("/mfa/verify", s.loginRateLimit(), s.mfaVerify)
+		// Self-service password reset (public; the token arrives by email).
+		auth.POST("/password/forgot", s.loginRateLimit(), s.forgotPassword)
+		auth.POST("/password/reset", s.loginRateLimit(), s.selfResetPassword)
+		auth.POST("/logout", s.requireAuth(), s.logout)
+		auth.GET("/me", s.requireAuth(), func(c *gin.Context) {
+			sendJSON(c, gin.H{"user": currentUser(c), "mfaEnabled": currentUser(c).MFAEnabled})
+		})
+	}
+
+	api := r.Group("/api", limitRequestBody())
+	api.Use(s.requireAuth(), s.apiRateLimit(), s.blockArchivedWrites())
+
+	api.GET("/subjects", func(c *gin.Context) { sendJSON(c, domain.Subjects) })
+
+	// The platform's schools: each has a store of its own (store.Tenants).
+	api.GET("/schools", requireRole(domain.RoleSuperAdmin), s.listSchools)
+	api.POST("/schools", requireRole(domain.RoleSuperAdmin), s.createSchool)
+	api.PUT("/schools/:id", requireRole(domain.RoleSuperAdmin), s.updateSchoolProfile)
+	api.POST("/schools/:id/suspend", requireRole(domain.RoleSuperAdmin), s.suspendSchool(true))
+	api.POST("/schools/:id/activate", requireRole(domain.RoleSuperAdmin), s.suspendSchool(false))
+	api.GET("/schools/:id/export", requireRole(domain.RoleSuperAdmin), s.exportSchool)
+	api.DELETE("/schools/:id", requireRole(domain.RoleSuperAdmin), s.deleteSchool)
+
+	// Transfer an independent teacher's workspace into a school (super admin).
+	api.POST("/schools/:id/transfers/preview", requireRole(domain.RoleSuperAdmin), s.transferPreview)
+	api.POST("/schools/:id/transfers", requireRole(domain.RoleSuperAdmin), s.transferExecute)
+
+	// Plans, pricing and the platform billing switch (super admin). The whole
+	// machinery ships switched off — the platform defaults to testing mode.
+	platform := api.Group("/platform", requireRole(domain.RoleSuperAdmin))
+	{
+		platform.GET("/billing", s.getBilling)
+		platform.PUT("/billing", s.putBilling)
+		platform.GET("/usage", s.platformUsage)
+	}
+	plans := api.Group("/plans", requireRole(domain.RoleSuperAdmin))
+	{
+		plans.GET("", s.listPlans)
+		plans.POST("", s.createPlan)
+		plans.PUT("/:id", s.updatePlan)
+		// Move every tenant from one plan to another (with a dry-run count).
+		plans.GET("/:id/move", s.movePlanPreview)
+		plans.POST("/:id/move", s.movePlan)
+	}
+	api.POST("/subscriptions", requireRole(domain.RoleSuperAdmin), s.assignPlan)
+	// Any signed-in user can read their own billing status (Account badge/banner).
+	api.GET("/billing/me", s.myBilling)
+
+	// Data-subject rights: export a copy of your own data, or erase your account.
+	api.GET("/me/export", s.meExport)
+	api.DELETE("/me", s.meDelete)
+
+	// Register this device for remote push notifications.
+	api.POST("/push/register", s.registerPushToken)
+
+	// Outbound webhooks (school leaders): wire SOLVANTA into other systems.
+	webhooks := api.Group("/webhooks", s.schoolScope(),
+		requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher))
+	{
+		webhooks.GET("", s.listWebhooks)
+		webhooks.POST("", s.createWebhook)
+		webhooks.DELETE("/:id", s.deleteWebhook)
+	}
+
+	// Texts to parents (sms.go): what the school sends, and what went out.
+	leaders := requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher)
+	smsGroup := api.Group("/sms", s.schoolScope(), s.requireFeature(domain.FeatSMS))
+	{
+		smsGroup.GET("/settings", leaders, s.smsSettingsGet)
+		smsGroup.PUT("/settings", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin), s.smsSettingsPut)
+		smsGroup.GET("/log", leaders, s.smsLog)
+		smsGroup.POST("/fee-reminders", leaders, s.smsFeeReminders)
+	}
+
+	school := api.Group("/school", s.schoolScope())
+	{
+		school.GET("", func(c *gin.Context) { sendJSON(c, s.db(c).School()) })
+		school.PUT("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin), s.updateSchool)
+		school.GET("/grading", s.gradingConfig)
+		school.GET("/terms", func(c *gin.Context) { sendJSON(c, s.db(c).FinishedTerms(s.gradingSchool(c))) })
+		school.PUT("/grading", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin), s.saveGradingConfig)
+		school.GET("/term", func(c *gin.Context) { sendJSON(c, s.db(c).Term()) })
+		school.PUT("/term", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.updateTerm)
+		school.GET("/classes", func(c *gin.Context) { sendJSON(c, s.db(c).Classes()) })
+		school.PUT("/classes/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.saveClass)
+		school.DELETE("/classes/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.deleteClass)
+	}
+
+	users := api.Group("/users", s.schoolScope())
+	{
+		users.GET("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.listUsers)
+		// Creating staff, parent and student accounts is a school-only action:
+		// an independent workspace has none of these.
+		users.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin), s.requireFeature(domain.FeatStaffManage), s.createUser)
+		users.PATCH("/:id/password", s.changePassword)
+		users.POST("/:id/reset-password", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin), s.resetPassword)
+		users.PATCH("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin), s.updateUser)
+	}
+
+	students := api.Group("/students", s.schoolScope())
+	{
+		students.GET("", s.listStudents)
+		students.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+			s.requirePlanLimit(domain.LimitMaxStudents, func(c *gin.Context) int { return len(s.db(c).Students()) }),
+			s.afterSuccess(s.recordTenantUsage), s.createStudent)
+		students.GET("/:id", s.studentDetail)
+		students.PATCH("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.updateStudent)
+		students.POST("/:id/promote", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.promoteStudent)
+		students.POST("/:id/graduate", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.graduateStudent)
+		students.POST("/:id/pickup/authorize", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.authorizePickup)
+		students.POST("/:id/pickup/revoke", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.revokePickup)
+	}
+
+	attendance := api.Group("/attendance", s.schoolScope())
+	{
+		attendance.GET("", s.listAttendance)
+		attendance.GET("/class/:classId/date/:date", s.attendanceForClassDate)
+		attendance.PUT("/class/:classId/date/:date", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.saveAttendanceDay)
+		attendance.GET("/students/:studentId/history", s.studentAttendanceHistory)
+		attendance.GET("/students/:studentId/summary", s.studentAttendanceSummary)
+		attendance.POST("/check-in", s.checkIn)
+		attendance.POST("/correction", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.attendanceCorrection)
+	}
+
+	gate := api.Group("/gate", s.schoolScope(), s.requireFeature(domain.FeatGate))
+	{
+		gate.GET("/events", s.gateEvents)
+		gate.POST("/events", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.createGateEvent)
+		gate.GET("/students/:studentId", s.gateForStudent)
+	}
+
+	questions := api.Group("/questions", s.schoolScope())
+	{
+		questions.GET("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff),
+			func(c *gin.Context) { sendJSON(c, s.db(c).Questions()) })
+		questions.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createQuestion)
+		questions.PATCH("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.updateQuestion)
+		questions.DELETE("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.deleteQuestion)
+		// AI capture/generation: closed on the API for a school in `manual`
+		// marking mode (requireAIMarkingAllowed), the same way the UI hides it.
+		ai := questions.Group("/ai", s.requireAIMarkingAllowed())
+		ai.GET("/requests", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.aiRequests)
+		ai.POST("/requests", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.aiRequest)
+		ai.POST("/requests/:id/generate", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
+			s.requirePlanFeature(domain.FeatMarkingAI),
+			s.afterSuccess(func(c *gin.Context) { s.recordAIUsage(c, 1, 0) }), s.aiGenerate)
+		ai.GET("/requests/:id/ocr", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.aiRequestOCR)
+		ai.POST("/requests/:id/publish", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.aiPublish)
+		ai.POST("/requests/:id/reject", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.aiReject)
+	}
+
+	assessments := api.Group("/assessments", s.schoolScope())
+	{
+		assessments.GET("", s.listAssessments)
+		assessments.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createAssessment)
+		assessments.PUT("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.updateAssessment)
+		assessments.GET("/:id", s.assessmentDetail)
+		assessments.POST("/:id/blueprint", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.blueprintGenerate)
+		assessments.POST("/:id/submit", s.submitAssessment)
+		assessments.POST("/:id/verdicts", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.markVerdicts)
+
+		// Manual score entry (schools that mark on paper). Same RBAC as marking;
+		// closed on the API for a school whose markingMode is `ai`.
+		scoreWriters := requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher)
+		assessments.PUT("/:id/scores/:studentId", scoreWriters, s.requireManualScoresAllowed(), s.putScore)
+		assessments.POST("/:id/scores/bulk", scoreWriters, s.requireManualScoresAllowed(), s.bulkScores)
+		assessments.GET("/:id/results", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.assessmentResults)
+
+		// Marking schemes for this assessment
+		assessments.POST("/:id/marking-scheme", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createMarkingScheme)
+		assessments.GET("/:id/marking-scheme", s.listMarkingSchemesForAssessment)
+	}
+
+	// Marking schemes for assignments (separate from assessment ones)
+	assignmentsScheme := api.Group("/assignments/:id/marking-scheme", s.schoolScope())
+	{
+		assignmentsScheme.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createMarkingScheme)
+		assignmentsScheme.GET("", s.listMarkingSchemesForAssignment)
+	}
+
+	// Global marking scheme operations (by scheme ID)
+	ms := api.Group("/marking-schemes", s.schoolScope())
+	{
+		ms.GET("", s.listMarkingSchemes)
+		ms.GET("/:id", s.getMarkingScheme)
+		ms.PUT("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.updateMarkingScheme)
+		ms.DELETE("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.deleteMarkingScheme)
+	}
+
+	// Marking drafts (Phase 5): proposals from the matching engine, never
+	// marks. Grading is a teacher's action; students, parents and staff
+	// have no access.
+	drafts := api.Group("/marking-drafts", s.schoolScope(),
+		requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
+		s.requireAIMarkingAllowed())
+	{
+		drafts.POST("", s.createMarkingDraft)
+		drafts.GET("", s.listMarkingDrafts)
+		drafts.GET("/:id", s.getMarkingDraft)
+		drafts.POST("/:id/finalize", s.finalizeMarkingDraft)
+	}
+
+	api.GET("/submissions", s.schoolScope(), s.listSubmissions)
+
+	analytics := api.Group("/analytics", s.schoolScope())
+	{
+		analytics.GET("/students/:studentId/results", s.studentResults)
+		analytics.GET("/students/:studentId/weak-topics", s.studentWeakTopics)
+		analytics.GET("/classes/:classId/gaps", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.classGaps)
+		analytics.GET("/at-risk", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.atRisk)
+	}
+
+	interventions := api.Group("/interventions", s.schoolScope())
+	{
+		interventions.GET("", s.listInterventions)
+		interventions.GET("/students/:studentId", s.interventionsForStudent)
+		interventions.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createIntervention)
+		interventions.POST("/:id/status", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.updateInterventionStatus)
+		interventions.POST("/:id/reassessment", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.attachReassessment)
+		interventions.GET("/:id/improvement", s.interventionImprovement)
+	}
+
+	comm := api.Group("", s.schoolScope())
+	{
+		comm.GET("/announcements", s.listAnnouncements)
+		comm.POST("/announcements", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.requireFeature(domain.FeatAnnouncements), s.createAnnouncement)
+		comm.DELETE("/announcements/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.requireFeature(domain.FeatAnnouncements), s.deleteAnnouncement)
+		comm.GET("/messages", s.listMessages)
+		comm.POST("/messages", s.sendMessage)
+		comm.POST("/messages/:id/receipt", s.messageReceipt)
+		comm.GET("/notifications", s.listNotifications)
+		comm.GET("/notifications/unread", s.unreadNotifications)
+		comm.POST("/notifications/:id/read", s.markNotificationRead)
+		comm.POST("/notifications/read-all", s.markAllNotificationsRead)
+	}
+
+	assignments := api.Group("/assignments", s.schoolScope())
+	{
+		assignments.GET("", s.listAssignments)
+		assignments.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createAssignment)
+		assignments.DELETE("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.deleteAssignment)
+		assignments.POST("/:id/complete", requireRole(domain.RoleStudent), s.completeAssignment)
+		assignments.DELETE("/:id/complete", requireRole(domain.RoleStudent), s.uncompleteAssignment)
+	}
+
+	// Collections stored for the client without a modelled table (records.go).
+	records := api.Group("/records", s.schoolScope())
+	{
+		records.GET("/:kind", s.listRecords)
+		records.PUT("/:kind/:id", s.saveRecord)
+		records.DELETE("/:kind/:id", s.deleteRecord)
+	}
+	api.PUT("/scans/:id/image", s.schoolScope(), s.putScanImage)
+	api.GET("/scans/:id/image", s.schoolScope(), s.getScanImage)
+
+	// Assignment submissions carry any number of photographed pages, so each
+	// page has its own photo under a composite key (see submissionPageKey).
+	// Same scope and write rules as a scan — see putScanImage.
+	api.PUT("/assignment-submissions/:id/pages/:page/image", s.schoolScope(),
+		s.putSubmissionPageImage)
+	api.GET("/assignment-submissions/:id/pages/:page/image", s.schoolScope(),
+		s.getSubmissionPageImage)
+
+	// Fees (client: lib/features/fees). The device pushes payments from its
+	// sync outbox; the reads are scoped per student inside the handlers (see
+	// studentVisible) so a parent or a pupil sees only their own money. The
+	// role allow-list on a write is IsSchoolStaff() — the same five roles the
+	// client's fee screens gate the "Record payment" affordance on, so the API
+	// never rejects an action the app just offered, nor accepts one it hides.
+	payments := api.Group("/payments", s.schoolScope(), s.requireFeature(domain.FeatFees))
+	{
+		payments.GET("", s.listPayments)
+		payments.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.createPayment)
+	}
+
+	// Invoices are the bill, payments against it are the money — the two
+	// halves of one fee screen, hence the same scoping and the same write
+	// allow-list as /payments above.
+	invoices := api.Group("/invoices", s.schoolScope(), s.requireFeature(domain.FeatFees))
+	{
+		invoices.GET("", s.listInvoices)
+		invoices.GET("/:id", s.invoiceDetail)
+		invoices.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.createInvoice)
+	}
+
+	reports := api.Group("/reports", s.schoolScope())
+	{
+		reports.GET("/students/:studentId/report-card", s.studentReportCard)
+		reports.GET("/assessments/:id/class-results", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.classResultsReport)
+		// Score sheet (gradebook) for a class + subject in a term; same RBAC.
+		reports.GET("/score-sheet", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.scoreSheetReport)
+		// Feedback from finalized AI-assisted marking (marking_reports.go):
+		// a student's own report follows the report card's visibility, a
+		// class aggregate the class-results roles; a teacher sees only their
+		// own class in both.
+		reports.GET("/marking/students/:studentId", s.studentMarkingFeedback)
+		reports.GET("/marking/classes/:classId", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.classMarkingFeedback)
+	}
+
+	audit := api.Group("/audit", s.schoolScope(), s.requireFeature(domain.FeatAudit))
+	audit.GET("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+		func(c *gin.Context) { sendJSON(c, s.db(c).AuditLogs()) })
+	// Tamper-evidence: recompute the hash chain and report whether it is intact.
+	audit.GET("/verify", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+		func(c *gin.Context) {
+			logs := s.db(c).AuditLogs()
+			ok, brokenAt := domain.VerifyAuditChain(logs)
+			sendJSON(c, gin.H{"valid": ok, "entries": len(logs), "brokenAt": brokenAt})
+		})
+
+	return r
+}

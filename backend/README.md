@@ -1,0 +1,519 @@
+# SOLVANTA Backend
+
+Production-oriented Go API for the SOLVANTA education platform, built to match
+the **current state of the Flutter client** — same camelCase JSON contracts,
+same enum string keys, same marking & analytics math. Feature mapping to the
+project documentation is noted against each route/section (doc §…).
+
+## Stack (per doc §52–54)
+
+- **API:** Go + Gin
+- **Storage:** PostgreSQL (schema applied automatically from every
+  `migrations/*.sql`, concatenated in filename order); an in-memory store is used
+  for development and
+  kept in parity with the app seed. `POSTGRES_DSN` switches between them with
+  the same `Store` interface as the seam.
+- **Auth:** HMAC-signed bearer tokens (`base64url(claims).base64url(hmac)` with
+  `sub/exp/iat/jti` claims), role + tenant middleware with token-revocation
+  blacklist. Passwords are **bcrypt-hashed** (seeded at low cost for demo speed;
+  runtime hashing uses the default cost); no plaintext passwords anywhere.
+- **AI / OCR:** `POST /api/questions/ai/...` runs a real OCR provider behind an
+  `ocr.Provider` interface — Mathpix for math-notation content, Google Cloud
+  Vision `DOCUMENT_TEXT_DETECTION` for plain handwriting — and derives drafts
+  from what it actually reads. Neither key is required: see
+  [OCR providers](#ocr-providers).
+- **Marking:** mirrors the app's `computeEarned`, `gradeLetter`, blueprint pick,
+  gap analytics, weak-topic analysis (§17–18, §26–32)
+
+## Run
+
+Requires Go ≥ 1.22. From this directory:
+
+```sh
+# development (in-memory store, seeded with demo data)
+go run ./cmd/server
+
+# customise
+PORT=8080 SECRET=my-secret go run ./cmd/server
+
+# tests — the PostgreSQL integration tests SKIP unless TEST_POSTGRES_DSN is set
+go test ./...
+go vet ./...
+```
+
+### OCR providers
+
+The engine for each route is chosen once at startup, from the environment:
+
+| Variable | Enables | When unset |
+| --- | --- | --- |
+| `MATHPIX_APP_ID` **and** `MATHPIX_APP_KEY` | Mathpix for **math-notation** content (Mathematics by default) | that route serves the mock |
+| `GOOGLE_VISION_API_KEY` | Google Cloud Vision `DOCUMENT_TEXT_DETECTION` for plain handwriting (every other subject by default) | that route serves the mock |
+
+Both Mathpix fields are needed together. One alone leaves the route on the
+mock rather than half-configured: a key that fails on the first student's page
+is worse than one that is honestly absent.
+
+```sh
+MATHPIX_APP_ID=… MATHPIX_APP_KEY=… GOOGLE_VISION_API_KEY=… go run ./cmd/server
+```
+
+The active choice is printed once at boot, and says why:
+
+```
+OCR routes — math-notation: mock (MATHPIX_APP_ID/MATHPIX_APP_KEY unset) · plain-text: mock (GOOGLE_VISION_API_KEY unset)
+```
+
+**No keys are needed.** The server boots, answers every request, and passes
+the full test suite with none set — the mock returns deterministic text and
+never opens a socket. It is the default, not a placeholder that breaks later.
+Nothing in the app blocks or waits on credentials.
+
+Routing is **subject-level** (Mathematics → Mathpix, everything else →
+Vision) with a **question-level override** per request via `ocrProvider` in
+the generate body; an unrecognised override value is ignored rather than
+honoured, so a typo can never route a student's page to an unintended engine.
+
+**Key handling.** Read from the environment only. Never committed, never
+logged, never echoed in a response body, never asked for in chat. The Vision
+key is sent in the `X-Goog-Api-Key` header rather than the usual `?key=`
+query parameter — Google accepts both, and a key in a query string ends up in
+error strings, proxy access logs and panic traces. There is no `.env` file to
+put these in: set them in the process environment when the keys are purchased.
+
+Google **service-account** authentication (`GOOGLE_APPLICATION_CREDENTIALS`)
+is *not* implemented — that is an OAuth2 token exchange rather than a key on a
+header, and faking it would be worse than leaving it out. API-key auth only.
+
+**Cost logging.** Every recogniser call — keyed or mocked — writes one line:
+
+```
+ocr: cost page=… provider=mathpix lines=17 rate=high duration_ms=842
+```
+
+`rate` is `high` when the page is above Mathpix's ~12-line threshold, which
+bills at a higher per-page rate; that case adds a second, separately greppable
+line naming the threshold. This runs from day one because the failure it
+prevents is a term's worth of quietly over-billed pages noticed only when the
+invoice arrives. The line carries a page id and nothing about the student —
+a name in an application log is a name in a place nobody thought about — and
+one test asserts that a request containing student data leaves no trace in it.
+
+**OCR jobs collection.** Readings and the teacher's confirmation of them are
+mirrored to `PUT /api/records/ocr_jobs/:id`, an **owner-scoped** collection:
+the owner is stamped server-side from the session (a `ownerId` field in the
+body is stored but decides nothing), reads return only your own rows, and a
+second teacher cannot overwrite one you confirmed. No migration — it reuses
+the generic records store.
+
+### Data privacy — read before enabling real keys
+
+Both vendors' current retention and model-training terms were checked before
+any real key exists, deliberately: these are photographs of identifiable
+schoolchildren, so this has to be settled first rather than discovered later.
+
+**Mathpix — retention is opt-**in** by default, and we opt out.**
+
+- Mathpix's `improve_mathpix` defaults to **`true`**. In that state they
+  document retaining the submitted image for up to **90 days**, caching the
+  OCR result for up to 30, making the request queryable through
+  `/v3/ocr-results`, and routing processed images into an internal quality
+  assurance database (with personally-identifying images dropped within 24h).
+  That is exactly the behaviour this pipeline must not have.
+- Every request we send carries `metadata: {"improve_mathpix": false}`
+  (`ocr.ImproveMathpix`). Mathpix documents that in this state the image is
+  **not written to disk**, the result is **not cached**, and the request is
+  **not queryable** — only billing/audit metadata (timestamps, status, page
+  counts, error codes) is retained.
+- Mathpix also exposes retention as a **per-key** setting. When the key is
+  purchased, confirm the key-level setting is off as well — a key configured
+  to retain would contradict what each request asks for.
+- ⚠️ **Flagged, not resolved:** Mathpix's own pages disagree on the retention
+  window — the Data Retention page says QA images are removed after **90
+  days**, the Snip privacy page says **60 days**. Noted rather than
+  papered over; if a fixed number matters to the school's policy, confirm it
+  with Mathpix directly before enabling a key.
+- Source: `docs.mathpix.com` → *Data Retention*, *Privacy*.
+
+**Google Cloud Vision — no training on submitted content.**
+
+- Google states it does not use submitted content for any purpose other than
+  providing the Vision API, does **not** use it to train or improve the
+  Cloud Vision models, does not claim ownership, and does not share it
+  publicly or with third parties. It complies with the Cloud Data Processing
+  Addendum.
+- Online annotation (`BatchAnnotateImages`, which is what this pipeline uses)
+  processes the image **in memory and does not persist it to disk**. Only
+  transient metadata (time, size, status) is logged. Retention concerns here
+  apply to the async batch APIs, which we do not call.
+- Processing region defaults to **global** and is constrained at the Google
+  Cloud project level, not by this code. If the school has a data-residency
+  requirement, set it deliberately when the project is created.
+- Source: Cloud Vision API → *Data Usage FAQ*.
+
+**Verdict:** as configured, neither vendor retains or trains on student
+images. For Google that is their standing default; for Mathpix it holds *only*
+because we explicitly opt out of a default that would otherwise do exactly
+that. Because the opt-out is load-bearing, it is asserted directly by
+`TestMathpixDisablesImprovementOptOut`, which fails if the flag is flipped,
+removed, or left absent — a refactor cannot silently re-enable retention on
+student pages.
+
+### PostgreSQL integration tests
+
+`internal/store/postgres_test.go` needs a **disposable** database: each test
+truncates every table in `public` before it runs. Give it its own database, never
+the one the server is serving from:
+
+```sh
+# 1. create an empty database (once)
+psql "$POSTGRES_DSN" -c 'CREATE DATABASE solvanta_test'
+
+# 2. point the suite at it and run
+TEST_POSTGRES_DSN='postgres://…@aws-0-eu-west-2.pooler.supabase.com:5432/solvanta_test?sslmode=require' \
+  go test ./internal/store/ -count=1 -timeout 30m
+```
+
+Both DSNs belong in `.env`, which `run-dev.*` exports to the server process:
+
+```dotenv
+POSTGRES_DSN=postgres://…/postgres?sslmode=require
+TEST_POSTGRES_DSN=postgres://…/solvanta_test?sslmode=require
+```
+
+Unset `TEST_POSTGRES_DSN` and the suite skips — that is why `go test ./...`
+stays green on a machine with no database.
+
+Three properties worth knowing before reading a failure:
+
+- **The tests are slow by design.** Each query is a round trip to a remote
+  pooler (~150 ms), so a full run takes minutes. `NewPostgres` runs the
+  migrations and the test's own setup, not just the assertions. Because of
+  that, always pass an explicit budget — `go test` kills a package after the
+  default `-timeout 10m`, and a degraded connection has been seen to push the
+  store suite to 14 minutes:
+
+  ```sh
+  go test ./... -count=1 -timeout 30m
+  ```
+
+  The kill is reported as `*** Test killed: ran too long (11m0s)` with **no
+  failing assertion**, which reads like a hang rather than an outage.
+- **A failure can be an outage, not a bug.** Payload writes return an `error`
+  now, but the connection itself can still drop minutes into a run. The suite
+  records storage failures and reports them alongside the assertion
+  (`N storage operation(s) failed and were only logged`), which tells a bad
+  network from a bad change.
+- **It is not safe to run twice concurrently** — the tests share one database.
+
+### Windows
+
+PowerShell's default execution policy refuses to load `.ps1` files, so go
+through the `.cmd` wrapper:
+
+```bat
+run-dev.cmd -Check    &rem read .env, report what it parsed, do not start
+run-dev.cmd           &rem run on :8080
+```
+
+`run-dev.ps1` loads the dotenv file `.env` (an optional PowerShell override,
+`.env.ps1`, is applied on top). Copy `.env.example` → `.env` first.
+
+### Supabase
+
+Paste the **Session pooler** connection string from
+*Dashboard → Project Settings → Database* into `.env`:
+
+```dotenv
+POSTGRES_DSN=postgres://postgres.<REF>:<PASSWORD>@aws-0-<REGION>.pooler.supabase.com:5432/postgres?sslmode=require
+TEST_POSTGRES_DSN=postgres://postgres.<REF>:<PASSWORD>@aws-0-<REGION>.pooler.supabase.com:5432/solvanta_test?sslmode=require
+```
+
+* Host **`aws-0-<REGION>.pooler.supabase.com`**, not `db.<REF>.supabase.co`.
+  The direct hostname resolves to AAAA only on some resolvers, and on a machine
+  with no global IPv6 address `getaddrinfo` fails it outright with "no such
+  host" — which looks like a DNS outage but is really an address-family one.
+* Port **5432** selects the pooler's **Session** mode, **6543** its
+  **Transaction** mode. Use Session: pgx prepares statements by default, and
+  Transaction mode cannot keep a prepared statement alive across calls, so the
+  first query fails with a "prepared statement" error. Session mode also
+  permits `CREATE DATABASE`, which the test database needs.
+* `sslmode=require` is mandatory; the pooler refuses `sslmode=disable`.
+* The schema in `migrations/` is applied automatically at boot and every
+  statement is `IF NOT EXISTS`, so pointing at an existing database is safe.
+* The round trip to the pooler (~150 ms) dominates latency, so the store
+  batches what it can: questions and completion lists load one query per
+  *collection* rather than one per row, and multi-row writes (student contacts,
+  user↔student links, attendance) go in as a single statement. Adding a
+  per-row query inside a request handler is the easy way to add seconds.
+* `SEED` stays off in production unless explicitly set, so seeding cannot
+  silently grow a super-admin on a real database.
+
+### Production
+
+```sh
+export POSTGRES_DSN="postgres://…?sslmode=require"   # see above
+ENV=production SECRET=$(openssl rand -hex 32) PORT=8080 go run ./cmd/server
+
+# skip the demo dataset on an existing production database
+POSTGRES_DSN="$POSTGRES_DSN" SEED=false go run ./cmd/server
+```
+
+Environment variables:
+
+| Var               | Default | Purpose                                              |
+|-------------------|---------|------------------------------------------------------|
+| `ADDR`            | `127.0.0.1:8080` | Listen address (overrides `PORT`). Loopback by default; set `:8080` in a container or behind a proxy |
+| `PORT`            | `8080`  | Listen port                                          |
+| `SECRET`          | random  | Token-signing key. **Required** when `ENV=production`|
+| `ALLOWED_ORIGINS` | (none)  | Comma-separated CORS allow-list (e.g. web dashboard) |
+| `TRUSTED_PROXIES` | (none)  | Comma-separated IPs/CIDRs of your reverse proxy, so the login throttle sees each visitor's real IP. Leave empty when clients connect directly |
+| `ENV`             | dev     | Set `production` to enforce `SECRET`, HSTS and quiet logging |
+| `POSTGRES_DSN`    | (none)  | Enable PostgreSQL storage; schema is applied at boot |
+| `SEED`            | on in dev, off in production | Seed the demo dataset on boot (`false` to skip; never `true` in production) |
+| `METRICS_TOKEN`   | (none)  | Require `Authorization: Bearer <token>` on `GET /metrics`. Empty leaves metrics open (dev / firewalled scrape port) |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `EMAIL_FROM` | (none) | Transactional email (password resets). Unset = log-only provider (nothing sent; the reset code is logged in dev) |
+| `FCM_SERVER_KEY`  | (none)  | Firebase Cloud Messaging key for remote push. Unset = log-only (in-app notifications still work; nothing is pushed) |
+
+> Storage uses the `Store` interface as its seam: `store.New()` is the in-memory
+> in-process store (default), `store.NewPostgres(dsn, seed)` talks to PostgreSQL
+> and applies the embedded `migrations/*.sql` in filename order. Both return
+> exactly the
+> same camelCase domain objects, so no HTTP-layer code changes when switching.
+> The boot-time seed is idempotent (upserts + `ON CONFLICT DO NOTHING`), safe to
+> re-run against an already-seeded database. Its dates are anchored to a fixed
+> `seedRefDate` rather than `time.Now()`: relative dates made it idempotent only
+> within one calendar day, so each boot on a new date inserted a fresh set of
+> gate events and a shifted attendance window that never collided with the
+> previous day's — the tables grew daily and drifted away from the client's
+> seed, which `LocalStore` computes once at first launch and then freezes.
+>
+> `GET /metrics` exposes Prometheus metrics (request counts by status, total
+> request duration, uptime). It is open by default; set `METRICS_TOKEN` to
+> require a bearer token when the scrape endpoint is reachable from outside.
+>
+> `GET /health` reports storage trouble alongside `"status": "ok"`. It stays `ok`
+> deliberately: the client reads that field to decide whether the server is
+> *reachable*, and reporting storage errors as "down" would push the app into
+> offline-only mode exactly when it should be syncing. When the Postgres store
+> has recorded a failure the body also carries `storageErrors`,
+> `lastStorageError` and `lastStorageErrorAt`. A failure during the boot-time
+> seed aborts startup instead of serving an empty application.
+
+## Demo logins
+
+| Role        | Email                  | Password    |
+|-------------|------------------------|-------------|
+| Super admin | super@solvanta.app     | super123    |
+| Admin       | admin@solvanta.app     | admin123    |
+| Headteacher | head@school.gh         | head123     |
+| Teacher     | efua.mensah@school.gh  | teacher123  |
+| Parent      | ama.owusu@school.gh    | parent123   |
+| Student     | kojo.owusu@school.gh   | student123  |
+
+Every student also has a linked parent account — `USR-PRN-002` (akua.boaduwaa@school.gh)
+through `USR-PRN-008` (ama.amponsah@school.gh), all `parent123` — so gate
+arrival/departure/pickup notices resolve for the whole school.
+
+## Authentication
+
+```sh
+TOKEN=$(curl -s -X POST localhost:8080/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"efua.mensah@school.gh","password":"teacher123"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+
+curl -H "Authorization: Bearer $TOKEN" localhost:8080/api/school
+```
+
+## Security
+
+- **Passwords:** bcrypt at `DefaultCost`; seeded demo users use `MinCost` only
+  to keep seeding fast (still verified with `bcrypt.CompareHashAndPassword`).
+  `/auth/login`, `POST /api/users`, and `PATCH /api/users/:id/password` never
+  accept or expose plaintext. Unknown emails burn a dummy bcrypt compare so
+  login timing does not reveal which accounts exist.
+- **Tokens:** signed `sub/exp/iat/jti` → `base64url.hmac-sha256` (compact, no
+  JWT dependency). `POST /auth/logout` blacklists the token's `jti` for its
+  lifetime; changing your password revokes the current session.
+- **Rate limiting:** 10 login attempts/min/IP (brute-force), 300 API
+  calls/min/user.
+- **Input limits:** request bodies capped at 1 MiB (413 beyond); email, role and
+  password policy (8+ chars, lower+upper+digit) validated on input.
+- **Headers:** `nosniff`, frame `DENY`, no-referrer, restrictive CSP,
+  permissions policy, `no-store` on auth/notification responses, HSTS in
+  production.
+- **CORS:** `ALLOWED_ORIGINS` allow-list only; disallowed origins never receive
+  CORS headers and preflight is only honoured for allowed origins.
+- **Authorization:** role middleware (`requireRole`) gates privileged actions.
+  Every school *management* gate lists `RoleSuperAdmin` explicitly (the
+  platform operator may act anywhere, mirroring `schoolScope`), while purely
+  student-self gates (assignment completion, assessment submission) stay
+  student-only so an operator can never pollute a learner's records. Per-record
+  scoping lets staff read any record, students only their own (self-only
+  `check-in`), and parents only their own children. `listUsers` hides
+  super-admin rows from non-super-admins. Exam-type assessments
+  (Mid-Term / End-of-Term / Mock / Diagnostic / Remedial) may only be *created*
+  by school leaders (`superAdmin`/`schoolAdmin`/`headteacher`) — teachers keep
+  creating quizzes, class tests, exercises, homework and vacation work
+  (enforced inside `createAssessment`, pinned in `rbac_test.go`).
+- Tests: `internal/security` (primitives) and `internal/httpapi/security_test.go`
+  (login rate-limit → 429, tampered/expired/revoked tokens → 401, password
+  non-leak, oversized body → 413, CORS, scoping → 403, user-validation).
+  `internal/httpapi/rbac_test.go` pins the full role × endpoint matrix (who may
+  create/promote/edit students, questions, assessments, announcements, mark
+  notifications, submit for others, and student-list scoping counts); the
+  client mirrors this contract in `test/rbac_access_test.dart`.
+
+## Route map
+
+### Auth
+`POST /auth/login` · `POST /auth/logout` · `GET /auth/me`
+
+### School & SIS (doc §8–10)
+`GET/PUT /api/school` · `GET/PUT /api/school/term` · `GET /api/school/classes`
+`GET/POST /api/students` (role-scoped) · `GET /api/students/:id`
+`PATCH /api/students/:id` · `POST /api/students/:id/promote|graduate`
+`POST /api/students/:id/pickup/authorize|revoke`
+`GET/POST /api/users` · `PATCH /api/users/:id/password`
+`GET /api/subjects`
+
+### Attendance & safety (doc §12–13)
+`GET /api/attendance/class/:classId/date/:date` ·
+`PUT /api/attendance/class/:classId/date/:date`
+`GET /api/attendance/students/:studentId/history|summary` ·
+`POST /api/attendance/check-in` · `POST /api/attendance/correction`
+`GET/POST /api/gate/events` · `GET /api/gate/students/:studentId`
+
+### Question bank & AI generation (doc §17, §43)
+`GET/POST /api/questions` · `PATCH/DELETE /api/questions/:id`
+`GET /api/questions/ai/requests` · `POST /api/questions/ai/requests`
+`POST /api/questions/ai/requests/:id/generate|publish|reject`
+(`generate` takes an optional body: `{"imageBase64":"…","contentType":"image/png","ocrProvider":"mathpix"}`;
+only the teacher who made the request may run it, and only once)
+`GET /api/questions/ai/requests/:id/ocr` — the reading `generate` saved, for
+its requester only, so a reading whose response was lost can be recovered
+
+### Assessments & marking (doc §16, §18, §26, §54)
+`GET/POST /api/assessments` · `GET /api/assessments/:id`
+`POST /api/assessments/:id/blueprint` · `POST /api/assessments/:id/submit`
+`POST /api/assessments/:id/verdicts` · `GET /api/assessments/:id/results`
+
+Marking schemes: `POST/GET /api/assessments/:id/marking-scheme` ·
+`POST/GET /api/assignments/:id/marking-scheme` · `GET /api/marking-schemes` ·
+`GET/PUT/DELETE /api/marking-schemes/:id`. A scheme is the answer key: only
+school leaders (any class) and a class's teacher can read or write it, and
+exam types are leaders-only. Editing the marks of a scheme that papers have
+been submitted or drafted against creates a new version.
+
+Draft marks (Phase 5, `internal/matching`): `POST /api/marking-drafts` with
+`{"schemeId","submissionId","studentId"}` plus either `"ocrJobIds"` (the
+caller's own OCR readings, which must be teacher-confirmed) or `"answers"`
+(`[{"questionNumber":1,"text":"1/2","working":[]}]`, typed by the teacher) ·
+`GET /api/marking-drafts?submissionId=` (one paper) or `?status=draft|finalized`
+(the review queue) · `GET /api/marking-drafts/:id`. `submissionId` may be
+omitted for an assessment (the server finds the student's paper).
+
+Finalizing (Phase 6): `POST /api/marking-drafts/:id/finalize` with
+`{"marks":[{"schemeQuestionId","marks","note"}]}` — an explicit mark for
+every question, or nothing happens. The draft keeps the proposal
+(`draftMarks`) beside the decision (`finalMarks`, `teacherNote`, migration
+`007_draft_finalization.sql`). For an assessment the paper's teacher marks and
+score are set to exactly what was finalized (scheme question n must be the
+assessment's question n, with the same marks, or it is refused); a teacher
+mark on a multiple-choice question now wins over the auto-mark. The parent is
+notified.
+Teachers for their own class, leaders for any; students, parents and staff
+get 403. A draft is never a mark (`"final": false`); the recorded marks
+change only when a teacher finalizes one (Phase 6). Matching runs exact →
+normalized → same number → flagged (other form, unit, rounding) →
+misconception → not in the scheme, and every question carries its reasons.
+
+### Analytics & interventions (doc §27–32)
+`GET /api/analytics/students/:studentId/results|weak-topics`
+`GET /api/analytics/classes/:classId/gaps?assessmentId=` · `GET /api/analytics/at-risk`
+`GET/POST /api/interventions` · `GET /api/interventions/students/:studentId`
+`POST /api/interventions/:id/status|reassessment` ·
+`GET /api/interventions/:id/improvement`
+
+### Communication (doc §36, §40)
+`GET/POST /api/announcements` · `GET/POST /api/messages`
+`GET /api/notifications/unread` · `POST /api/notifications/:id/read` ·
+`POST /api/notifications/read-all`
+
+### Assignments (doc §41)
+`GET/POST /api/assignments` · `POST /api/assignments/:id/complete`
+
+### Fees & payments
+`GET /api/invoices` · `GET /api/invoices/:id` · `GET /api/payments?studentId=&invoiceId=`
+
+`POST /api/invoices` · `POST /api/payments` (schoolStaff; idempotent on the
+client-chosen id — the fees module's device-side outbox replays `payment.record`
+here, and a bill may equally be re-sent after a lost response)
+
+Every fees read is scoped in the handler: staff see every student, a parent
+their own children, a student only themselves, and `?studentId=` narrows a
+caller who is already entitled to it — asking for someone else's student
+returns an empty list rather than an error naming them. Invoice `amountPaid`
+and `status` are derived on read (summed from `payments`, resolved from the due
+date with the client's paid/overdue/partial/due rule) instead of stored, so a
+payment recorded on one device shows on the bill every device reads.
+
+### Reports (doc §22, §33–34)
+`GET /api/reports/students/:studentId/report-card` ·
+`GET /api/reports/assessments/:id/class-results` (includes CSV body)
+
+Marking feedback (Phase 7, `marking_reports.go`), built only from finalized
+drafts — a draft awaiting review never appears:
+`GET /api/reports/marking/students/:studentId` — per finalized paper, the
+questions short of full marks, the scheme's likely misconception where one
+matched, and a next step (blank answer → misconception → question topic →
+"go over it with your teacher"). Same visibility as the report card (the
+student, their parent, staff), but a teacher only for their own class; the
+marker's note is sent to staff only, and no accepted answer is ever included.
+`GET /api/reports/marking/classes/:classId` (staff roles; a teacher only their
+own class) — per scheme, each question's average, full/zero/blank counts,
+misconceptions seen, who lost marks, and `hardest`: questions averaging below
+50%, worst first. `awaitingReview` counts drafts not yet finalized.
+
+### Audit (doc §49)
+`GET /api/audit` (superAdmin/schoolAdmin/headteacher)
+
+## Project layout
+
+```
+cmd/server            entrypoint + config (env-driven)
+internal/domain       models & enum constants (mirror of client core/models)
+internal/store        Store interface + in-memory + PostgreSQL implementations + seed
+internal/marking      computeEarned / grades / blueprint / analytics mirror
+internal/security     bcrypt / password policy / opaque-token primitives
+internal/httpapi      router, auth/middleware, handlers, reports
+migrations/           embedded PostgreSQL schema (*.sql, filename order)
+```
+
+## Known follow-ups (roadmap)
+
+- **`contextTODO()` propagation** — the Postgres store currently blocks on a
+  plan for request-scoped cancellation/observability; the 55-method `Store`
+  interface (and its in-memory partner) needs a mechanical
+  `ctx context.Context` pass-through before deadlines/tracing are useful.
+- **Out-of-scope modules documented in the product docs but not implemented:**
+  the Next.js dashboard (uses `ALLOWED_ORIGINS` + the token flow), Redis-backed
+  queues, and the Python AI pipeline (FastAPI/Transformers). The
+  `/api/questions/ai/…` generate endpoint now calls a real OCR provider
+  (Mathpix / Cloud Vision / mock) in place of that pipeline, but the server
+  keeps no copy of a reading alongside the generation request — it is returned
+  once and then held client-side and in the `ocr_jobs` record collection. A
+  generate response lost in transit therefore cannot be re-fetched; the client
+  reports it and asks for the page to be submitted again. Persisting readings
+  server-side would need a migration and is deferred.
+
+## Parity guarantees
+
+- Question auto-marking (`mcq`/`trueFalse`) uses exact trimmed, lower-cased
+  match — identical to the client (`submission.dart:computeEarned`).
+- Blueprint generation uses subject/topic filter → subject fallback → shuffle →
+  take n, identical to `AssessmentRepository.blueprintPick`.
+- `gradeLetter`, gap ranking and at-risk thresholds use the client's cut-offs.
+- Seed data is a verbatim port of `LocalStore` seeds (users, classes, students,
+  attendance, gate, bank, assessments, submissions, interventions, messages,
+  notifications, assignments).
