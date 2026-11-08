@@ -1,10 +1,11 @@
-import '../../core/models/app_notification.dart';
-import '../../core/models/announcement.dart';
-import '../../core/models/assessment.dart';
-import '../../core/models/assignment.dart';
-import '../../core/models/attendance.dart';
-import '../../core/models/audit.dart';
-import '../../core/models/class_room.dart';
+import '../models/app_notification.dart';
+import '../models/announcement.dart';
+import '../models/assessment.dart';
+import '../models/assignment.dart';
+import '../models/attendance.dart';
+import '../models/audit.dart';
+import '../models/billing.dart';
+import '../models/class_room.dart';
 import '../../core/models/gate_event.dart';
 import '../../core/models/grading.dart';
 import '../../core/models/intervention.dart';
@@ -270,6 +271,21 @@ class RemoteDataSource {
 
   Future<School> school() async =>
       School.fromJson(await client.get('/api/school') as JsonMap);
+
+  /// The signed-in workspace's plan, subscription, usage and available plans.
+  Future<MyBilling> myBilling() async =>
+      MyBilling.fromJson(await client.get('/api/billing/me') as JsonMap);
+
+  /// Lets the owner of an independent workspace choose a plan. The server
+  /// records the change (and, once live, charges through its payment seam).
+  Future<MyBilling> subscribePlan({
+    required String planId,
+    String billingCycle = 'month',
+  }) async =>
+      MyBilling.fromJson(await client.post('/api/billing/subscribe', {
+        'planId': planId,
+        'billingCycle': billingCycle,
+      }) as JsonMap);
 
   Future<GradingConfig> grading() async => GradingConfig.fromJson(
       await client.get('/api/school/grading') as JsonMap);

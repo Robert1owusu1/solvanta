@@ -1,5 +1,6 @@
 import '../../core/api/api_client.dart';
 import '../../core/api/remote_data_source.dart';
+import '../../core/models/capabilities.dart';
 import '../../core/models/role.dart';
 import '../../core/models/school.dart';
 import '../../core/models/user.dart';
@@ -245,6 +246,8 @@ class AuthRepository {
       }
     }
     await _store.clearSession();
+    // Never carry the previous account's plan into the next session.
+    Capabilities.applyBilling(null);
     // Drop the bearer token with the session, otherwise the next account that
     // signs in on this device starts out presenting the previous one's token
     // (401, then a silent local-only write until a fresh login replaces it).
