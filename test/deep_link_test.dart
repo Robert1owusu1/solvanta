@@ -21,6 +21,10 @@ void main() {
 
   test('announcements resolve for every role', () {
     for (final r in roles) {
+      if (r == AppRole.contentEditor) {
+        expect(resolve(NotificationKind.announcement, r), isNull);
+        continue;
+      }
       expect(resolve(NotificationKind.announcement, r), 'Announcements');
     }
   });

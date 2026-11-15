@@ -8,6 +8,28 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Structure & people (EduMetrics parity, Phase 1). Academic years with terms
+  and an explicit current year; an academic-year rollover that copies
+  class-subject and staff-allocation configuration only (never promoting a
+  pupil); class↔subject allocation; departments with an optional head of
+  department; and an explicit staff-allocation register (teacher × class ×
+  subject × year/term, one class teacher per class/year/term). A new
+  `contentEditor` role writes the question bank and resource library and is
+  refused every pupil, money, marking, audit and account surface. Guardian
+  linking now has a parent request form (`POST /api/guardian-link-requests`,
+  unknown student ids accepted but flagged and unapprovable so the roster
+  cannot be enumerated), a leader decision queue, a family registry
+  (`GET /api/students/guardians`) and a bulk import that creates parents or
+  adds children to an existing account. Accounts can be suspended with a
+  reason and optional expiry, enforced at sign-in and on every authenticated
+  request, with a suspended-account register and one-call lift; bulk account
+  provisioning (`POST /api/user/register/bulk`) reports per-row failures
+  instead of discarding good rows. Class-subject, department, allocation,
+  academic-year, guardian and ban writes are audited. Schema in
+  `017_people_structure.sql`; the six new screens are server-only (never the
+  offline outbox) and registered in the dashboard; RBAC matrices on both sides
+  cover every new route.
+
 - Teacher cover & substitution: a new "Cover & substitution" planner (reached
   from the Timetable header) shows a chosen date's lessons and, per lesson, lets
   school leaders record an absence and assign a substitute (or leave it open),

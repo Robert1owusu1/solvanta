@@ -38,6 +38,7 @@ func TestRoleEndpointMatrix(t *testing.T) {
 	for role, acct := range demoAccounts {
 		tokens[role] = login(t, r, acct[0], acct[1])
 	}
+	tokens["contentEditor"] = contentEditorToken(t, r, tokens["schoolAdmin"])
 
 	cases := []rbacCase{
 		{
@@ -61,7 +62,7 @@ func TestRoleEndpointMatrix(t *testing.T) {
 		{
 			name: "question bank (with answers) is staff-only", method: "GET",
 			path: "/api/questions", body: ``,
-			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "contentEditor"},
 			denied:  []string{"parent", "student"},
 		},
 		{
@@ -73,20 +74,20 @@ func TestRoleEndpointMatrix(t *testing.T) {
 		{
 			name: "create question is teacher+", method: "POST",
 			path: "/api/questions", body: `{"type":"mcq","subjectId":"MATH","classId":"JHS2A","stem":"1+1?","options":["2","3"],"correctAnswer":"2"}`,
-			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "contentEditor"},
 			denied:  []string{"parent", "student"},
 		},
 		{
 			name: "delete question is admin+head", method: "DELETE",
 			path: "/api/questions/Q-MATH-003", body: ``,
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
-			denied:  []string{"teacher", "parent", "student"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
 		},
 		{
 			name: "create assessment is teacher+", method: "POST",
 			path: "/api/assessments", body: `{"title":"T","type":"classTest","subjectId":"MATH","classId":"JHS2A"}`,
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
-			denied:  []string{"parent", "student"},
+			denied:  []string{"parent", "student", "contentEditor"},
 		},
 		{
 			name: "create exam assessment is school leaders only (midTerm)", method: "POST",
@@ -122,13 +123,13 @@ func TestRoleEndpointMatrix(t *testing.T) {
 			name: "list users is admin+head", method: "GET",
 			path: "/api/users", body: ``,
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
-			denied:  []string{"teacher", "parent", "student"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
 		},
 		{
 			name: "audit log is admin+head", method: "GET",
 			path: "/api/audit", body: ``,
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
-			denied:  []string{"teacher", "parent", "student"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
 		},
 		{
 			name: "mark assessment verdicts is teacher+", method: "POST",
@@ -140,7 +141,7 @@ func TestRoleEndpointMatrix(t *testing.T) {
 			name: "save attendance day is staff+", method: "PUT",
 			path: "/api/attendance/class/JHS2A/date/2026-09-20", body: `{"records":[]}`,
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
-			denied:  []string{"parent", "student"},
+			denied:  []string{"parent", "student", "contentEditor"},
 		},
 		{
 			name: "attendance correction is teacher+", method: "POST",
@@ -165,6 +166,80 @@ func TestRoleEndpointMatrix(t *testing.T) {
 			path: "/api/audit", body: ``,
 			allowed: nil,
 			denied:  []string{"parent", "student", "teacher"},
+		},
+		{
+			name: "structure writes are leaders only", method: "PUT",
+			path: "/api/structure/classes/JHS2A/subjects/ENG", body: `{"academicYearId":""}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "academic year writes are leaders only", method: "POST",
+			path: "/api/academic/years", body: `{"name":"2030/2031"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "staff allocation writes are leaders only", method: "POST",
+			path: "/api/staff/assignments", body: `{"userId":"USR-TCH-001","classId":"JHS2A","subjectId":"SCI"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "guardian link request is parent-only", method: "POST",
+			path: "/api/guardian-link-requests", body: `{"studentId":"STU-002"}`,
+			allowed: []string{"parent"},
+			denied:  []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "student", "contentEditor"},
+		},
+		{
+			name: "guardian queue is leaders only", method: "GET",
+			path: "/api/guardian-link-requests", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "guardian registry is leaders only", method: "GET",
+			path: "/api/students/guardians", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "bulk provisioning is admin-only", method: "POST",
+			path:    "/api/user/register/bulk",
+			body:    `{"users":[{"name":"Bulk","email":"bulk.matrix@school.gh","password":"Strong123","role":"teacher"}]}`,
+			allowed: []string{"superAdmin", "schoolAdmin"},
+			denied:  []string{"headteacher", "teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "resource records accept content editors", method: "PUT",
+			path:    "/api/records/resources/RES-MATRIX-1",
+			body:    `{"id":"RES-MATRIX-1","classId":"JHS2A","title":"Notes"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "contentEditor"},
+			denied:  []string{"parent", "student"},
+		},
+		{
+			name: "account bans are leaders only", method: "POST",
+			path: "/api/user/USR-TCH-001/ban", body: `{"reason":"matrix"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "suspended-account register is leaders only", method: "GET",
+			path: "/api/user/banned", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "bulk allocations are leaders only", method: "POST",
+			path: "/api/staff/assignments/bulk", body: `{"assignments":[]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "bulk allocation delete is leaders only", method: "POST",
+			path: "/api/staff/assignments/bulk-delete", body: `{"ids":[]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
 		},
 	}
 

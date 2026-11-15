@@ -8,7 +8,8 @@ enum AppRole {
   parent('Parent / Guardian'),
   student('Student'),
   staff('Authorized Staff'),
-  educationAuthority('Education Authority');
+  educationAuthority('Education Authority'),
+  contentEditor('Content Editor');
 
   const AppRole(this.label);
 
@@ -19,6 +20,12 @@ enum AppRole {
   bool get isTeacher => this == AppRole.teacher;
   bool get isParent => this == AppRole.parent;
   bool get isStudent => this == AppRole.student;
+
+  /// A curriculum-only account: writes the question bank and resources, and
+  /// never sees pupils, money, marks or the audit trail. Deliberately not
+  /// "school staff" — an empty staff scope would otherwise leak the roster.
+  bool get isContentEditor => this == AppRole.contentEditor;
+
   bool get isSchoolStaff =>
       this == AppRole.superAdmin ||
       this == AppRole.schoolAdmin ||
@@ -80,8 +87,12 @@ enum AppRole {
       canCreateAssessments &&
       (!examRestrictedTypes.contains(type) || canCreateExams);
 
-  bool get canManageQuestionBank => canCreateAssessments;
+  bool get canManageQuestionBank =>
+      canCreateAssessments || isContentEditor;
   bool get canCreateAssignments => canCreateAssessments;
+
+  /// Add or edit the shared resource library (staff and curriculum editors).
+  bool get canManageResources => isSchoolStaff || isContentEditor;
 
   /// Record the daily roll / gate check-ins (staff + teachers + admins).
   bool get canSaveAttendance => isSchoolStaff;

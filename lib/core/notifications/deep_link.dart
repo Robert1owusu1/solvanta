@@ -50,7 +50,9 @@ String? notificationDestination(NotificationKind kind, AppRole role) {
       if (role.canCreateAssessments) return 'Interventions';
       return null;
     case NotificationKind.announcement:
-      // Every role has the Announcements module.
+      // Every role has the Announcements module except the curriculum-only
+      // editor, whose dashboard deliberately stays on question bank/resources.
+      if (role == AppRole.contentEditor) return null;
       return 'Announcements';
     case NotificationKind.system:
       return null;

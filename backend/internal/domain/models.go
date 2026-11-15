@@ -27,6 +27,9 @@ const (
 	RoleStudent      = "student"
 	RoleStaff        = "staff"
 	RoleEduAuthority = "educationAuthority"
+	// RoleContentEditor writes curriculum content (question bank, resources)
+	// and nothing else: no student, attendance, assessment, fee or audit data.
+	RoleContentEditor = "contentEditor"
 )
 
 // AssessmentType mirrors AssessmentType.name values.
@@ -147,6 +150,24 @@ type User struct {
 	// confirm a code. Both are server-only — never serialised to any client.
 	MFASecret  string `json:"-"`
 	MFAEnabled bool   `json:"-"`
+
+	// Account banning (leaders only). BanExpires is yyyy-mm-dd; empty means
+	// permanent. A ban is enforced at sign-in and on every authenticated
+	// request, so revoking a session is not delayed to token expiry.
+	Banned     bool   `json:"banned,omitempty"`
+	BanReason  string `json:"banReason,omitempty"`
+	BanExpires string `json:"banExpires,omitempty"`
+	BannedAt   string `json:"bannedAt,omitempty"`
+}
+
+// BanActive reports whether the account is banned on the given yyyy-mm-dd
+// date. An expired ban no longer applies (the record is kept for the audit
+// trail until a leader lifts it explicitly or a new ban overwrites it).
+func (u User) BanActive(on string) bool {
+	if !u.Banned {
+		return false
+	}
+	return u.BanExpires == "" || on <= u.BanExpires
 }
 
 func (u User) IsSchoolStaff() bool {

@@ -303,6 +303,12 @@ func (s *Server) requireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		// A ban takes effect on the next request, not at token expiry.
+		if u.BanActive(today()) {
+			fail(c, http.StatusForbidden, "This account has been suspended. Contact your school administrator.")
+			c.Abort()
+			return
+		}
 		// A suspended school's staff and families are signed out everywhere
 		// at once; the platform's super admin can still reach it.
 		if !u.IsSuperAdmin() && s.tenants.Suspended(tc.Sch) {
@@ -398,6 +404,34 @@ func (s *Server) afterSuccess(fn func(*gin.Context)) gin.HandlerFunc {
 		if c.Writer.Status() < 300 {
 			fn(c)
 		}
+	}
+}
+
+// contentEditorScope keeps the curriculum-only role out of pupil, money,
+// marking and audit surfaces. Some of those routes are open to every signed-in
+// user (the roster, assessments and attendance are read-scoped inside their
+// handlers), so the role is refused here rather than relying on an empty
+// result. Question-bank, resources and school-configuration routes stay open.
+func (s *Server) contentEditorScope() gin.HandlerFunc {
+	denied := []string{
+		"/api/students", "/api/attendance", "/api/gate", "/api/assessments",
+		"/api/invoices", "/api/payments", "/api/fees", "/api/audit",
+		"/api/interventions", "/api/reports", "/api/sync",
+	}
+	return func(c *gin.Context) {
+		if currentUser(c).Role != domain.RoleContentEditor {
+			c.Next()
+			return
+		}
+		path := c.Request.URL.Path
+		for _, prefix := range denied {
+			if path == prefix || strings.HasPrefix(path, prefix+"/") {
+				fail(c, http.StatusForbidden, "This account may only manage curriculum content")
+				c.Abort()
+				return
+			}
+		}
+		c.Next()
 	}
 }
 
@@ -576,7 +610,7 @@ func (s *Server) Router() *gin.Engine {
 	}
 
 	api := r.Group("/api", limitRequestBody())
-	api.Use(s.requireAuth(), s.apiRateLimit(), s.blockArchivedWrites())
+	api.Use(s.requireAuth(), s.apiRateLimit(), s.blockArchivedWrites(), s.contentEditorScope())
 
 	api.GET("/subjects", func(c *gin.Context) { sendJSON(c, domain.Subjects) })
 
@@ -654,6 +688,42 @@ func (s *Server) Router() *gin.Engine {
 		school.DELETE("/classes/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.deleteClass)
 	}
 
+	// Structure & people (parity Phase 1). Reads are open to every signed-in
+	// user; configuration writes are leadership-only.
+	years := api.Group("/academic/years", s.schoolScope())
+	{
+		years.GET("", s.listAcademicYears)
+		years.POST("", requireRole(structureWriters...), s.createAcademicYear)
+		years.PUT("/:id", requireRole(structureWriters...), s.updateAcademicYear)
+		years.DELETE("/:id", requireRole(structureWriters...), s.deleteAcademicYear)
+		years.POST("/:id/activate", requireRole(structureWriters...), s.activateAcademicYear)
+		years.GET("/:id/current", s.academicYearCurrent)
+		years.POST("/:id/rollover", requireRole(structureWriters...), s.rolloverAcademicYear)
+		years.GET("/:id/terms", s.academicYearTerms)
+	}
+
+	structure := api.Group("/structure", s.schoolScope())
+	{
+		structure.GET("/classes-subjects", s.listClassSubjects)
+		structure.GET("/classes/:id/subjects/:subjectId", s.getClassSubject)
+		structure.PUT("/classes/:id/subjects/:subjectId", requireRole(structureWriters...), s.putClassSubject)
+		structure.DELETE("/classes/:id/subjects/:subjectId", requireRole(structureWriters...), s.deleteClassSubject)
+		structure.GET("/departments", s.listDepartments)
+		structure.POST("/departments", requireRole(structureWriters...), s.saveDepartment)
+		structure.PUT("/departments/:id", requireRole(structureWriters...), s.saveDepartment)
+		structure.DELETE("/departments/:id", requireRole(structureWriters...), s.deleteDepartment)
+	}
+
+	staff := api.Group("/staff", s.schoolScope())
+	{
+		staff.GET("/assignments", s.listStaffAssignments)
+		staff.POST("/assignments", requireRole(structureWriters...), s.createStaffAssignment)
+		staff.POST("/assignments/bulk", requireRole(structureWriters...), s.bulkStaffAssignments)
+		staff.POST("/assignments/bulk-delete", requireRole(structureWriters...), s.bulkDeleteStaffAssignments)
+		staff.PUT("/assignments/:id", requireRole(structureWriters...), s.updateStaffAssignment)
+		staff.DELETE("/assignments/:id", requireRole(structureWriters...), s.deleteStaffAssignment)
+	}
+
 	users := api.Group("/users", s.schoolScope())
 	{
 		users.GET("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.listUsers)
@@ -665,9 +735,24 @@ func (s *Server) Router() *gin.Engine {
 		users.PATCH("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin), s.updateUser)
 	}
 
+	// Account lifecycle keeps the singular /user paths the contract names:
+	// a suspended-account register, ban/unban, and bulk provisioning (gated
+	// exactly like single-account creation, not the headteacher).
+	user := api.Group("/user", s.schoolScope())
+	{
+		user.GET("/banned", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.listBannedUsers)
+		user.POST("/register/bulk", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin),
+			s.requireFeature(domain.FeatStaffManage), s.bulkCreateUsers)
+		user.POST("/:id/ban", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.banUser)
+		user.POST("/:id/unban", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.unbanUser)
+	}
+
 	students := api.Group("/students", s.schoolScope())
 	{
 		students.GET("", s.listStudents)
+		// The guardian registry is a static path under /students, so it is
+		// registered before the :id wildcard.
+		students.GET("/guardians", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.listGuardians)
 		students.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
 			s.requirePlanLimit(domain.LimitMaxStudents, func(c *gin.Context) int { return len(s.db(c).Students()) }),
 			s.afterSuccess(s.recordTenantUsage), s.createStudent)
@@ -677,6 +762,24 @@ func (s *Server) Router() *gin.Engine {
 		students.POST("/:id/graduate", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.graduateStudent)
 		students.POST("/:id/pickup/authorize", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.authorizePickup)
 		students.POST("/:id/pickup/revoke", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.revokePickup)
+	}
+
+	guardians := api.Group("/guardians", s.schoolScope())
+	{
+		guardians.GET("/me", s.myGuardian)
+		guardians.POST("/bulk", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin),
+			s.requireFeature(domain.FeatStaffManage), s.bulkGuardians)
+	}
+
+	links := api.Group("/guardian-link-requests", s.schoolScope())
+	{
+		links.POST("", requireRole(domain.RoleParent), s.createGuardianLinkRequest)
+		links.GET("/me", s.myGuardianLinkRequests)
+		links.GET("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.listGuardianLinkRequests)
+		links.POST("/:id/approve", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+			func(c *gin.Context) { s.decideGuardianLinkRequest(c, true) })
+		links.POST("/:id/reject", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+			func(c *gin.Context) { s.decideGuardianLinkRequest(c, false) })
 	}
 
 	attendance := api.Group("/attendance", s.schoolScope())
@@ -699,10 +802,10 @@ func (s *Server) Router() *gin.Engine {
 
 	questions := api.Group("/questions", s.schoolScope())
 	{
-		questions.GET("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff),
+		questions.GET("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff, domain.RoleContentEditor),
 			func(c *gin.Context) { sendJSON(c, s.db(c).Questions()) })
-		questions.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createQuestion)
-		questions.PATCH("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.updateQuestion)
+		questions.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleContentEditor), s.createQuestion)
+		questions.PATCH("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleContentEditor), s.updateQuestion)
 		questions.DELETE("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.deleteQuestion)
 		// AI capture/generation: closed on the API for a school in `manual`
 		// marking mode (requireAIMarkingAllowed), the same way the UI hides it.

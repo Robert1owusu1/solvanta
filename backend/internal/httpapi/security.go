@@ -144,7 +144,7 @@ func checkPasswordPolicy(pw string) string {
 
 func validRole(role string) bool {
 	switch role {
-	case "superAdmin", "schoolAdmin", "headteacher", "teacher", "parent", "student", "staff", "educationAuthority":
+	case "superAdmin", "schoolAdmin", "headteacher", "teacher", "parent", "student", "staff", "educationAuthority", "contentEditor":
 		return true
 	}
 	return false

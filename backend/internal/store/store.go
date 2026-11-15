@@ -53,6 +53,34 @@ type Store interface {
 	// forgets the email in the directory (Tenants.ForgetEmail).
 	DeleteUser(id string) error
 
+	// Structure & people (parity Phase 1). These are school configuration
+	// rows, not synchronised per-student records.
+	AcademicYears() []domain.AcademicYear
+	AcademicYearByID(id string) (domain.AcademicYear, bool)
+	SaveAcademicYear(y domain.AcademicYear) error
+	DeleteAcademicYear(id string) error
+	// SetCurrentAcademicYear makes exactly one year current (clearing others).
+	SetCurrentAcademicYear(id string) error
+
+	ClassSubjects() []domain.ClassSubject
+	SaveClassSubject(cs domain.ClassSubject) error
+	DeleteClassSubject(classID, subjectID, academicYearID string) error
+
+	Departments() []domain.Department
+	DepartmentByID(id string) (domain.Department, bool)
+	SaveDepartment(d domain.Department) error
+	DeleteDepartment(id string) error
+
+	StaffAssignments() []domain.StaffAssignment
+	StaffAssignmentByID(id string) (domain.StaffAssignment, bool)
+	StaffAssignmentsForUser(userID string) []domain.StaffAssignment
+	SaveStaffAssignment(a domain.StaffAssignment) error
+	DeleteStaffAssignment(id string) error
+
+	GuardianLinkRequests() []domain.GuardianLinkRequest
+	GuardianLinkRequestByID(id string) (domain.GuardianLinkRequest, bool)
+	SaveGuardianLinkRequest(r domain.GuardianLinkRequest) error
+
 	// Classes
 	Classes() []domain.ClassRoom
 	ClassByID(id string) (domain.ClassRoom, bool)
@@ -202,37 +230,42 @@ type Store interface {
 type Memory struct {
 	mu sync.RWMutex
 
-	school          domain.School
-	term            domain.SchoolTerm
-	grading         map[string][]byte // schoolID → JSON, so callers get a copy
-	finished        map[string][]byte // schoolID → JSON list, oldest first
-	users           []domain.User
-	classes         []domain.ClassRoom
-	students        []domain.Student
-	attendance      []domain.AttendanceRecord
-	gate            []domain.GateEvent
-	questions       []domain.Question
-	aiRequests      []domain.GenRequest
-	assessments     []domain.Assessment
-	submissions     []domain.Submission
-	interventions   []domain.Intervention
-	messages        []domain.Message
-	announcements   []domain.Announcement
-	notifications   []domain.Notification
-	assignments     []domain.Assignment
-	invoices        []domain.Invoice
-	payments        []domain.Payment
-	audit           []domain.AuditEntry
-	refreshTokens   map[string]refreshRecord
-	notifReads      map[string]map[string]bool // userID → notification ids
-	records         map[string][]domain.Record // kind → records
-	scanImages      map[string]scanImage
-	markingSchemes  []domain.MarkingScheme
-	schemeQuestions []domain.SchemeQuestion
-	acceptedAnswers []domain.AcceptedAnswer
-	misconceptions  []domain.Misconception
-	scanPages       []domain.ScanPage
-	markingDrafts   []domain.MarkingDraft
+	school           domain.School
+	term             domain.SchoolTerm
+	grading          map[string][]byte // schoolID → JSON, so callers get a copy
+	finished         map[string][]byte // schoolID → JSON list, oldest first
+	users            []domain.User
+	classes          []domain.ClassRoom
+	academicYears    []domain.AcademicYear
+	classSubjects    []domain.ClassSubject
+	departments      []domain.Department
+	staffAssignments []domain.StaffAssignment
+	guardianLinks    []domain.GuardianLinkRequest
+	students         []domain.Student
+	attendance       []domain.AttendanceRecord
+	gate             []domain.GateEvent
+	questions        []domain.Question
+	aiRequests       []domain.GenRequest
+	assessments      []domain.Assessment
+	submissions      []domain.Submission
+	interventions    []domain.Intervention
+	messages         []domain.Message
+	announcements    []domain.Announcement
+	notifications    []domain.Notification
+	assignments      []domain.Assignment
+	invoices         []domain.Invoice
+	payments         []domain.Payment
+	audit            []domain.AuditEntry
+	refreshTokens    map[string]refreshRecord
+	notifReads       map[string]map[string]bool // userID → notification ids
+	records          map[string][]domain.Record // kind → records
+	scanImages       map[string]scanImage
+	markingSchemes   []domain.MarkingScheme
+	schemeQuestions  []domain.SchemeQuestion
+	acceptedAnswers  []domain.AcceptedAnswer
+	misconceptions   []domain.Misconception
+	scanPages        []domain.ScanPage
+	markingDrafts    []domain.MarkingDraft
 }
 
 type scanImage struct {
@@ -396,6 +429,216 @@ func (m *Memory) DeleteUser(id string) error {
 		}
 	}
 	m.users = out
+	return nil
+}
+
+// --- Structure & people (parity Phase 1) ---
+
+func cloneYear(y domain.AcademicYear) domain.AcademicYear {
+	y.Terms = slices.Clone(y.Terms)
+	return y
+}
+
+func (m *Memory) AcademicYears() []domain.AcademicYear {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.AcademicYear, 0, len(m.academicYears))
+	for _, y := range m.academicYears {
+		out = append(out, cloneYear(y))
+	}
+	return out
+}
+
+func (m *Memory) AcademicYearByID(id string) (domain.AcademicYear, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, y := range m.academicYears {
+		if y.ID == id {
+			return cloneYear(y), true
+		}
+	}
+	return domain.AcademicYear{}, false
+}
+
+func (m *Memory) SaveAcademicYear(y domain.AcademicYear) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.academicYears = upsert(m.academicYears, y.ID, cloneYear(y))
+	return nil
+}
+
+func (m *Memory) DeleteAcademicYear(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]domain.AcademicYear, 0, len(m.academicYears))
+	for _, y := range m.academicYears {
+		if y.ID != id {
+			out = append(out, y)
+		}
+	}
+	m.academicYears = out
+	return nil
+}
+
+func (m *Memory) SetCurrentAcademicYear(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.academicYears {
+		m.academicYears[i].Current = m.academicYears[i].ID == id
+	}
+	return nil
+}
+
+func (m *Memory) ClassSubjects() []domain.ClassSubject {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.classSubjects)
+}
+
+func (m *Memory) SaveClassSubject(cs domain.ClassSubject) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.classSubjects {
+		e := m.classSubjects[i]
+		if e.ClassID == cs.ClassID && e.SubjectID == cs.SubjectID && e.AcademicYearID == cs.AcademicYearID {
+			m.classSubjects[i] = cs
+			return nil
+		}
+	}
+	m.classSubjects = append(m.classSubjects, cs)
+	return nil
+}
+
+func (m *Memory) DeleteClassSubject(classID, subjectID, academicYearID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]domain.ClassSubject, 0, len(m.classSubjects))
+	for _, e := range m.classSubjects {
+		if e.ClassID == classID && e.SubjectID == subjectID && e.AcademicYearID == academicYearID {
+			continue
+		}
+		out = append(out, e)
+	}
+	m.classSubjects = out
+	return nil
+}
+
+func cloneDepartment(d domain.Department) domain.Department {
+	d.SubjectIDs = slices.Clone(d.SubjectIDs)
+	return d
+}
+
+func (m *Memory) Departments() []domain.Department {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.Department, 0, len(m.departments))
+	for _, d := range m.departments {
+		out = append(out, cloneDepartment(d))
+	}
+	return out
+}
+
+func (m *Memory) DepartmentByID(id string) (domain.Department, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, d := range m.departments {
+		if d.ID == id {
+			return cloneDepartment(d), true
+		}
+	}
+	return domain.Department{}, false
+}
+
+func (m *Memory) SaveDepartment(d domain.Department) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.departments = upsert(m.departments, d.ID, cloneDepartment(d))
+	return nil
+}
+
+func (m *Memory) DeleteDepartment(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]domain.Department, 0, len(m.departments))
+	for _, d := range m.departments {
+		if d.ID != id {
+			out = append(out, d)
+		}
+	}
+	m.departments = out
+	return nil
+}
+
+func (m *Memory) StaffAssignments() []domain.StaffAssignment {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.staffAssignments)
+}
+
+func (m *Memory) StaffAssignmentByID(id string) (domain.StaffAssignment, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, a := range m.staffAssignments {
+		if a.ID == id {
+			return a, true
+		}
+	}
+	return domain.StaffAssignment{}, false
+}
+
+func (m *Memory) StaffAssignmentsForUser(userID string) []domain.StaffAssignment {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []domain.StaffAssignment
+	for _, a := range m.staffAssignments {
+		if a.UserID == userID {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func (m *Memory) SaveStaffAssignment(a domain.StaffAssignment) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.staffAssignments = upsert(m.staffAssignments, a.ID, a)
+	return nil
+}
+
+func (m *Memory) DeleteStaffAssignment(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]domain.StaffAssignment, 0, len(m.staffAssignments))
+	for _, a := range m.staffAssignments {
+		if a.ID != id {
+			out = append(out, a)
+		}
+	}
+	m.staffAssignments = out
+	return nil
+}
+
+func (m *Memory) GuardianLinkRequests() []domain.GuardianLinkRequest {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.guardianLinks)
+}
+
+func (m *Memory) GuardianLinkRequestByID(id string) (domain.GuardianLinkRequest, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, r := range m.guardianLinks {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return domain.GuardianLinkRequest{}, false
+}
+
+func (m *Memory) SaveGuardianLinkRequest(r domain.GuardianLinkRequest) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.guardianLinks = upsert(m.guardianLinks, r.ID, r)
 	return nil
 }
 

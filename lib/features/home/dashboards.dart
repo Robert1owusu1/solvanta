@@ -5,11 +5,16 @@ import '../../core/models/role.dart';
 import '../../core/models/school.dart';
 import '../../core/models/user.dart';
 import '../admin/parent_linking_screen.dart';
+import '../admin/academic_years_screen.dart';
+import '../admin/accounts_access_screen.dart';
+import '../admin/guardian_registry_screen.dart';
 import '../admin/plans_screen.dart';
+import '../admin/school_structure_screen.dart';
 import '../admin/usage_screen.dart';
 import '../admin/school_admin_screen.dart';
 import '../admin/schools_screen.dart';
 import '../admin/sms_screen.dart';
+import '../admin/staff_allocations_screen.dart';
 import '../admin/staff_screen.dart';
 import '../assessment/assessments_screen.dart';
 import '../assessment/question_bank_screen.dart';
@@ -37,6 +42,7 @@ import '../reports/reports_screen.dart';
 import '../resources/resources_screen.dart';
 import '../safety/safety_gate_screen.dart';
 import '../safety/safety_training_screen.dart';
+import '../students/guardian_link_screen.dart';
 import '../students/student_qr_screen.dart';
 import '../students/students_screen.dart';
 import '../timetable/timetable_screen.dart';
@@ -53,6 +59,21 @@ final _adminModules = [
   Module(Icons.school, 'School & Classes', NavSection.people,
       subtitle: 'School info, streams & class setup',
       builder: (_) => const SchoolAdminScreen()),
+  Module(Icons.event_repeat, 'Academic Years', NavSection.people,
+      subtitle: 'Year dates, current year & rollover',
+      builder: (_) => const AcademicYearsScreen()),
+  Module(Icons.account_tree_outlined, 'School Structure', NavSection.people,
+      subtitle: 'Class subjects & departments',
+      builder: (_) => const SchoolStructureScreen()),
+  Module(Icons.assignment_ind, 'Staff Allocations', NavSection.people,
+      subtitle: 'Who teaches which class & subject',
+      builder: (_) => const StaffAllocationsScreen()),
+  Module(Icons.family_restroom, 'Guardian Registry', NavSection.people,
+      subtitle: 'Families, link requests & bulk import',
+      builder: (_) => const GuardianRegistryScreen()),
+  Module(Icons.manage_accounts, 'Accounts & Access', NavSection.people,
+      subtitle: 'Staff accounts, suspensions & bulk import',
+      builder: (_) => const AccountsAccessScreen()),
   Module(Icons.link, 'Parent Linking', NavSection.people,
       subtitle: 'Link parents to students',
       builder: (_) => const ParentLinkingScreen()),
@@ -220,6 +241,9 @@ final _parentModules = [
   Module(Icons.event_available, 'Attendance', NavSection.daily,
       subtitle: 'Days present & absence',
       builder: (_) => const ParentChildViewScreen()),
+  Module(Icons.link, 'Link a Child', NavSection.people,
+      subtitle: 'Request a link to your child',
+      builder: (_) => const GuardianLinkScreen()),
   Module(Icons.forum, 'Teacher Feedback', NavSection.comms,
       subtitle: 'Messages & updates',
       builder: (_) => const MessagesScreen()),
@@ -365,6 +389,32 @@ class StaffDashboard extends StatelessWidget {
   }
 }
 
+/// Curriculum authors see their two writing surfaces and nothing pupil- or
+/// money-related, matching the server's content-editor scope.
+final _contentEditorModules = [
+  Module(Icons.shelves, 'Question Bank', NavSection.teaching,
+      subtitle: 'Write & tag curriculum-aligned questions',
+      builder: (_) => const QuestionBankScreen()),
+  Module(Icons.library_books, 'Resources', NavSection.teaching,
+      subtitle: 'Video, worksheet & PDF library',
+      builder: (_) => const ResourcesScreen()),
+];
+
+class ContentEditorDashboard extends StatelessWidget {
+  const ContentEditorDashboard({super.key, required this.user});
+
+  final User user;
+
+  @override
+  Widget build(BuildContext context) {
+    return DashboardScaffold(
+      user: user,
+      listTitle: 'Curriculum content',
+      modules: _contentEditorModules,
+    );
+  }
+}
+
 /// The module set a role may reach — the single source of truth that
 /// [`dashboardFor`] uses. Mirrors the backend's per-route role gates.
 List<Module> modulesFor(AppRole role) => _capabilityFiltered(switch (role) {
@@ -374,6 +424,7 @@ List<Module> modulesFor(AppRole role) => _capabilityFiltered(switch (role) {
       AppRole.parent => _parentModules,
       AppRole.student => _studentModules,
       AppRole.staff || AppRole.educationAuthority => _staffModules,
+      AppRole.contentEditor => _contentEditorModules,
     });
 
 /// Module labels that belong to a school-only feature — hidden in an
@@ -382,6 +433,12 @@ List<Module> modulesFor(AppRole role) => _capabilityFiltered(switch (role) {
 const _moduleFeature = <String, String>{
   'Staff & Teachers': Feature.staffManage,
   'Parent Linking': Feature.parentStudent,
+  'Academic Years': Feature.staffManage,
+  'School Structure': Feature.staffManage,
+  'Staff Allocations': Feature.staffManage,
+  'Guardian Registry': Feature.parentStudent,
+  'Accounts & Access': Feature.staffManage,
+  'Link a Child': Feature.parentStudent,
   'Safety Gate': Feature.gate,
   'Safety Training': Feature.gate,
   'Check-in': Feature.gate,
@@ -412,4 +469,5 @@ Widget dashboardFor(User user) => switch (user.role) {
       AppRole.parent => ParentDashboard(user: user),
       AppRole.student => StudentDashboard(user: user),
       AppRole.staff || AppRole.educationAuthority => StaffDashboard(user: user),
+      AppRole.contentEditor => ContentEditorDashboard(user: user),
     };

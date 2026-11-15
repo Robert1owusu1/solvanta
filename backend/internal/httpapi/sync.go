@@ -33,6 +33,11 @@ func (s *Server) visibleStudents(c *gin.Context, u domain.User) map[string]bool 
 		return ids
 	case domain.RoleStudent:
 		return map[string]bool{stringToStudentID(u.ID): true}
+	case domain.RoleContentEditor:
+		// Content editors write curriculum material only. An explicit empty
+		// map keeps the nil-returning default ("see every student") from
+		// leaking the roster to a role that must never touch pupil data.
+		return map[string]bool{}
 	}
 	return nil
 }

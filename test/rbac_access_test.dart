@@ -60,6 +60,11 @@ void main() {
         'Parent Linking',
         'Safety Training',
         'Reports & Export',
+        'Academic Years',
+        'School Structure',
+        'Staff Allocations',
+        'Guardian Registry',
+        'Accounts & Access',
       ]));
     });
 
@@ -90,7 +95,8 @@ void main() {
     test('parent only sees their children surfaces', () {
       final parent = labels(AppRole.parent);
       expect(parent, ['Arrival / Departure', 'Results & Reports',
-        'Attendance', 'Teacher Feedback', 'Announcements', 'My Fees']);
+        'Attendance', 'Link a Child', 'Teacher Feedback', 'Announcements',
+        'My Fees']);
       expect(parent, isNot(contains('Audit Log')));
       expect(parent, isNot(contains('Question Bank')));
       expect(parent, isNot(contains('Assignments')));
@@ -123,6 +129,17 @@ void main() {
     test('education authority routes like staff', () {
       expect(labels(AppRole.educationAuthority), labels(AppRole.staff));
     });
+
+    test('content editor sees curriculum surfaces only', () {
+      final editor = labels(AppRole.contentEditor);
+      expect(editor, ['Question Bank', 'Resources']);
+      expect(editor, isNot(contains('Students')));
+      expect(editor, isNot(contains('Staff & Teachers')));
+      expect(editor, isNot(contains('Audit Log')));
+      expect(editor, isNot(contains('Fees & Payments')));
+      expect(editor, isNot(contains('Assessments')));
+      expect(editor, isNot(contains('Mark Work')));
+    });
   });
 
   group('independent workspace — module grid', () {
@@ -139,6 +156,12 @@ void main() {
       expect(grid, isNot(contains('Audit Log')));
       expect(grid, isNot(contains('Announcements')));
       expect(grid, isNot(contains('Fees & Payments')));
+      // Phase 1 shared configuration is school-only too.
+      expect(grid, isNot(contains('Academic Years')));
+      expect(grid, isNot(contains('School Structure')));
+      expect(grid, isNot(contains('Staff Allocations')));
+      expect(grid, isNot(contains('Guardian Registry')));
+      expect(grid, isNot(contains('Accounts & Access')));
       // Classroom modules stay.
       expect(grid, containsAll(<String>['Students', 'Assessments', 'Mark Work']));
     });
@@ -167,6 +190,8 @@ void main() {
       expect(dashboardFor(userWith(AppRole.staff)), isA<StaffDashboard>());
       expect(dashboardFor(userWith(AppRole.educationAuthority)),
           isA<StaffDashboard>());
+      expect(dashboardFor(userWith(AppRole.contentEditor)),
+          isA<ContentEditorDashboard>());
     });
   });
 
@@ -187,8 +212,13 @@ void main() {
             r == AppRole.headteacher ||
             r == AppRole.teacher;
         expect(r.canCreateAssessments, expected, reason: '$r');
-        expect(r.canManageQuestionBank, expected, reason: '$r');
+        // A curriculum editor may write the question bank without being able
+        // to create assessments.
+        expect(r.canManageQuestionBank, expected || r.isContentEditor,
+            reason: '$r');
         expect(r.canCreateAssignments, expected, reason: '$r');
+        expect(r.canManageResources, r.isSchoolStaff || r.isContentEditor,
+            reason: '$r');
       }
     });
 
@@ -234,6 +264,18 @@ void main() {
         expect(r.canViewAudit, expected, reason: '$r');
       }
     });
+
+    test('content editor never becomes school staff', () {
+      expect(AppRole.contentEditor.isSchoolStaff, isFalse);
+      expect(AppRole.contentEditor.canViewAllStudents, isFalse);
+      expect(AppRole.contentEditor.canAdministerStudents, isFalse);
+      expect(AppRole.contentEditor.canSaveAttendance, isFalse);
+      expect(AppRole.contentEditor.canPostAnnouncements, isFalse);
+      expect(AppRole.contentEditor.canViewAudit, isFalse);
+      expect(AppRole.contentEditor.canCreateExams, isFalse);
+      expect(AppRole.contentEditor.canManageQuestionBank, isTrue);
+      expect(AppRole.contentEditor.canManageResources, isTrue);
+    });
   });
 
   group('registration', () {
@@ -255,6 +297,7 @@ void main() {
       expect(find.text('Super'), findsNothing);
       expect(find.text('Authorized'), findsNothing);
       expect(find.text('Education'), findsNothing);
+      expect(find.text('Content'), findsNothing);
     });
   });
 }

@@ -364,12 +364,13 @@ func (p *Postgres) SaveTerm(t domain.SchoolTerm) error {
 // --- Users (doc §9) ---
 
 const userColumns = `id, name, email, COALESCE(phone,''), password, role,
-	COALESCE(school_id,''), COALESCE(class_id,''), COALESCE(mfa_secret,''), COALESCE(mfa_enabled,FALSE)`
+	COALESCE(school_id,''), COALESCE(class_id,''), COALESCE(mfa_secret,''), COALESCE(mfa_enabled,FALSE),
+	COALESCE(banned,FALSE), COALESCE(ban_reason,''), COALESCE(ban_expires::text,''), COALESCE(banned_at,'')`
 
 func scanUser(row interface{ Scan(...any) error }) (domain.User, error) {
 	var u domain.User
 	err := row.Scan(&u.ID, &u.Name, &u.Email, &u.Phone, &u.Password, &u.Role, &u.SchoolID, &u.ClassID,
-		&u.MFASecret, &u.MFAEnabled)
+		&u.MFASecret, &u.MFAEnabled, &u.Banned, &u.BanReason, &u.BanExpires, &u.BannedAt)
 	return u, err
 }
 
@@ -448,15 +449,19 @@ func (p *Postgres) SaveUser(u domain.User) error {
 	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(contextTODO(), `
-		INSERT INTO users (id, name, email, phone, password, role, school_id, class_id, mfa_secret, mfa_enabled)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		INSERT INTO users (id, name, email, phone, password, role, school_id, class_id, mfa_secret, mfa_enabled,
+			banned, ban_reason, ban_expires, banned_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT (id) DO UPDATE SET
 			name = EXCLUDED.name, email = EXCLUDED.email, phone = EXCLUDED.phone,
 			password = EXCLUDED.password, role = EXCLUDED.role,
 			school_id = EXCLUDED.school_id, class_id = EXCLUDED.class_id,
-			mfa_secret = EXCLUDED.mfa_secret, mfa_enabled = EXCLUDED.mfa_enabled`,
+			mfa_secret = EXCLUDED.mfa_secret, mfa_enabled = EXCLUDED.mfa_enabled,
+			banned = EXCLUDED.banned, ban_reason = EXCLUDED.ban_reason,
+			ban_expires = EXCLUDED.ban_expires, banned_at = EXCLUDED.banned_at`,
 		u.ID, u.Name, u.Email, nullStr(u.Phone), u.Password, u.Role, nullStr(u.SchoolID), nullStr(u.ClassID),
-		nullStr(u.MFASecret), u.MFAEnabled); err != nil {
+		nullStr(u.MFASecret), u.MFAEnabled, u.Banned, nullStr(u.BanReason), nullStr(u.BanExpires),
+		nullStr(u.BannedAt)); err != nil {
 		p.errLog("SaveUser", err)
 		return err
 	}
@@ -502,6 +507,378 @@ func (p *Postgres) DeleteUser(id string) error {
 	}
 	if err := tx.Commit(); err != nil {
 		p.errLog("DeleteUser commit", err)
+		return err
+	}
+	return nil
+}
+
+// --- Structure & people (parity Phase 1) ---
+
+func (p *Postgres) AcademicYears() []domain.AcademicYear {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, COALESCE(start_date::text,''), COALESCE(end_date::text,''),
+		       is_current, COALESCE(terms::text,'[]')
+		FROM academic_years ORDER BY start_date DESC NULLS LAST, id`)
+	if err != nil {
+		p.errLog("AcademicYears", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.AcademicYear
+	for rows.Next() {
+		var y domain.AcademicYear
+		var terms string
+		if err := rows.Scan(&y.ID, &y.Name, &y.StartDate, &y.EndDate, &y.Current, &terms); err != nil {
+			p.errLog("AcademicYears scan", err)
+			continue
+		}
+		if terms != "" {
+			if err := json.Unmarshal([]byte(terms), &y.Terms); err != nil {
+				p.errLog("AcademicYears terms", err)
+			}
+		}
+		out = append(out, y)
+	}
+	return out
+}
+
+func (p *Postgres) AcademicYearByID(id string) (domain.AcademicYear, bool) {
+	var y domain.AcademicYear
+	var terms string
+	row := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, COALESCE(start_date::text,''), COALESCE(end_date::text,''),
+		       is_current, COALESCE(terms::text,'[]')
+		FROM academic_years WHERE id = $1`, id)
+	err := row.Scan(&y.ID, &y.Name, &y.StartDate, &y.EndDate, &y.Current, &terms)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			p.errLog("AcademicYearByID", err)
+		}
+		return domain.AcademicYear{}, false
+	}
+	if terms != "" {
+		if err := json.Unmarshal([]byte(terms), &y.Terms); err != nil {
+			p.errLog("AcademicYearByID terms", err)
+		}
+	}
+	return y, true
+}
+
+func (p *Postgres) SaveAcademicYear(y domain.AcademicYear) error {
+	terms := toJSON(y.Terms)
+	if terms == nil {
+		terms = "[]"
+	}
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO academic_years (id, name, start_date, end_date, is_current, terms)
+		VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, start_date = EXCLUDED.start_date, end_date = EXCLUDED.end_date,
+			is_current = EXCLUDED.is_current, terms = EXCLUDED.terms`,
+		y.ID, y.Name, nullStr(y.StartDate), nullStr(y.EndDate), y.Current, terms)
+	if err != nil {
+		p.errLog("SaveAcademicYear", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteAcademicYear(id string) error {
+	_, err := p.db.ExecContext(contextTODO(), `DELETE FROM academic_years WHERE id = $1`, id)
+	if err != nil {
+		p.errLog("DeleteAcademicYear", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) SetCurrentAcademicYear(id string) error {
+	tx, err := p.db.BeginTx(contextTODO(), nil)
+	if err != nil {
+		p.errLog("SetCurrentAcademicYear begin", err)
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(contextTODO(), `UPDATE academic_years SET is_current = FALSE WHERE is_current`); err != nil {
+		p.errLog("SetCurrentAcademicYear clear", err)
+		return err
+	}
+	if _, err := tx.ExecContext(contextTODO(), `UPDATE academic_years SET is_current = TRUE WHERE id = $1`, id); err != nil {
+		p.errLog("SetCurrentAcademicYear", err)
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		p.errLog("SetCurrentAcademicYear commit", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) ClassSubjects() []domain.ClassSubject {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT class_id, subject_id, academic_year_id FROM class_subjects
+		ORDER BY class_id, subject_id`)
+	if err != nil {
+		p.errLog("ClassSubjects", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.ClassSubject
+	for rows.Next() {
+		var cs domain.ClassSubject
+		if err := rows.Scan(&cs.ClassID, &cs.SubjectID, &cs.AcademicYearID); err != nil {
+			p.errLog("ClassSubjects scan", err)
+			continue
+		}
+		out = append(out, cs)
+	}
+	return out
+}
+
+func (p *Postgres) SaveClassSubject(cs domain.ClassSubject) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO class_subjects (class_id, subject_id, academic_year_id) VALUES ($1, $2, $3)
+		ON CONFLICT (class_id, subject_id, academic_year_id) DO NOTHING`,
+		cs.ClassID, cs.SubjectID, cs.AcademicYearID)
+	if err != nil {
+		p.errLog("SaveClassSubject", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteClassSubject(classID, subjectID, academicYearID string) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		DELETE FROM class_subjects WHERE class_id = $1 AND subject_id = $2 AND academic_year_id = $3`,
+		classID, subjectID, academicYearID)
+	if err != nil {
+		p.errLog("DeleteClassSubject", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) Departments() []domain.Department {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, COALESCE(head_user_id,''), COALESCE(subject_ids::text,'[]'), COALESCE(notes,'')
+		FROM departments ORDER BY name, id`)
+	if err != nil {
+		p.errLog("Departments", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.Department
+	for rows.Next() {
+		var d domain.Department
+		var subjects string
+		if err := rows.Scan(&d.ID, &d.Name, &d.HeadUserID, &subjects, &d.Notes); err != nil {
+			p.errLog("Departments scan", err)
+			continue
+		}
+		if subjects != "" {
+			if err := json.Unmarshal([]byte(subjects), &d.SubjectIDs); err != nil {
+				p.errLog("Departments subjects", err)
+			}
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func (p *Postgres) DepartmentByID(id string) (domain.Department, bool) {
+	var d domain.Department
+	var subjects string
+	row := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, COALESCE(head_user_id,''), COALESCE(subject_ids::text,'[]'), COALESCE(notes,'')
+		FROM departments WHERE id = $1`, id)
+	err := row.Scan(&d.ID, &d.Name, &d.HeadUserID, &subjects, &d.Notes)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			p.errLog("DepartmentByID", err)
+		}
+		return domain.Department{}, false
+	}
+	if subjects != "" {
+		if err := json.Unmarshal([]byte(subjects), &d.SubjectIDs); err != nil {
+			p.errLog("DepartmentByID subjects", err)
+		}
+	}
+	return d, true
+}
+
+func (p *Postgres) SaveDepartment(d domain.Department) error {
+	subjects := toJSON(d.SubjectIDs)
+	if subjects == nil {
+		subjects = "[]"
+	}
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO departments (id, name, head_user_id, subject_ids, notes)
+		VALUES ($1, $2, $3, $4::jsonb, $5)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, head_user_id = EXCLUDED.head_user_id,
+			subject_ids = EXCLUDED.subject_ids, notes = EXCLUDED.notes`,
+		d.ID, d.Name, nullStr(d.HeadUserID), subjects, nullStr(d.Notes))
+	if err != nil {
+		p.errLog("SaveDepartment", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteDepartment(id string) error {
+	_, err := p.db.ExecContext(contextTODO(), `DELETE FROM departments WHERE id = $1`, id)
+	if err != nil {
+		p.errLog("DeleteDepartment", err)
+		return err
+	}
+	return nil
+}
+
+const assignmentColumns = `id, user_id, class_id, subject_id, COALESCE(academic_year_id,''),
+	COALESCE(term,''), COALESCE(is_main_teacher,FALSE)`
+
+func scanAssignment(row interface{ Scan(...any) error }) (domain.StaffAssignment, error) {
+	var a domain.StaffAssignment
+	err := row.Scan(&a.ID, &a.UserID, &a.ClassID, &a.SubjectID, &a.AcademicYearID, &a.Term, &a.IsMainTeacher)
+	return a, err
+}
+
+func (p *Postgres) StaffAssignments() []domain.StaffAssignment {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+assignmentColumns+` FROM staff_assignments ORDER BY class_id, subject_id, user_id`)
+	if err != nil {
+		p.errLog("StaffAssignments", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.StaffAssignment
+	for rows.Next() {
+		a, err := scanAssignment(rows)
+		if err != nil {
+			p.errLog("StaffAssignments scan", err)
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func (p *Postgres) StaffAssignmentByID(id string) (domain.StaffAssignment, bool) {
+	row := p.db.QueryRowContext(contextTODO(),
+		`SELECT `+assignmentColumns+` FROM staff_assignments WHERE id = $1`, id)
+	a, err := scanAssignment(row)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			p.errLog("StaffAssignmentByID", err)
+		}
+		return domain.StaffAssignment{}, false
+	}
+	return a, true
+}
+
+func (p *Postgres) StaffAssignmentsForUser(userID string) []domain.StaffAssignment {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+assignmentColumns+` FROM staff_assignments WHERE user_id = $1 ORDER BY class_id, subject_id`, userID)
+	if err != nil {
+		p.errLog("StaffAssignmentsForUser", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.StaffAssignment
+	for rows.Next() {
+		a, err := scanAssignment(rows)
+		if err != nil {
+			p.errLog("StaffAssignmentsForUser scan", err)
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func (p *Postgres) SaveStaffAssignment(a domain.StaffAssignment) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO staff_assignments (id, user_id, class_id, subject_id, academic_year_id, term,
+			is_main_teacher, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now())
+		ON CONFLICT (id) DO UPDATE SET
+			user_id = EXCLUDED.user_id, class_id = EXCLUDED.class_id,
+			subject_id = EXCLUDED.subject_id, academic_year_id = EXCLUDED.academic_year_id,
+			term = EXCLUDED.term, is_main_teacher = EXCLUDED.is_main_teacher,
+			updated_at = now()`,
+		a.ID, a.UserID, a.ClassID, a.SubjectID, a.AcademicYearID, a.Term, a.IsMainTeacher)
+	if err != nil {
+		p.errLog("SaveStaffAssignment", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteStaffAssignment(id string) error {
+	_, err := p.db.ExecContext(contextTODO(), `DELETE FROM staff_assignments WHERE id = $1`, id)
+	if err != nil {
+		p.errLog("DeleteStaffAssignment", err)
+		return err
+	}
+	return nil
+}
+
+const guardianLinkColumns = `id, parent_user_id, student_id, COALESCE(relation,''), COALESCE(note,''),
+	status, COALESCE(student_found,FALSE), COALESCE(decided_by,''), COALESCE(decided_at,''),
+	created_at::text`
+
+func scanGuardianLink(row interface{ Scan(...any) error }) (domain.GuardianLinkRequest, error) {
+	var r domain.GuardianLinkRequest
+	err := row.Scan(&r.ID, &r.ParentUserID, &r.StudentID, &r.Relation, &r.Note,
+		&r.Status, &r.StudentFound, &r.DecidedBy, &r.DecidedAt, &r.CreatedAt)
+	return r, err
+}
+
+func (p *Postgres) GuardianLinkRequests() []domain.GuardianLinkRequest {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+guardianLinkColumns+` FROM guardian_link_requests ORDER BY created_at DESC, id`)
+	if err != nil {
+		p.errLog("GuardianLinkRequests", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.GuardianLinkRequest
+	for rows.Next() {
+		r, err := scanGuardianLink(rows)
+		if err != nil {
+			p.errLog("GuardianLinkRequests scan", err)
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (p *Postgres) GuardianLinkRequestByID(id string) (domain.GuardianLinkRequest, bool) {
+	row := p.db.QueryRowContext(contextTODO(),
+		`SELECT `+guardianLinkColumns+` FROM guardian_link_requests WHERE id = $1`, id)
+	r, err := scanGuardianLink(row)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			p.errLog("GuardianLinkRequestByID", err)
+		}
+		return domain.GuardianLinkRequest{}, false
+	}
+	return r, true
+}
+
+func (p *Postgres) SaveGuardianLinkRequest(r domain.GuardianLinkRequest) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO guardian_link_requests (id, parent_user_id, student_id, relation, note, status,
+			student_found, decided_by, decided_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT (id) DO UPDATE SET
+			status = EXCLUDED.status, student_found = EXCLUDED.student_found,
+			decided_by = EXCLUDED.decided_by, decided_at = EXCLUDED.decided_at`,
+		r.ID, r.ParentUserID, r.StudentID, nullStr(r.Relation), nullStr(r.Note), r.Status,
+		r.StudentFound, nullStr(r.DecidedBy), nullStr(r.DecidedAt))
+	if err != nil {
+		p.errLog("SaveGuardianLinkRequest", err)
 		return err
 	}
 	return nil

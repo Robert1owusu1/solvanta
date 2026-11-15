@@ -11,6 +11,13 @@ class User {
   final String? classId;
   final List<String> studentIds;
 
+  /// Suspension state (leaders only). An expired ban no longer applies, but
+  /// the record stays until a leader lifts it, so [banActive] is date-aware.
+  final bool banned;
+  final String banReason;
+  final String banExpires;
+  final String bannedAt;
+
   const User({
     required this.id,
     required this.name,
@@ -21,6 +28,10 @@ class User {
     this.schoolId,
     this.classId,
     this.studentIds = const [],
+    this.banned = false,
+    this.banReason = '',
+    this.banExpires = '',
+    this.bannedAt = '',
   });
 
   bool get isSchoolStaff =>
@@ -33,6 +44,19 @@ class User {
   bool get isSchoolLeader =>
       role == AppRole.schoolAdmin || role == AppRole.headteacher;
 
+  /// Whether the suspension still applies today. Mirrors `User.BanActive` on
+  /// the server: an empty expiry means indefinite, otherwise the ban lapses at
+  /// the end of its date.
+  bool get banActive {
+    if (!banned) return false;
+    if (banExpires.isEmpty) return true;
+    final today = DateTime.now();
+    final iso = '${today.year.toString().padLeft(4, '0')}-'
+        '${today.month.toString().padLeft(2, '0')}-'
+        '${today.day.toString().padLeft(2, '0')}';
+    return iso.compareTo(banExpires) <= 0;
+  }
+
   factory User.fromJson(Map<String, dynamic> json) => User(
         id: json['id'] as String,
         name: json['name'] as String,
@@ -44,6 +68,10 @@ class User {
         classId: json['classId'] as String?,
         studentIds: ((json['studentIds'] ?? const []) as List)
             .cast<String>(),
+        banned: json['banned'] == true,
+        banReason: (json['banReason'] ?? '') as String,
+        banExpires: (json['banExpires'] ?? '') as String,
+        bannedAt: (json['bannedAt'] ?? '') as String,
       );
 
   Map<String, dynamic> toJson() => {
@@ -56,9 +84,21 @@ class User {
         'schoolId': schoolId,
         'classId': classId,
         'studentIds': studentIds,
+        if (banned) 'banned': banned,
+        if (banReason.isNotEmpty) 'banReason': banReason,
+        if (banExpires.isNotEmpty) 'banExpires': banExpires,
+        if (bannedAt.isNotEmpty) 'bannedAt': bannedAt,
       };
 
-  User copyWith({String? name, String? phone}) => User(
+  User copyWith({
+    String? name,
+    String? phone,
+    bool? banned,
+    String? banReason,
+    String? banExpires,
+    String? bannedAt,
+  }) =>
+      User(
         id: id,
         name: name ?? this.name,
         email: email,
@@ -68,5 +108,9 @@ class User {
         schoolId: schoolId,
         classId: classId,
         studentIds: studentIds,
+        banned: banned ?? this.banned,
+        banReason: banReason ?? this.banReason,
+        banExpires: banExpires ?? this.banExpires,
+        bannedAt: bannedAt ?? this.bannedAt,
       );
 }
