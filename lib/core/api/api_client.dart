@@ -311,6 +311,32 @@ class ApiClient {
     }
   }
 
+  /// Downloads raw bytes with a JSON body (a generated report PDF or ZIP).
+  ///
+  /// Like [getBytes] this is never queued: the document is produced from
+  /// server-held records, so retrying offline would either fail or duplicate a
+  /// release decision. Callers show "connect to the school server" instead.
+  Future<Uint8List> postBytes(String path, [Object? body]) async {
+    try {
+      final res = await _client.post(
+        Uri.parse('$baseUrl$path'),
+        headers: {
+          if (body != null) 'Content-Type': 'application/json',
+          if (token != null && token!.isNotEmpty)
+            'Authorization': 'Bearer $token',
+        },
+        body: _enc(body),
+      );
+      if (res.statusCode >= 200 && res.statusCode < 300) return res.bodyBytes;
+      _decode(res);
+      throw ApiException(res.statusCode, 'Request failed (${res.statusCode})');
+    } on SocketException {
+      throw ApiException(0, 'Cannot reach $baseUrl');
+    } on http.ClientException catch (e) {
+      throw ApiException(0, e.message);
+    }
+  }
+
   /// Downloads raw bytes (a scan photo).
   Future<Uint8List> getBytes(String path) async {
     try {

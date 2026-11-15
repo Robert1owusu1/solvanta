@@ -875,6 +875,335 @@ func (p *Postgres) DeleteFeeStructure(id string) error {
 	return nil
 }
 
+// --- Records, report cards & transcripts (parity Phase 3) -----------------
+
+func (p *Postgres) Transcripts() []domain.Transcript {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, student_id, student_name, class_id, year, status,
+		       COALESCE(reason,''), snapshot::text, generated_by, generated_at::text,
+		       COALESCE(revoked_by,''), COALESCE(revoked_at::text,'')
+		FROM transcripts ORDER BY generated_at DESC, id`)
+	if err != nil {
+		p.errLog("Transcripts", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.Transcript
+	for rows.Next() {
+		var t domain.Transcript
+		var snapshot string
+		if err := rows.Scan(&t.ID, &t.StudentID, &t.StudentName, &t.ClassID,
+			&t.Year, &t.Status, &t.Reason, &snapshot, &t.GeneratedBy,
+			&t.GeneratedAt, &t.RevokedBy, &t.RevokedAt); err != nil {
+			p.errLog("Transcripts scan", err)
+			continue
+		}
+		t.Snapshot = json.RawMessage(snapshot)
+		out = append(out, t)
+	}
+	return out
+}
+
+func (p *Postgres) TranscriptByID(id string) (domain.Transcript, bool) {
+	var t domain.Transcript
+	var snapshot string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, student_id, student_name, class_id, year, status,
+		       COALESCE(reason,''), snapshot::text, generated_by, generated_at::text,
+		       COALESCE(revoked_by,''), COALESCE(revoked_at::text,'')
+		FROM transcripts WHERE id = $1`, id).
+		Scan(&t.ID, &t.StudentID, &t.StudentName, &t.ClassID, &t.Year, &t.Status,
+			&t.Reason, &snapshot, &t.GeneratedBy, &t.GeneratedAt, &t.RevokedBy, &t.RevokedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("TranscriptByID", err)
+		}
+		return domain.Transcript{}, false
+	}
+	t.Snapshot = json.RawMessage(snapshot)
+	return t, true
+}
+
+func (p *Postgres) SaveTranscript(t domain.Transcript) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO transcripts (id, student_id, student_name, class_id, year, status,
+		                         reason, snapshot, generated_by, generated_at, revoked_by, revoked_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,
+		        COALESCE(NULLIF($10,'')::timestamptz, now()),$11,$12)
+		ON CONFLICT (id) DO UPDATE SET
+			status = EXCLUDED.status, reason = EXCLUDED.reason,
+			revoked_by = EXCLUDED.revoked_by, revoked_at = EXCLUDED.revoked_at`,
+		t.ID, t.StudentID, t.StudentName, t.ClassID, t.Year, t.Status,
+		nullStr(t.Reason), string(t.Snapshot), t.GeneratedBy, nullStr(t.GeneratedAt),
+		nullStr(t.RevokedBy), nullStr(t.RevokedAt))
+	if err != nil {
+		p.errLog("SaveTranscript", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) TranscriptBatches() []domain.TranscriptBatch {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, class_id, term, transcript_ids::text, count, created_by, created_at::text
+		FROM transcript_batches ORDER BY created_at DESC, id`)
+	if err != nil {
+		p.errLog("TranscriptBatches", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.TranscriptBatch
+	for rows.Next() {
+		var b domain.TranscriptBatch
+		var ids string
+		if err := rows.Scan(&b.ID, &b.ClassID, &b.Term, &ids, &b.Count,
+			&b.CreatedBy, &b.CreatedAt); err != nil {
+			p.errLog("TranscriptBatches scan", err)
+			continue
+		}
+		_ = json.Unmarshal([]byte(ids), &b.TranscriptIDs)
+		out = append(out, b)
+	}
+	return out
+}
+
+func (p *Postgres) TranscriptBatchByID(id string) (domain.TranscriptBatch, bool) {
+	var b domain.TranscriptBatch
+	var ids string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, class_id, term, transcript_ids::text, count, created_by, created_at::text
+		FROM transcript_batches WHERE id = $1`, id).
+		Scan(&b.ID, &b.ClassID, &b.Term, &ids, &b.Count, &b.CreatedBy, &b.CreatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("TranscriptBatchByID", err)
+		}
+		return domain.TranscriptBatch{}, false
+	}
+	_ = json.Unmarshal([]byte(ids), &b.TranscriptIDs)
+	return b, true
+}
+
+func (p *Postgres) SaveTranscriptBatch(b domain.TranscriptBatch) error {
+	ids, err := json.Marshal(b.TranscriptIDs)
+	if err != nil {
+		return err
+	}
+	_, err = p.db.ExecContext(contextTODO(), `
+		INSERT INTO transcript_batches (id, class_id, term, transcript_ids, count, created_by, created_at)
+		VALUES ($1,$2,$3,$4::jsonb,$5,$6,
+		        COALESCE(NULLIF($7,'')::timestamptz, now()))
+		ON CONFLICT (id) DO UPDATE SET
+			transcript_ids = EXCLUDED.transcript_ids, count = EXCLUDED.count`,
+		b.ID, b.ClassID, b.Term, string(ids), b.Count, b.CreatedBy, nullStr(b.CreatedAt))
+	if err != nil {
+		p.errLog("SaveTranscriptBatch", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) PublishedReportCards() []domain.PublishedReportCard {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, student_id, student_name, class_id, term, year, version,
+		       template_id, snapshot::text, published_by, published_at::text
+		FROM published_report_cards ORDER BY published_at DESC, id`)
+	if err != nil {
+		p.errLog("PublishedReportCards", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.PublishedReportCard
+	for rows.Next() {
+		var r domain.PublishedReportCard
+		var snapshot string
+		if err := rows.Scan(&r.ID, &r.StudentID, &r.StudentName, &r.ClassID,
+			&r.Term, &r.Year, &r.Version, &r.TemplateID, &snapshot,
+			&r.PublishedBy, &r.PublishedAt); err != nil {
+			p.errLog("PublishedReportCards scan", err)
+			continue
+		}
+		r.Snapshot = json.RawMessage(snapshot)
+		out = append(out, r)
+	}
+	return out
+}
+
+func (p *Postgres) PublishedReportCardByID(id string) (domain.PublishedReportCard, bool) {
+	var r domain.PublishedReportCard
+	var snapshot string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, student_id, student_name, class_id, term, year, version,
+		       template_id, snapshot::text, published_by, published_at::text
+		FROM published_report_cards WHERE id = $1`, id).
+		Scan(&r.ID, &r.StudentID, &r.StudentName, &r.ClassID, &r.Term, &r.Year,
+			&r.Version, &r.TemplateID, &snapshot, &r.PublishedBy, &r.PublishedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("PublishedReportCardByID", err)
+		}
+		return domain.PublishedReportCard{}, false
+	}
+	r.Snapshot = json.RawMessage(snapshot)
+	return r, true
+}
+
+func (p *Postgres) SavePublishedReportCard(r domain.PublishedReportCard) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO published_report_cards (id, student_id, student_name, class_id, term,
+		                                    year, version, template_id, snapshot,
+		                                    published_by, published_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,
+		        COALESCE(NULLIF($11,'')::timestamptz, now()))
+		ON CONFLICT (id) DO NOTHING`,
+		r.ID, r.StudentID, r.StudentName, r.ClassID, r.Term, r.Year, r.Version,
+		r.TemplateID, string(r.Snapshot), r.PublishedBy, nullStr(r.PublishedAt))
+	if err != nil {
+		p.errLog("SavePublishedReportCard", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) ReportCardTemplates() []domain.ReportCardTemplate {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, layout, config::text, active, created_at::text, updated_at::text
+		FROM report_card_templates ORDER BY active DESC, name, id`)
+	if err != nil {
+		p.errLog("ReportCardTemplates", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.ReportCardTemplate
+	for rows.Next() {
+		var t domain.ReportCardTemplate
+		var config string
+		if err := rows.Scan(&t.ID, &t.Name, &t.Layout, &config, &t.Active,
+			&t.CreatedAt, &t.UpdatedAt); err != nil {
+			p.errLog("ReportCardTemplates scan", err)
+			continue
+		}
+		t.Config = json.RawMessage(config)
+		out = append(out, t)
+	}
+	return out
+}
+
+func (p *Postgres) ReportCardTemplateByID(id string) (domain.ReportCardTemplate, bool) {
+	var t domain.ReportCardTemplate
+	var config string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, layout, config::text, active, created_at::text, updated_at::text
+		FROM report_card_templates WHERE id = $1`, id).
+		Scan(&t.ID, &t.Name, &t.Layout, &config, &t.Active, &t.CreatedAt, &t.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("ReportCardTemplateByID", err)
+		}
+		return domain.ReportCardTemplate{}, false
+	}
+	t.Config = json.RawMessage(config)
+	return t, true
+}
+
+func (p *Postgres) SaveReportCardTemplate(t domain.ReportCardTemplate) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO report_card_templates (id, name, layout, config, active)
+		VALUES ($1,$2,$3,$4::jsonb,$5)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, layout = EXCLUDED.layout,
+			config = EXCLUDED.config, active = EXCLUDED.active, updated_at = now()`,
+		t.ID, t.Name, t.Layout, string(t.Config), t.Active)
+	if err != nil {
+		p.errLog("SaveReportCardTemplate", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteReportCardTemplate(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM report_card_templates WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteReportCardTemplate", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) ReportCardRemarks() []domain.ReportCardRemark {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, text, subject_id, term, level, tags::text,
+		       author_id, author_name, created_at::text, updated_at::text
+		FROM report_card_remarks ORDER BY created_at DESC, id`)
+	if err != nil {
+		p.errLog("ReportCardRemarks", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.ReportCardRemark
+	for rows.Next() {
+		var r domain.ReportCardRemark
+		var tags string
+		if err := rows.Scan(&r.ID, &r.Text, &r.SubjectID, &r.Term, &r.Level,
+			&tags, &r.AuthorID, &r.AuthorName, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			p.errLog("ReportCardRemarks scan", err)
+			continue
+		}
+		_ = json.Unmarshal([]byte(tags), &r.Tags)
+		out = append(out, r)
+	}
+	return out
+}
+
+func (p *Postgres) ReportCardRemarkByID(id string) (domain.ReportCardRemark, bool) {
+	var r domain.ReportCardRemark
+	var tags string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, text, subject_id, term, level, tags::text,
+		       author_id, author_name, created_at::text, updated_at::text
+		FROM report_card_remarks WHERE id = $1`, id).
+		Scan(&r.ID, &r.Text, &r.SubjectID, &r.Term, &r.Level, &tags,
+			&r.AuthorID, &r.AuthorName, &r.CreatedAt, &r.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("ReportCardRemarkByID", err)
+		}
+		return domain.ReportCardRemark{}, false
+	}
+	_ = json.Unmarshal([]byte(tags), &r.Tags)
+	return r, true
+}
+
+func (p *Postgres) SaveReportCardRemark(r domain.ReportCardRemark) error {
+	tags, err := json.Marshal(r.Tags)
+	if err != nil {
+		return err
+	}
+	_, err = p.db.ExecContext(contextTODO(), `
+		INSERT INTO report_card_remarks (id, text, subject_id, term, level, tags,
+		                                 author_id, author_name)
+		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8)
+		ON CONFLICT (id) DO UPDATE SET
+			text = EXCLUDED.text, subject_id = EXCLUDED.subject_id,
+			term = EXCLUDED.term, level = EXCLUDED.level, tags = EXCLUDED.tags,
+			updated_at = now()`,
+		r.ID, r.Text, r.SubjectID, r.Term, r.Level, string(tags), r.AuthorID, r.AuthorName)
+	if err != nil {
+		p.errLog("SaveReportCardRemark", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteReportCardRemark(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM report_card_remarks WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteReportCardRemark", err)
+		return err
+	}
+	return nil
+}
+
 const assignmentColumns = `id, user_id, class_id, subject_id, COALESCE(academic_year_id,''),
 	COALESCE(term,''), COALESCE(is_main_teacher,FALSE)`
 

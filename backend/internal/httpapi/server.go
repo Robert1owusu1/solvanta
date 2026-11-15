@@ -619,6 +619,12 @@ func (s *Server) Router() *gin.Engine {
 	// viewer over it).
 	s.registerDocs(r)
 
+	// Public transcript verification (parity Phase 3): a third party checks a
+	// transcript number without an account. The id is an unguessable token;
+	// the endpoint is rate-limited per client address.
+	public := r.Group("/api/public", limitRequestBody())
+	public.GET("/transcripts/verify/:id", s.publicVerifyRateLimit(), s.publicVerifyTranscript)
+
 	auth := r.Group("/auth", limitRequestBody())
 	{
 		auth.POST("/login", s.loginRateLimit(), s.login)
@@ -1029,6 +1035,55 @@ func (s *Server) Router() *gin.Engine {
 		// own class in both.
 		reports.GET("/marking/students/:studentId", s.studentMarkingFeedback)
 		reports.GET("/marking/classes/:classId", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.classMarkingFeedback)
+	}
+
+	// Records, report cards & transcripts (parity Phase 3).
+	//
+	// A transcript is an official document: teachers generate and read their
+	// own class's, while batch generation and revocation are release decisions
+	// left to leaders. Publishing a report card and a class batch export are
+	// likewise leaders-only; reading a published card follows the usual staff
+	// read scope. Templates are shared configuration, remarks are shared
+	// content a teacher may add to.
+	transcripts := api.Group("/transcripts", s.schoolScope())
+	{
+		transcripts.GET("", requireRole(reportReaders...), s.listTranscripts)
+		transcripts.POST("", requireRole(reportWriters...), s.generateTranscript)
+		transcripts.GET("/preview", requireRole(reportReaders...), s.transcriptPreview)
+		transcripts.GET("/batches", requireRole(reportManagers...), s.listTranscriptBatches)
+		transcripts.POST("/batches", requireRole(reportManagers...), s.generateTranscriptBatch)
+		transcripts.GET("/batches/:id/zip", requireRole(reportManagers...), s.transcriptBatchZIP)
+		transcripts.GET("/:id", requireRole(reportReaders...), s.getTranscript)
+		transcripts.GET("/:id/pdf", requireRole(reportReaders...), s.transcriptPDF)
+		transcripts.POST("/:id/revoke", requireRole(reportManagers...), s.revokeTranscript)
+	}
+
+	reportCards := api.Group("/report-cards", s.schoolScope())
+	{
+		reportCards.GET("", requireRole(reportReaders...), s.listPublishedReportCards)
+		reportCards.POST("/publish", requireRole(reportManagers...), s.publishReportCard)
+		reportCards.POST("/batch-pdf", requireRole(reportManagers...), s.batchReportCardPDF)
+		reportCards.GET("/preview/pdf", requireRole(reportReaders...), s.previewReportCardPDF)
+		reportCards.POST("/independent/preview", requireRole(reportReaders...), s.independentReportPreview)
+		reportCards.POST("/independent/pdf", requireRole(reportReaders...), s.independentReportPDF)
+		reportCards.GET("/:id", requireRole(reportReaders...), s.getPublishedReportCard)
+		reportCards.GET("/:id/pdf", requireRole(reportReaders...), s.publishedReportCardPDF)
+	}
+
+	cardTemplates := api.Group("/report-card-templates", s.schoolScope())
+	{
+		cardTemplates.GET("", requireRole(reportReaders...), s.listReportCardTemplates)
+		cardTemplates.POST("", requireRole(reportManagers...), s.saveReportCardTemplate)
+		cardTemplates.PUT("/:id", requireRole(reportManagers...), s.saveReportCardTemplate)
+		cardTemplates.DELETE("/:id", requireRole(reportManagers...), s.deleteReportCardTemplate)
+	}
+
+	cardRemarks := api.Group("/report-card-remarks", s.schoolScope())
+	{
+		cardRemarks.GET("", requireRole(reportReaders...), s.listReportCardRemarks)
+		cardRemarks.POST("", requireRole(reportWriters...), s.saveReportCardRemark)
+		cardRemarks.PUT("/:id", requireRole(reportWriters...), s.saveReportCardRemark)
+		cardRemarks.DELETE("/:id", requireRole(reportWriters...), s.deleteReportCardRemark)
 	}
 
 	audit := api.Group("/audit", s.schoolScope(), s.requireFeature(domain.FeatAudit))

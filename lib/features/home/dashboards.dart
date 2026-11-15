@@ -41,6 +41,10 @@ import '../questions/question_gen_screen.dart';
 import '../reports/marking_feedback_screen.dart';
 import '../reports/parent_meetings_screen.dart';
 import '../reports/report_card_screen.dart';
+import '../reports/report_card_publish_screen.dart';
+import '../reports/report_card_setup_screen.dart';
+import '../reports/independent_report_screen.dart';
+import '../reports/transcripts_screen.dart';
 import '../reports/reports_screen.dart';
 import '../resources/resources_screen.dart';
 import '../safety/safety_gate_screen.dart';
@@ -134,6 +138,18 @@ final _adminModules = [
   Module(Icons.palette, 'Report Card Designer', NavSection.records,
       subtitle: 'Terminal report, modern & transcript PDFs',
       builder: (_) => const ReportCardScreen()),
+  Module(Icons.workspace_premium, 'Transcripts', NavSection.records,
+      subtitle: 'Issue, batch, revoke & verify official records',
+      builder: (_) => const TranscriptsScreen()),
+  Module(Icons.publish, 'Report Card Publishing', NavSection.records,
+      subtitle: 'Freeze, version & export class cards',
+      builder: (_) => const ReportCardPublishScreen()),
+  Module(Icons.tune, 'Report Card Setup', NavSection.records,
+      subtitle: 'Server templates & shared remarks bank',
+      builder: (_) => const ReportCardSetupScreen()),
+  Module(Icons.upload_file, 'CSV Report Cards', NavSection.records,
+      subtitle: 'Turn a marks sheet into PDFs',
+      builder: (_) => const IndependentReportScreen()),
   Module(Icons.event_available_outlined, 'Parent Meetings', NavSection.comms,
       subtitle: 'Follow up with families',
       builder: (_) => const ParentMeetingsScreen()),
@@ -214,6 +230,15 @@ final _teacherModules = [
   Module(Icons.workspace_premium_outlined, 'Report Cards', NavSection.marking,
       subtitle: "Your class's remarks & terminal reports",
       builder: (_) => const ReportCardScreen()),
+  Module(Icons.workspace_premium, 'Transcripts', NavSection.records,
+      subtitle: "Issue & download your class's official records",
+      builder: (_) => const TranscriptsScreen()),
+  Module(Icons.tune, 'Remarks Bank', NavSection.records,
+      subtitle: 'Reusable report card comments',
+      builder: (_) => const ReportCardSetupScreen()),
+  Module(Icons.upload_file, 'CSV Report Cards', NavSection.records,
+      subtitle: 'Turn a marks sheet into PDFs',
+      builder: (_) => const IndependentReportScreen()),
   Module(Icons.event_available_outlined, 'Parent Meetings', NavSection.comms,
       subtitle: 'Follow up with families',
       builder: (_) => const ParentMeetingsScreen()),
@@ -321,6 +346,15 @@ final _staffModules = [
   Module(Icons.auto_awesome, 'AI Question Generator', NavSection.teaching,
       subtitle: 'Request, review & publish AI drafts',
       builder: (_) => const QuestionGenScreen()),
+  Module(Icons.workspace_premium, 'Transcripts', NavSection.records,
+      subtitle: 'Read & download official student records',
+      builder: (_) => const TranscriptsScreen()),
+  Module(Icons.tune, 'Remarks Bank', NavSection.records,
+      subtitle: 'Reusable report card comments',
+      builder: (_) => const ReportCardSetupScreen()),
+  Module(Icons.upload_file, 'CSV Report Cards', NavSection.records,
+      subtitle: 'Turn a marks sheet into PDFs',
+      builder: (_) => const IndependentReportScreen()),
   Module(Icons.campaign, 'Announcements', NavSection.comms,
       subtitle: 'School, class & emergency notices',
       builder: (_) => const AnnouncementsScreen()),
@@ -491,6 +525,10 @@ const _moduleFeature = <String, String>{
   'Audit Log': Feature.audit,
   'Announcements': Feature.announcements,
   'Parent Meetings': Feature.reportApproval,
+  'Transcripts': Feature.reportApproval,
+  'Report Card Publishing': Feature.reportApproval,
+  'Report Card Setup': Feature.reportApproval,
+  'Remarks Bank': Feature.reportApproval,
   FeesModule.adminLabel: Feature.fees,
   'Fee Types & Structures': Feature.fees,
   'Bulk Invoices': Feature.fees,

@@ -8,6 +8,33 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Records, report cards & transcripts (EduMetrics parity, Phase 3). A
+  transcript is issued from the marks and attendance already in the ledger and
+  frozen at generation time, so a later mark correction never rewrites a
+  document that has left school; it can be revoked (the document stays in the
+  history with a reason, but public verification reports it as revoked) and
+  verified by number without an account at
+  `GET /api/public/transcripts/verify/:id` (rate-limited; only school, pupil,
+  year and validity are exposed, never marks). Class batches issue one
+  transcript per pupil with marked work, report pupils without graded work as
+  skipped rather than inventing an empty record, and keep a downloadable ZIP
+  that omits revoked documents. Report cards now have a deliberate publish step
+  (`POST /api/report-cards/publish`): each publication is an immutable version
+  per pupil and term, re-publishing creates version+1, and every earlier
+  version re-downloads byte-identically. A class batch exports only the latest
+  published card per pupil (`POST /api/report-cards/batch-pdf`), a preview
+  renders without writing, and the server-managed template catalogue
+  (`/api/report-card-templates`, leaders only) plus a shared remarks bank
+  (`/api/report-card-remarks`, teachers may edit their own) keep layout and
+  wording with the school instead of one browser. The independent CSV → PDF
+  generator accepts a long (one row per subject) or wide (one column per
+  subject) sheet and creates no students and no published cards, so a CSV-only
+  school gets report cards before importing its roster. PDFs are rendered by a
+  dependency-free paginated writer. Schema in `019_records_reports.sql`; the
+  four new client screens are registered in the dashboard and are server-only
+  (never the offline outbox); RBAC matrices on both sides cover every new
+  route, including teacher class scoping and the leaders-only release actions.
+
 - Fees & finance (EduMetrics parity, Phase 2). A reusable fee-type catalogue
   (tuition, feeding, PTA levy, exam fee…, scoped to everyone, one class or one
   student) and per-class, per-term fee structures priced from it, published

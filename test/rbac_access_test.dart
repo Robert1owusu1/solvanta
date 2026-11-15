@@ -48,6 +48,10 @@ void main() {
         'Interventions',
         'Reports & Export',
         'Report Card Designer',
+        'Transcripts',
+        'Report Card Publishing',
+        'Report Card Setup',
+        'CSV Report Cards',
         'Audit Log',
         'Academic Calendar',
         'Announcements',
@@ -86,6 +90,9 @@ void main() {
         'Parent Messages',
         'Announcements',
         'Academic Calendar',
+        'Transcripts',
+        'Remarks Bank',
+        'CSV Report Cards',
       ]));
       expect(teacher, isNot(contains('Audit Log')));
       expect(teacher, isNot(contains('Staff & Teachers')));
@@ -122,7 +129,8 @@ void main() {
       final staff = labels(AppRole.staff);
       expect(staff, containsAll(<String>[
         'Attendance', 'Check-in', 'Safety Gate', 'Assessments',
-        'Question Bank', 'Announcements',
+        'Question Bank', 'Announcements', 'Transcripts', 'Remarks Bank',
+        'CSV Report Cards',
       ]));
       expect(staff, isNot(contains('Mark Work')));
       expect(staff, isNot(contains('Audit Log')));
@@ -192,6 +200,12 @@ void main() {
       expect(grid, isNot(contains('Staff Allocations')));
       expect(grid, isNot(contains('Guardian Registry')));
       expect(grid, isNot(contains('Accounts & Access')));
+      // Official records are school-scoped too; the CSV sheet generator is
+      // not, because it never reads or writes a pupil record.
+      expect(grid, isNot(contains('Transcripts')));
+      expect(grid, isNot(contains('Report Card Publishing')));
+      expect(grid, isNot(contains('Report Card Setup')));
+      expect(grid, contains('CSV Report Cards'));
       // Classroom modules stay.
       expect(grid, containsAll(<String>['Students', 'Assessments', 'Mark Work']));
     });
@@ -340,6 +354,30 @@ void main() {
       expect(AppRole.parent.canRecordPayments, isFalse);
       expect(AppRole.parent.isFinanceStaff, isFalse);
       expect(AppRole.student.isFinanceStaff, isFalse);
+    });
+
+    test('records capabilities mirror the transcript/report allow-lists', () {
+      for (final r in AppRole.values) {
+        final leader = r.isSchoolLeader;
+        final teacherPlus = leader || r == AppRole.teacher;
+        expect(r.canReadRecords, r.isSchoolStaff, reason: '$r read');
+        expect(r.canGenerateTranscript, teacherPlus, reason: '$r generate');
+        expect(r.canManageTranscripts, leader, reason: '$r manage transcripts');
+        expect(r.canPublishReportCards, leader, reason: '$r publish');
+        expect(r.canManageReportTemplates, leader, reason: '$r templates');
+        expect(r.canWriteRemarks, teacherPlus, reason: '$r remarks');
+        expect(r.canUseIndependentReports, r.isSchoolStaff,
+            reason: '$r independent');
+      }
+      expect(AppRole.superAdmin.isSchoolLeader, isTrue);
+      expect(AppRole.schoolAdmin.isSchoolLeader, isTrue);
+      expect(AppRole.headteacher.isSchoolLeader, isTrue);
+      expect(AppRole.teacher.isSchoolLeader, isFalse);
+      expect(AppRole.staff.isSchoolLeader, isFalse);
+      expect(AppRole.accountant.canReadRecords, isFalse);
+      expect(AppRole.contentEditor.canReadRecords, isFalse);
+      expect(AppRole.parent.canUseIndependentReports, isFalse);
+      expect(AppRole.student.canGenerateTranscript, isFalse);
     });
   });
 

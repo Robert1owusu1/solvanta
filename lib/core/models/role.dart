@@ -49,6 +49,14 @@ enum AppRole {
       this == AppRole.teacher ||
       this == AppRole.staff;
 
+  /// School leaders: the roles that own release and configuration decisions
+  /// (publishing, revocation, template catalogue). Matches `isLeader` on the
+  /// backend and excludes teachers/support staff.
+  bool get isSchoolLeader =>
+      this == AppRole.superAdmin ||
+      this == AppRole.schoolAdmin ||
+      this == AppRole.headteacher;
+
   // ---- Capability checks (single source of truth for UI affordances) ----
   // Each helper mirrors the backend's per-route allow-list in
   // backend/internal/httpapi/server.go so the client never offers an action
@@ -132,6 +140,35 @@ enum AppRole {
   /// Record a payment against an invoice (backend: IsFinanceStaff; teachers
   /// and support staff may take money at the office).
   bool get canRecordPayments => isFinanceStaff;
+
+  // ---- Records, report cards & transcripts (Phase 3) ----
+
+  /// Read transcripts and published report cards: leaders, teachers and
+  /// support staff (backend `reportReaders`).
+  bool get canReadRecords => isSchoolStaff;
+
+  /// Issue a transcript for a pupil. Teachers are scoped by the server to
+  /// their own class (backend `reportWriters`).
+  bool get canGenerateTranscript =>
+      isSchoolLeader || this == AppRole.teacher;
+
+  /// Batch generation, batch archives and revocation are release decisions
+  /// (backend `reportManagers`).
+  bool get canManageTranscripts => isSchoolLeader;
+
+  /// Publish a report card and export a class batch (backend `reportManagers`).
+  bool get canPublishReportCards => isSchoolLeader;
+
+  /// Edit the server-managed template catalogue (backend `reportManagers`).
+  bool get canManageReportTemplates => isSchoolLeader;
+
+  /// Add or edit remarks. Teachers may only change their own entries; leaders
+  /// may change any (backend `reportWriters` + handler ownership check).
+  bool get canWriteRemarks => isSchoolLeader || this == AppRole.teacher;
+
+  /// The CSV → PDF generator creates nothing on the server, so every records
+  /// reader may use it (backend `reportReaders`).
+  bool get canUseIndependentReports => isSchoolStaff;
 
   static AppRole fromKey(String key) =>
       AppRole.values.firstWhere((r) => r.name == key, orElse: () => AppRole.student);

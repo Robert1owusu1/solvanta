@@ -214,6 +214,28 @@ type Store interface {
 	SaveFeeStructure(f domain.FeeStructure) error
 	DeleteFeeStructure(id string) error
 
+	// Records, report cards & transcripts (parity Phase 3). Official documents
+	// and shared configuration: transcripts (revocable, never edited),
+	// transcript batches, published report-card versions, server-managed
+	// templates and the reusable remarks bank.
+	Transcripts() []domain.Transcript
+	TranscriptByID(id string) (domain.Transcript, bool)
+	SaveTranscript(t domain.Transcript) error
+	TranscriptBatches() []domain.TranscriptBatch
+	TranscriptBatchByID(id string) (domain.TranscriptBatch, bool)
+	SaveTranscriptBatch(b domain.TranscriptBatch) error
+	PublishedReportCards() []domain.PublishedReportCard
+	PublishedReportCardByID(id string) (domain.PublishedReportCard, bool)
+	SavePublishedReportCard(r domain.PublishedReportCard) error
+	ReportCardTemplates() []domain.ReportCardTemplate
+	ReportCardTemplateByID(id string) (domain.ReportCardTemplate, bool)
+	SaveReportCardTemplate(t domain.ReportCardTemplate) error
+	DeleteReportCardTemplate(id string) error
+	ReportCardRemarks() []domain.ReportCardRemark
+	ReportCardRemarkByID(id string) (domain.ReportCardRemark, bool)
+	SaveReportCardRemark(r domain.ReportCardRemark) error
+	DeleteReportCardRemark(id string) error
+
 	Invoices() []domain.Invoice
 	InvoiceByID(id string) (domain.Invoice, bool)
 	SaveInvoice(inv domain.Invoice) error
@@ -244,44 +266,49 @@ type Store interface {
 type Memory struct {
 	mu sync.RWMutex
 
-	school           domain.School
-	term             domain.SchoolTerm
-	grading          map[string][]byte // schoolID → JSON, so callers get a copy
-	finished         map[string][]byte // schoolID → JSON list, oldest first
-	users            []domain.User
-	classes          []domain.ClassRoom
-	academicYears    []domain.AcademicYear
-	classSubjects    []domain.ClassSubject
-	departments      []domain.Department
-	staffAssignments []domain.StaffAssignment
-	guardianLinks    []domain.GuardianLinkRequest
-	students         []domain.Student
-	attendance       []domain.AttendanceRecord
-	gate             []domain.GateEvent
-	questions        []domain.Question
-	aiRequests       []domain.GenRequest
-	assessments      []domain.Assessment
-	submissions      []domain.Submission
-	interventions    []domain.Intervention
-	messages         []domain.Message
-	announcements    []domain.Announcement
-	notifications    []domain.Notification
-	assignments      []domain.Assignment
-	feeTypes         []domain.FeeType
-	feeStructures    []domain.FeeStructure
-	invoices         []domain.Invoice
-	payments         []domain.Payment
-	audit            []domain.AuditEntry
-	refreshTokens    map[string]refreshRecord
-	notifReads       map[string]map[string]bool // userID → notification ids
-	records          map[string][]domain.Record // kind → records
-	scanImages       map[string]scanImage
-	markingSchemes   []domain.MarkingScheme
-	schemeQuestions  []domain.SchemeQuestion
-	acceptedAnswers  []domain.AcceptedAnswer
-	misconceptions   []domain.Misconception
-	scanPages        []domain.ScanPage
-	markingDrafts    []domain.MarkingDraft
+	school            domain.School
+	term              domain.SchoolTerm
+	grading           map[string][]byte // schoolID → JSON, so callers get a copy
+	finished          map[string][]byte // schoolID → JSON list, oldest first
+	users             []domain.User
+	classes           []domain.ClassRoom
+	academicYears     []domain.AcademicYear
+	classSubjects     []domain.ClassSubject
+	departments       []domain.Department
+	staffAssignments  []domain.StaffAssignment
+	guardianLinks     []domain.GuardianLinkRequest
+	students          []domain.Student
+	attendance        []domain.AttendanceRecord
+	gate              []domain.GateEvent
+	questions         []domain.Question
+	aiRequests        []domain.GenRequest
+	assessments       []domain.Assessment
+	submissions       []domain.Submission
+	interventions     []domain.Intervention
+	messages          []domain.Message
+	announcements     []domain.Announcement
+	notifications     []domain.Notification
+	assignments       []domain.Assignment
+	feeTypes          []domain.FeeType
+	feeStructures     []domain.FeeStructure
+	invoices          []domain.Invoice
+	payments          []domain.Payment
+	transcripts       []domain.Transcript
+	transcriptBatches []domain.TranscriptBatch
+	reportCards       []domain.PublishedReportCard
+	cardTemplates     []domain.ReportCardTemplate
+	cardRemarks       []domain.ReportCardRemark
+	audit             []domain.AuditEntry
+	refreshTokens     map[string]refreshRecord
+	notifReads        map[string]map[string]bool // userID → notification ids
+	records           map[string][]domain.Record // kind → records
+	scanImages        map[string]scanImage
+	markingSchemes    []domain.MarkingScheme
+	schemeQuestions   []domain.SchemeQuestion
+	acceptedAnswers   []domain.AcceptedAnswer
+	misconceptions    []domain.Misconception
+	scanPages         []domain.ScanPage
+	markingDrafts     []domain.MarkingDraft
 }
 
 type scanImage struct {
@@ -1288,6 +1315,183 @@ func (m *Memory) DeleteFeeStructure(id string) error {
 		}
 	}
 	m.feeStructures = kept
+	return nil
+}
+
+// --- Records, report cards & transcripts (parity Phase 3) -----------------
+
+func (m *Memory) Transcripts() []domain.Transcript {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.Transcript, len(m.transcripts))
+	copy(out, m.transcripts)
+	// Newest first, matching the Postgres ordering.
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].GeneratedAt > out[j].GeneratedAt
+	})
+	return out
+}
+
+func (m *Memory) TranscriptByID(id string) (domain.Transcript, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, t := range m.transcripts {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return domain.Transcript{}, false
+}
+
+func (m *Memory) SaveTranscript(t domain.Transcript) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.transcripts = upsert(m.transcripts, t.ID, t)
+	return nil
+}
+
+func (m *Memory) TranscriptBatches() []domain.TranscriptBatch {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.TranscriptBatch, len(m.transcriptBatches))
+	copy(out, m.transcriptBatches)
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].CreatedAt > out[j].CreatedAt
+	})
+	return out
+}
+
+func (m *Memory) TranscriptBatchByID(id string) (domain.TranscriptBatch, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, b := range m.transcriptBatches {
+		if b.ID == id {
+			return b, true
+		}
+	}
+	return domain.TranscriptBatch{}, false
+}
+
+func (m *Memory) SaveTranscriptBatch(b domain.TranscriptBatch) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.transcriptBatches = upsert(m.transcriptBatches, b.ID, b)
+	return nil
+}
+
+func (m *Memory) PublishedReportCards() []domain.PublishedReportCard {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.PublishedReportCard, len(m.reportCards))
+	copy(out, m.reportCards)
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].PublishedAt > out[j].PublishedAt
+	})
+	return out
+}
+
+func (m *Memory) PublishedReportCardByID(id string) (domain.PublishedReportCard, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, r := range m.reportCards {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return domain.PublishedReportCard{}, false
+}
+
+func (m *Memory) SavePublishedReportCard(r domain.PublishedReportCard) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reportCards = upsert(m.reportCards, r.ID, r)
+	return nil
+}
+
+func (m *Memory) ReportCardTemplates() []domain.ReportCardTemplate {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.ReportCardTemplate, len(m.cardTemplates))
+	copy(out, m.cardTemplates)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Active != out[j].Active {
+			return out[i].Active
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+func (m *Memory) ReportCardTemplateByID(id string) (domain.ReportCardTemplate, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, t := range m.cardTemplates {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return domain.ReportCardTemplate{}, false
+}
+
+func (m *Memory) SaveReportCardTemplate(t domain.ReportCardTemplate) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cardTemplates = upsert(m.cardTemplates, t.ID, t)
+	return nil
+}
+
+func (m *Memory) DeleteReportCardTemplate(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.cardTemplates[:0]
+	for _, t := range m.cardTemplates {
+		if t.ID != id {
+			kept = append(kept, t)
+		}
+	}
+	m.cardTemplates = kept
+	return nil
+}
+
+func (m *Memory) ReportCardRemarks() []domain.ReportCardRemark {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.ReportCardRemark, len(m.cardRemarks))
+	copy(out, m.cardRemarks)
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].CreatedAt > out[j].CreatedAt
+	})
+	return out
+}
+
+func (m *Memory) ReportCardRemarkByID(id string) (domain.ReportCardRemark, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, r := range m.cardRemarks {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return domain.ReportCardRemark{}, false
+}
+
+func (m *Memory) SaveReportCardRemark(r domain.ReportCardRemark) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cardRemarks = upsert(m.cardRemarks, r.ID, r)
+	return nil
+}
+
+func (m *Memory) DeleteReportCardRemark(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.cardRemarks[:0]
+	for _, r := range m.cardRemarks {
+		if r.ID != id {
+			kept = append(kept, r)
+		}
+	}
+	m.cardRemarks = kept
 	return nil
 }
 

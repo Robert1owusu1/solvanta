@@ -285,6 +285,35 @@ func Seed(st Store) {
 	// order, and both are the order the client rotates its paid/partial/
 	// overdue/due states through.
 	seedFees(st, st.Term(), st.Students())
+	seedReportSetup(st)
+}
+
+// seedReportSetup installs the three layouts the client's designer already
+// ships (Terminal report, Modern, Transcript) as server-managed templates, plus
+// a small remarks bank so a teacher meets the picker with real sentences.
+func seedReportSetup(st Store) {
+	templates := []domain.ReportCardTemplate{
+		{ID: "TPL-TERMINAL", Name: "Terminal report", Layout: domain.LayoutTerminal,
+			Config: json.RawMessage(`{"header":"ACADEMIC REPORT","showPositions":true,"showAttendance":true,"showFees":false,"footer":"Promoted on the recommendation of the class teacher."}`), Active: true},
+		{ID: "TPL-MODERN", Name: "Modern", Layout: domain.LayoutModern,
+			Config: json.RawMessage(`{"header":"School Report","showPositions":true,"showAttendance":true,"showFees":true,"footer":"Prepared by the school and released to the family."}`), Active: true},
+		{ID: "TPL-TRANSCRIPT", Name: "Transcript", Layout: domain.LayoutTranscript,
+			Config: json.RawMessage(`{"header":"ACADEMIC TRANSCRIPT","showPositions":false,"showAttendance":false,"showFees":false,"footer":"An official record of the school."}`), Active: true},
+	}
+	for _, t := range templates {
+		st.SaveReportCardTemplate(t)
+	}
+	remarks := []domain.ReportCardRemark{
+		{ID: "REM-SEED-001", Text: "A steady term's work. Keep reading widely and ask questions in class.", Level: "JHS"},
+		{ID: "REM-SEED-002", Text: "Shows real promise in mathematics; needs to show the working for every step.", SubjectID: "MATH", Level: "JHS"},
+		{ID: "REM-SEED-003", Text: "An excellent term. Contributes thoughtfully to class discussion and helps classmates.", Level: "JHS"},
+		{ID: "REM-SEED-004", Text: "Needs to hand in homework on time; the quality is there when the work is completed.", Level: "JHS"},
+		{ID: "REM-SEED-005", Text: "Reading fluency has improved. Practise comprehension passages at home.", SubjectID: "ENG", Level: "JHS"},
+		{ID: "REM-SEED-006", Text: "A promising start to the year. Keep this up next term.", Level: "JHS"},
+	}
+	for _, r := range remarks {
+		st.SaveReportCardRemark(r)
+	}
 }
 
 // seedFees raises this term's invoices exactly as the client's
