@@ -200,6 +200,20 @@ type Store interface {
 	// student, so like Students() the store hands back whole collections;
 	// invoice amounts and statuses are derived (payments summed, status
 	// computed) rather than stored — see domain.Invoice.
+	//
+	// Fee types and structures are school configuration (parity Phase 2):
+	// reusable charge definitions and the per-class/term templates a bursar
+	// publishes before bulk-generating invoices.
+	FeeTypes() []domain.FeeType
+	FeeTypeByID(id string) (domain.FeeType, bool)
+	SaveFeeType(f domain.FeeType) error
+	DeleteFeeType(id string) error
+
+	FeeStructures() []domain.FeeStructure
+	FeeStructureByID(id string) (domain.FeeStructure, bool)
+	SaveFeeStructure(f domain.FeeStructure) error
+	DeleteFeeStructure(id string) error
+
 	Invoices() []domain.Invoice
 	InvoiceByID(id string) (domain.Invoice, bool)
 	SaveInvoice(inv domain.Invoice) error
@@ -253,6 +267,8 @@ type Memory struct {
 	announcements    []domain.Announcement
 	notifications    []domain.Notification
 	assignments      []domain.Assignment
+	feeTypes         []domain.FeeType
+	feeStructures    []domain.FeeStructure
 	invoices         []domain.Invoice
 	payments         []domain.Payment
 	audit            []domain.AuditEntry
@@ -1200,6 +1216,80 @@ func (m *Memory) DeleteAssignment(id string) error {
 // todayString is the 'yyyy-MM-dd' the derived invoice status is judged
 // against — the same zero-padded ISO format the client compares against.
 func todayString() string { return time.Now().Format("2006-01-02") }
+
+func (m *Memory) FeeTypes() []domain.FeeType {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.feeTypes)
+}
+
+func (m *Memory) FeeTypeByID(id string) (domain.FeeType, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, f := range m.feeTypes {
+		if f.ID == id {
+			return f, true
+		}
+	}
+	return domain.FeeType{}, false
+}
+
+func (m *Memory) SaveFeeType(f domain.FeeType) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.feeTypes = upsert(m.feeTypes, f.ID, f)
+	return nil
+}
+
+func (m *Memory) DeleteFeeType(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.feeTypes[:0]
+	for _, f := range m.feeTypes {
+		if f.ID != id {
+			kept = append(kept, f)
+		}
+	}
+	m.feeTypes = kept
+	return nil
+}
+
+func (m *Memory) FeeStructures() []domain.FeeStructure {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.feeStructures)
+}
+
+func (m *Memory) FeeStructureByID(id string) (domain.FeeStructure, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, f := range m.feeStructures {
+		if f.ID == id {
+			return f, true
+		}
+	}
+	return domain.FeeStructure{}, false
+}
+
+func (m *Memory) SaveFeeStructure(f domain.FeeStructure) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.feeStructures = upsert(m.feeStructures, f.ID, f)
+	return nil
+}
+
+func (m *Memory) DeleteFeeStructure(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.feeStructures[:0]
+	for _, f := range m.feeStructures {
+		if f.ID != id {
+			kept = append(kept, f)
+		}
+	}
+	m.feeStructures = kept
+	return nil
+}
 
 // Invoices returns every invoice with AmountPaid and Status already derived —
 // the memory store mirrors what Postgres does by joining payments, so a test

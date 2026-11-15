@@ -79,7 +79,7 @@ class _FeesScreenState extends State<FeesScreen> {
       MaterialPageRoute<void>(
         builder: (_) => InvoiceDetailScreen(
           invoiceId: invoice.id,
-          canRecord: widget.user.isSchoolStaff,
+          canRecord: widget.user.isFinanceStaff,
           recordedBy: widget.user.name,
         ),
       ),
@@ -114,7 +114,7 @@ class _FeesScreenState extends State<FeesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.user.isSchoolStaff) {
+    if (!widget.user.isFinanceStaff) {
       return Scaffold(
         appBar: const SvScreenHeader(title: 'Fees & Payments'),
         body: const SvEmptyState(

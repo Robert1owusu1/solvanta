@@ -327,6 +327,9 @@ class FeesRepository {
     var overdueCount = 0;
     var overdueAmount = 0;
     for (final invoice in list) {
+      // A cancelled bill is history, not money owed: it is excluded from every
+      // total the same way the server excludes it from analytics.
+      if (invoice.voided) continue;
       billed += invoice.total;
       collected += invoice.amountPaid;
       outstanding += invoice.balance;

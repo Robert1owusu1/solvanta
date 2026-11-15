@@ -52,6 +52,9 @@ void main() {
         'Academic Calendar',
         'Announcements',
         'Fees & Payments',
+        'Fee Types & Structures',
+        'Bulk Invoices',
+        'Fee Analytics',
       ]));
       // Admin-only surfaces that no lower role may reach.
       expect(labels(AppRole.schoolAdmin), containsAll(<String>[
@@ -140,6 +143,30 @@ void main() {
       expect(editor, isNot(contains('Assessments')));
       expect(editor, isNot(contains('Mark Work')));
     });
+
+    test('accountant is a finance-only seat', () {
+      final bursar = labels(AppRole.accountant);
+      expect(bursar, [
+        'Fees & Payments',
+        'Fee Types & Structures',
+        'Bulk Invoices',
+        'Fee Analytics',
+      ]);
+      for (final academic in <String>[
+        'Students',
+        'My Students',
+        'Staff & Teachers',
+        'Assessments',
+        'Mark Work',
+        'Analytics',
+        'Audit Log',
+        'School Structure',
+        'Announcements',
+        'Safety Gate',
+      ]) {
+        expect(bursar, isNot(contains(academic)), reason: academic);
+      }
+    });
   });
 
   group('independent workspace — module grid', () {
@@ -156,6 +183,9 @@ void main() {
       expect(grid, isNot(contains('Audit Log')));
       expect(grid, isNot(contains('Announcements')));
       expect(grid, isNot(contains('Fees & Payments')));
+      expect(grid, isNot(contains('Fee Types & Structures')));
+      expect(grid, isNot(contains('Bulk Invoices')));
+      expect(grid, isNot(contains('Fee Analytics')));
       // Phase 1 shared configuration is school-only too.
       expect(grid, isNot(contains('Academic Years')));
       expect(grid, isNot(contains('School Structure')));
@@ -192,6 +222,8 @@ void main() {
           isA<StaffDashboard>());
       expect(dashboardFor(userWith(AppRole.contentEditor)),
           isA<ContentEditorDashboard>());
+      expect(dashboardFor(userWith(AppRole.accountant)),
+          isA<AccountantDashboard>());
     });
   });
 
@@ -275,6 +307,39 @@ void main() {
       expect(AppRole.contentEditor.canCreateExams, isFalse);
       expect(AppRole.contentEditor.canManageQuestionBank, isTrue);
       expect(AppRole.contentEditor.canManageResources, isTrue);
+      expect(AppRole.contentEditor.canManageFees, isFalse);
+    });
+
+    test('finance capabilities follow the server allow-lists', () {
+      for (final r in AppRole.values) {
+        final manager = r == AppRole.superAdmin ||
+            r == AppRole.schoolAdmin ||
+            r == AppRole.headteacher ||
+            r == AppRole.accountant;
+        expect(r.canManageFees, manager, reason: '$r canManageFees');
+        expect(r.canViewFeeAnalytics, manager, reason: '$r analytics');
+        expect(r.canRecordPayments, r.isSchoolStaff || manager,
+            reason: '$r canRecordPayments');
+      }
+      // The bursar sees money but not pupils, marks or the audit trail.
+      expect(AppRole.accountant.isFinanceStaff, isTrue);
+      expect(AppRole.accountant.isSchoolStaff, isFalse);
+      expect(AppRole.accountant.canViewAllStudents, isFalse);
+      expect(AppRole.accountant.canAdministerStudents, isFalse);
+      expect(AppRole.accountant.canCreateAssessments, isFalse);
+      expect(AppRole.accountant.canSaveAttendance, isFalse);
+      expect(AppRole.accountant.canViewAudit, isFalse);
+      expect(AppRole.accountant.canManageGrading, isFalse);
+      // Teachers may take a payment at the office but not configure fees.
+      expect(AppRole.teacher.canRecordPayments, isTrue);
+      expect(AppRole.teacher.canManageFees, isFalse);
+      expect(AppRole.teacher.canViewFeeAnalytics, isFalse);
+      expect(AppRole.staff.canRecordPayments, isTrue);
+      expect(AppRole.staff.canManageFees, isFalse);
+      // Families never reach the money configuration.
+      expect(AppRole.parent.canRecordPayments, isFalse);
+      expect(AppRole.parent.isFinanceStaff, isFalse);
+      expect(AppRole.student.isFinanceStaff, isFalse);
     });
   });
 

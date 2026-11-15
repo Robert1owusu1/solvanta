@@ -66,6 +66,63 @@ class FeesTotals {
   final int overdueAmount;
 }
 
+/// One reusable charge definition in the school's fee catalogue: tuition,
+/// feeding, PTA levy, exam fee. Server-side configuration, not a sync record.
+class FeeType {
+  const FeeType({
+    required this.id,
+    required this.name,
+    this.defaultAmount = 0,
+    this.appliesTo = FeeType.appliesAll,
+    this.classId = '',
+    this.description = '',
+    this.active = true,
+  });
+
+  final String id;
+  final String name;
+
+  /// Starting amount bulk generation offers (GHS).
+  final int defaultAmount;
+
+  /// `all`, `class` or `student`.
+  final String appliesTo;
+
+  /// Class the charge is scoped to when [appliesTo] is `class`.
+  final String classId;
+  final String description;
+  final bool active;
+
+  static const String appliesAll = 'all';
+  static const String appliesClass = 'class';
+  static const String appliesStudent = 'student';
+
+  String get scopeLabel => switch (appliesTo) {
+        appliesClass => classId.isEmpty ? 'One class' : 'Class $classId',
+        appliesStudent => 'One student',
+        _ => 'Every student',
+      };
+
+  factory FeeType.fromJson(Map<String, dynamic> json) => FeeType(
+        id: json['id'] as String,
+        name: (json['name'] ?? '') as String,
+        defaultAmount: ((json['defaultAmount'] ?? 0) as num).toInt(),
+        appliesTo: (json['appliesTo'] ?? appliesAll) as String,
+        classId: (json['classId'] ?? '') as String,
+        description: (json['description'] ?? '') as String,
+        active: (json['active'] ?? true) as bool,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'defaultAmount': defaultAmount,
+        'appliesTo': appliesTo,
+        'classId': classId,
+        'description': description,
+        'active': active,
+      };
+}
+
 /// One chargeable fee item (tuition, feeding, levies, exam fees) published
 /// for a class or grade in a term.
 class FeeStructure {
@@ -76,6 +133,9 @@ class FeeStructure {
     required this.amount,
     required this.term,
     required this.dueDate,
+    this.feeTypeId = '',
+    this.academicYearId = '',
+    this.active = true,
   });
 
   final String id;
@@ -94,6 +154,14 @@ class FeeStructure {
   /// Payment due date (`yyyy-MM-dd`).
   final String dueDate;
 
+  /// Catalogue row this structure prices (empty on older rows).
+  final String feeTypeId;
+
+  /// Academic year the structure was published for.
+  final String academicYearId;
+
+  final bool active;
+
   /// [classId] value shared by every class.
   static const String allClasses = '*';
 
@@ -104,6 +172,9 @@ class FeeStructure {
         amount: (json['amount'] as num).toInt(),
         term: (json['term'] ?? '') as String,
         dueDate: (json['dueDate'] ?? '') as String,
+        feeTypeId: (json['feeTypeId'] ?? '') as String,
+        academicYearId: (json['academicYearId'] ?? '') as String,
+        active: (json['active'] ?? true) as bool,
       );
 
   Map<String, dynamic> toJson() => {
@@ -113,12 +184,18 @@ class FeeStructure {
         'amount': amount,
         'term': term,
         'dueDate': dueDate,
+        'feeTypeId': feeTypeId,
+        'academicYearId': academicYearId,
+        'active': active,
       };
 }
 
 /// One row on an invoice (tuition, feeding, PTA levy…).
 class FeeLineItem {
-  const FeeLineItem({required this.name, required this.amount});
+  const FeeLineItem({required this.name, required this.amount, this.feeTypeId = ''});
+
+  /// Catalogue row this line bills (empty on hand-raised lines).
+  final String feeTypeId;
 
   final String name;
 
@@ -128,9 +205,14 @@ class FeeLineItem {
   factory FeeLineItem.fromJson(Map<String, dynamic> json) => FeeLineItem(
         name: json['name'] as String,
         amount: (json['amount'] as num).toInt(),
+        feeTypeId: (json['feeTypeId'] ?? '') as String,
       );
 
-  Map<String, dynamic> toJson() => {'name': name, 'amount': amount};
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'amount': amount,
+        if (feeTypeId.isNotEmpty) 'feeTypeId': feeTypeId,
+      };
 }
 
 /// Lifecycle of an invoice. Always rendered with a glyph + text label —
@@ -162,6 +244,9 @@ class Invoice {
     required this.term,
     this.amountPaid = 0,
     this.status = InvoiceStatus.due,
+    this.voided = false,
+    this.voidedAt = '',
+    this.voidReason = '',
   });
 
   final String id;
@@ -185,11 +270,18 @@ class Invoice {
   /// live value.
   final InvoiceStatus status;
 
+  /// A cancelled bill: kept for history, excluded from balances and never
+  /// shown to a family.
+  final bool voided;
+  final String voidedAt;
+  final String voidReason;
+
   /// Sum of [lineItems] (GHS).
   int get total => lineItems.fold(0, (sum, item) => sum + item.amount);
 
-  /// Outstanding balance, never negative (GHS).
+  /// Outstanding balance, never negative (GHS). A voided bill owes nothing.
   int get balance {
+    if (voided) return 0;
     final b = total - amountPaid;
     return b < 0 ? 0 : b;
   }
@@ -210,7 +302,8 @@ class Invoice {
     return InvoiceStatus.due;
   }
 
-  Invoice copyWith({int? amountPaid, InvoiceStatus? status}) => Invoice(
+  Invoice copyWith({int? amountPaid, InvoiceStatus? status, bool? voided}) =>
+      Invoice(
         id: id,
         studentId: studentId,
         issueDate: issueDate,
@@ -219,6 +312,9 @@ class Invoice {
         term: term,
         amountPaid: amountPaid ?? this.amountPaid,
         status: status ?? this.status,
+        voided: voided ?? this.voided,
+        voidedAt: voidedAt,
+        voidReason: voidReason,
       );
 
   factory Invoice.fromJson(Map<String, dynamic> json) => Invoice(
@@ -232,6 +328,9 @@ class Invoice {
         term: (json['term'] ?? '') as String,
         amountPaid: ((json['amountPaid'] ?? 0) as num).toInt(),
         status: InvoiceStatus.fromKey((json['status'] ?? 'due') as String),
+        voided: (json['voided'] ?? false) as bool,
+        voidedAt: (json['voidedAt'] ?? '') as String,
+        voidReason: (json['voidReason'] ?? '') as String,
       );
 
   Map<String, dynamic> toJson() => {
@@ -243,6 +342,9 @@ class Invoice {
         'term': term,
         'amountPaid': amountPaid,
         'status': status.name,
+        if (voided) 'voided': true,
+        if (voidedAt.isNotEmpty) 'voidedAt': voidedAt,
+        if (voidReason.isNotEmpty) 'voidReason': voidReason,
       };
 }
 
@@ -428,3 +530,315 @@ Widget feesEntrance(int index, Widget child) {
     child: child,
   );
 }
+
+// ---------------------------------------------------------------------------
+// Finance analytics (parity Phase 2) — read-only projections of the server's
+// invoice/payment ledger. Voided invoices never reach these figures.
+// ---------------------------------------------------------------------------
+
+/// The school's position for one term (or every term when unfiltered).
+class FeesOverview {
+  const FeesOverview({
+    this.billed = 0,
+    this.collected = 0,
+    this.outstanding = 0,
+    this.overdueCount = 0,
+    this.overdueAmount = 0,
+    this.invoiceCount = 0,
+    this.studentCount = 0,
+    this.paidCount = 0,
+    this.partialCount = 0,
+    this.dueCount = 0,
+    this.collectionRate = 0,
+    this.term = '',
+    this.generatedAt = '',
+  });
+
+  final int billed;
+  final int collected;
+  final int outstanding;
+  final int overdueCount;
+  final int overdueAmount;
+  final int invoiceCount;
+  final int studentCount;
+  final int paidCount;
+  final int partialCount;
+  final int dueCount;
+
+  /// Collected ÷ billed as a whole percentage (0–100).
+  final int collectionRate;
+  final String term;
+  final String generatedAt;
+
+  factory FeesOverview.fromJson(Map<String, dynamic> json) => FeesOverview(
+        billed: _int(json['billed']),
+        collected: _int(json['collected']),
+        outstanding: _int(json['outstanding']),
+        overdueCount: _int(json['overdueCount']),
+        overdueAmount: _int(json['overdueAmount']),
+        invoiceCount: _int(json['invoiceCount']),
+        studentCount: _int(json['studentCount']),
+        paidCount: _int(json['paidCount']),
+        partialCount: _int(json['partialCount']),
+        dueCount: _int(json['dueCount']),
+        collectionRate: _int(json['collectionRate']),
+        term: (json['term'] ?? '') as String,
+        generatedAt: (json['generatedAt'] ?? '') as String,
+      );
+}
+
+/// Collected vs outstanding for one class.
+class FeeClassRow {
+  const FeeClassRow({
+    required this.classId,
+    required this.className,
+    this.stream = '',
+    this.students = 0,
+    this.invoices = 0,
+    this.billed = 0,
+    this.collected = 0,
+    this.outstanding = 0,
+    this.overdueCount = 0,
+  });
+
+  final String classId;
+  final String className;
+  final String stream;
+  final int students;
+  final int invoices;
+  final int billed;
+  final int collected;
+  final int outstanding;
+  final int overdueCount;
+
+  factory FeeClassRow.fromJson(Map<String, dynamic> json) => FeeClassRow(
+        classId: (json['classId'] ?? '') as String,
+        className: (json['className'] ?? '') as String,
+        stream: (json['stream'] ?? '') as String,
+        students: _int(json['students']),
+        invoices: _int(json['invoices']),
+        billed: _int(json['billed']),
+        collected: _int(json['collected']),
+        outstanding: _int(json['outstanding']),
+        overdueCount: _int(json['overdueCount']),
+      );
+}
+
+/// Collected vs outstanding for one fee type. Payments settle invoices, not
+/// lines, so [collected] is an allocation in proportion to each line's share.
+class FeeTypeRow {
+  const FeeTypeRow({
+    required this.feeTypeId,
+    required this.name,
+    this.lineCount = 0,
+    this.billed = 0,
+    this.collected = 0,
+    this.outstanding = 0,
+  });
+
+  final String feeTypeId;
+  final String name;
+  final int lineCount;
+  final int billed;
+  final int collected;
+  final int outstanding;
+
+  factory FeeTypeRow.fromJson(Map<String, dynamic> json) => FeeTypeRow(
+        feeTypeId: (json['feeTypeId'] ?? '') as String,
+        name: (json['name'] ?? '') as String,
+        lineCount: _int(json['lineCount']),
+        billed: _int(json['billed']),
+        collected: _int(json['collected']),
+        outstanding: _int(json['outstanding']),
+      );
+}
+
+/// One debtor row with its ageing bucket.
+class OutstandingBalance {
+  const OutstandingBalance({
+    required this.studentId,
+    required this.studentName,
+    this.classId = '',
+    this.className = '',
+    this.invoices = 0,
+    this.billed = 0,
+    this.collected = 0,
+    this.outstanding = 0,
+    this.oldestDueDate = '',
+    this.daysOverdue = 0,
+    this.ageing = 'current',
+  });
+
+  final String studentId;
+  final String studentName;
+  final String classId;
+  final String className;
+  final int invoices;
+  final int billed;
+  final int collected;
+  final int outstanding;
+  final String oldestDueDate;
+  final int daysOverdue;
+
+  /// `current`, `1-30`, `31-60`, `61-90` or `90+`.
+  final String ageing;
+
+  factory OutstandingBalance.fromJson(Map<String, dynamic> json) =>
+      OutstandingBalance(
+        studentId: (json['studentId'] ?? '') as String,
+        studentName: (json['studentName'] ?? '') as String,
+        classId: (json['classId'] ?? '') as String,
+        className: (json['className'] ?? '') as String,
+        invoices: _int(json['invoices']),
+        billed: _int(json['billed']),
+        collected: _int(json['collected']),
+        outstanding: _int(json['outstanding']),
+        oldestDueDate: (json['oldestDueDate'] ?? '') as String,
+        daysOverdue: _int(json['daysOverdue']),
+        ageing: (json['ageing'] ?? 'current') as String,
+      );
+}
+
+/// Collections in one calendar month (`yyyy-mm`).
+class PaymentTrendPoint {
+  const PaymentTrendPoint({
+    required this.month,
+    this.collected = 0,
+    this.payments = 0,
+  });
+
+  final String month;
+  final int collected;
+  final int payments;
+
+  factory PaymentTrendPoint.fromJson(Map<String, dynamic> json) =>
+      PaymentTrendPoint(
+        month: (json['month'] ?? '') as String,
+        collected: _int(json['collected']),
+        payments: _int(json['payments']),
+      );
+}
+
+/// One payment channel's share of collections.
+class PaymentMethodTotal {
+  const PaymentMethodTotal({
+    required this.method,
+    this.collected = 0,
+    this.payments = 0,
+  });
+
+  final String method;
+  final int collected;
+  final int payments;
+
+  String get label =>
+      PaymentMethod.fromKey(method).label;
+
+  factory PaymentMethodTotal.fromJson(Map<String, dynamic> json) =>
+      PaymentMethodTotal(
+        method: (json['method'] ?? '') as String,
+        collected: _int(json['collected']),
+        payments: _int(json['payments']),
+      );
+}
+
+/// Payment-trends payload: a point per month with money, plus the method
+/// breakdown over the same window.
+class FeePaymentTrends {
+  const FeePaymentTrends({
+    this.months = const [],
+    this.methods = const [],
+    this.total = 0,
+    this.term = '',
+  });
+
+  final List<PaymentTrendPoint> months;
+  final List<PaymentMethodTotal> methods;
+  final int total;
+  final String term;
+
+  factory FeePaymentTrends.fromJson(Map<String, dynamic> json) =>
+      FeePaymentTrends(
+        months: [
+          for (final m in (json['months'] ?? const []) as List)
+            PaymentTrendPoint.fromJson((m as Map).cast<String, dynamic>()),
+        ],
+        methods: [
+          for (final m in (json['methods'] ?? const []) as List)
+            PaymentMethodTotal.fromJson((m as Map).cast<String, dynamic>()),
+        ],
+        total: _int(json['total']),
+        term: (json['term'] ?? '') as String,
+      );
+}
+
+/// One line of a bulk report: what happened to one pupil, invoice or row.
+class BulkRowResult {
+  const BulkRowResult({
+    this.studentId = '',
+    this.classId = '',
+    this.invoiceId = '',
+    this.id = '',
+    required this.status,
+    this.amount = 0,
+    this.message = '',
+  });
+
+  final String studentId;
+  final String classId;
+  final String invoiceId;
+  final String id;
+
+  /// `created`, `updated`, `skipped`, `voided` or `error`.
+  final String status;
+  final int amount;
+  final String message;
+
+  bool get failed => status == 'error';
+
+  factory BulkRowResult.fromJson(Map<String, dynamic> json) => BulkRowResult(
+        studentId: (json['studentId'] ?? '') as String,
+        classId: (json['classId'] ?? '') as String,
+        invoiceId: (json['invoiceId'] ?? '') as String,
+        id: (json['id'] ?? '') as String,
+        status: (json['status'] ?? 'error') as String,
+        amount: _int(json['amount']),
+        message: (json['message'] ?? '') as String,
+      );
+}
+
+/// The server's answer to a bulk action: per-row results plus counts. A dry
+/// run returns the same shape with [dryRun] set and nothing written.
+class BulkReport {
+  const BulkReport({
+    this.results = const [],
+    this.created = 0,
+    this.updated = 0,
+    this.skipped = 0,
+    this.failed = 0,
+    this.dryRun = false,
+  });
+
+  final List<BulkRowResult> results;
+  final int created;
+  final int updated;
+  final int skipped;
+  final int failed;
+  final bool dryRun;
+
+  int get total => results.length;
+
+  factory BulkReport.fromJson(Map<String, dynamic> json) => BulkReport(
+        results: [
+          for (final r in (json['results'] ?? const []) as List)
+            BulkRowResult.fromJson((r as Map).cast<String, dynamic>()),
+        ],
+        created: _int(json['created']),
+        updated: _int(json['updated']),
+        skipped: _int(json['skipped']),
+        failed: _int(json['failed']),
+        dryRun: (json['dryRun'] ?? false) as bool,
+      );
+}
+
+int _int(Object? value) => value is num ? value.toInt() : 0;

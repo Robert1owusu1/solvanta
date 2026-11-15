@@ -44,6 +44,9 @@ class User {
   bool get isSchoolLeader =>
       role == AppRole.schoolAdmin || role == AppRole.headteacher;
 
+  /// May see the money ledger: school staff plus the finance-only bursar.
+  bool get isFinanceStaff => isSchoolStaff || role.isAccountant;
+
   /// Whether the suspension still applies today. Mirrors `User.BanActive` on
   /// the server: an empty expiry means indefinite, otherwise the ban lapses at
   /// the end of its date.

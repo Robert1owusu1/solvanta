@@ -77,6 +77,7 @@ func Seed(st Store) {
 		{ID: "USR-PRN-008", Name: "Ama Amponsah", Email: "ama.amponsah@school.gh", Phone: "0246900001", Password: pw("parent123"), Role: domain.RoleParent, SchoolID: "SCH-001", StudentIDs: []string{"STU-008"}},
 		{ID: "USR-STU-001", Name: "Kojo Owusu", Email: "kojo.owusu@school.gh", Phone: "0245000005", Password: pw("student123"), Role: domain.RoleStudent, SchoolID: "SCH-001", ClassID: "JHS2A"},
 		{ID: "USR-STF-001", Name: "Mr. Yaw Asante", Email: "staff@school.gh", Phone: "0247000007", Password: pw("staff123"), Role: domain.RoleStaff, SchoolID: "SCH-001"},
+		{ID: "USR-ACC-001", Name: "Mr. Kofi Mensah", Email: "bursar@school.gh", Phone: "0248000008", Password: pw("bursar123"), Role: domain.RoleAccountant, SchoolID: "SCH-001"},
 	}
 
 	// Pass 1: users without student links (students do not exist yet, but a
@@ -307,15 +308,44 @@ func seedFees(st Store, term domain.SchoolTerm, students []domain.Student) {
 		"JHS1A": 1450, "JHS1B": 1450, "JHS2A": 1550,
 		"JHS2B": 1550, "JHS3A": 1700, "JHS3B": 1700,
 	}
+	// The catalogue first: every seeded invoice line points at one of these,
+	// so analytics can group by fee type on a fresh database.
+	seedFeeTypes := []domain.FeeType{
+		{ID: "FEE-TUITION", Name: "Tuition", DefaultAmount: 1550, AppliesTo: domain.FeeAppliesClass, Active: true},
+		{ID: "FEE-FEEDING", Name: "Feeding levy", DefaultAmount: 450, AppliesTo: domain.FeeAppliesAll, Active: true},
+		{ID: "FEE-PTA", Name: "PTA levy", DefaultAmount: 200, AppliesTo: domain.FeeAppliesAll, Active: true},
+		{ID: "FEE-EXAM", Name: "Exam fee", DefaultAmount: 150, AppliesTo: domain.FeeAppliesAll, Active: true},
+	}
+	for _, f := range seedFeeTypes {
+		st.SaveFeeType(f)
+	}
+
 	schoolWide := []domain.FeeLineItem{
-		{Name: "Feeding levy", Amount: 450},
-		{Name: "PTA levy", Amount: 200},
-		{Name: "Exam fee", Amount: 150},
+		{FeeTypeID: "FEE-FEEDING", Name: "Feeding levy", Amount: 450},
+		{FeeTypeID: "FEE-PTA", Name: "PTA levy", Amount: 200},
+		{FeeTypeID: "FEE-EXAM", Name: "Exam fee", Amount: 150},
 	}
 	issue := term.Start
 	due := seedShiftDate(issue, 30)
 	termCode := feeTermCode(term)
 	bursar := "Mrs. Adjoa Amankwah (Bursar)"
+
+	// Published structures mirror the invoices below: per-class tuition plus
+	// the three school-wide levies.
+	for classID, amount := range tuitionByClass {
+		st.SaveFeeStructure(domain.FeeStructure{
+			ID: "FS-TUITION-" + classID, Name: "Tuition — " + classID,
+			ClassID: classID, Amount: amount, Term: term.Label(), DueDate: due,
+			FeeTypeID: "FEE-TUITION", Active: true,
+		})
+	}
+	for _, f := range schoolWide {
+		st.SaveFeeStructure(domain.FeeStructure{
+			ID: "FS-" + f.FeeTypeID, Name: f.Name, ClassID: domain.AllClasses,
+			Amount: f.Amount, Term: term.Label(), DueDate: due,
+			FeeTypeID: f.FeeTypeID, Active: true,
+		})
+	}
 
 	for i, s := range students {
 		tuition, priced := tuitionByClass[s.ClassID]
@@ -323,7 +353,7 @@ func seedFees(st Store, term domain.SchoolTerm, students []domain.Student) {
 			continue // a class with no fee schedule is billed nothing, not something
 		}
 		items := append(
-			[]domain.FeeLineItem{{Name: "Tuition — " + s.ClassID, Amount: tuition}},
+			[]domain.FeeLineItem{{FeeTypeID: "FEE-TUITION", Name: "Tuition — " + s.ClassID, Amount: tuition}},
 			schoolWide...)
 
 		pattern := i % 4

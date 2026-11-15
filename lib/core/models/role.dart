@@ -9,7 +9,8 @@ enum AppRole {
   student('Student'),
   staff('Authorized Staff'),
   educationAuthority('Education Authority'),
-  contentEditor('Content Editor');
+  contentEditor('Content Editor'),
+  accountant('Accountant / Bursar');
 
   const AppRole(this.label);
 
@@ -25,6 +26,21 @@ enum AppRole {
   /// never sees pupils, money, marks or the audit trail. Deliberately not
   /// "school staff" — an empty staff scope would otherwise leak the roster.
   bool get isContentEditor => this == AppRole.contentEditor;
+
+  /// The finance-only seat: fees and the money ledger, no academic data.
+  bool get isAccountant => this == AppRole.accountant;
+
+  /// May see the money ledger at all. Broader than [isSchoolStaff] (the bursar
+  /// is not academic staff) and narrower than every signed-in user — parents
+  /// and pupils only reach their own invoices through the per-student scope.
+  bool get isFinanceStaff => isSchoolStaff || isAccountant;
+
+  /// May configure fees and read school-wide money analytics.
+  bool get isFinanceManager =>
+      this == AppRole.superAdmin ||
+      this == AppRole.schoolAdmin ||
+      this == AppRole.headteacher ||
+      this == AppRole.accountant;
 
   bool get isSchoolStaff =>
       this == AppRole.superAdmin ||
@@ -105,6 +121,17 @@ enum AppRole {
       this == AppRole.superAdmin ||
       this == AppRole.schoolAdmin ||
       this == AppRole.headteacher;
+
+  /// Configure the fee catalogue and published structures, generate and void
+  /// invoices (matches the backend's financeManagers allow-list).
+  bool get canManageFees => isFinanceManager;
+
+  /// Read the school-wide fee analytics — finance managers only.
+  bool get canViewFeeAnalytics => isFinanceManager;
+
+  /// Record a payment against an invoice (backend: IsFinanceStaff; teachers
+  /// and support staff may take money at the office).
+  bool get canRecordPayments => isFinanceStaff;
 
   static AppRole fromKey(String key) =>
       AppRole.values.firstWhere((r) => r.name == key, orElse: () => AppRole.student);

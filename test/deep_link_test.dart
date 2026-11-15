@@ -19,9 +19,11 @@ void main() {
     return label;
   }
 
-  test('announcements resolve for every role', () {
+  test('announcements resolve for every role except the focused seats', () {
     for (final r in roles) {
-      if (r == AppRole.contentEditor) {
+      // The curriculum editor and the finance-only bursar have deliberately
+      // narrow dashboards without an Announcements module.
+      if (r == AppRole.contentEditor || r == AppRole.accountant) {
         expect(resolve(NotificationKind.announcement, r), isNull);
         continue;
       }

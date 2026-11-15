@@ -89,7 +89,7 @@ class _FeesGateState extends State<_FeesGate> {
         message: 'Sign in to see fees and payments.',
       );
     }
-    if (user.isSchoolStaff) return FeesScreen(user: user);
+    if (user.isFinanceStaff) return FeesScreen(user: user);
     switch (widget.portal) {
       case _FeesPortal.admin:
         return const _GateMessage(

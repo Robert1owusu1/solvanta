@@ -415,8 +415,8 @@ func (s *Server) afterSuccess(fn func(*gin.Context)) gin.HandlerFunc {
 func (s *Server) contentEditorScope() gin.HandlerFunc {
 	denied := []string{
 		"/api/students", "/api/attendance", "/api/gate", "/api/assessments",
-		"/api/invoices", "/api/payments", "/api/fees", "/api/audit",
-		"/api/interventions", "/api/reports", "/api/sync",
+		"/api/invoices", "/api/payments", "/api/fees", "/api/fees-analytics",
+		"/api/audit", "/api/interventions", "/api/reports", "/api/sync",
 	}
 	return func(c *gin.Context) {
 		if currentUser(c).Role != domain.RoleContentEditor {
@@ -432,6 +432,35 @@ func (s *Server) contentEditorScope() gin.HandlerFunc {
 			}
 		}
 		c.Next()
+	}
+}
+
+// accountantScope keeps the finance-only seat inside the money surfaces. The
+// role is the inverse of contentEditorScope: an allow-list, because "finance
+// only" is easier to guarantee by naming what is permitted than by trying to
+// enumerate every academic route that will ever exist. Reads and writes inside
+// the allowed prefixes are still gated by their own requireRole, so the
+// accountant cannot configure the school or edit a pupil.
+func (s *Server) accountantScope() gin.HandlerFunc {
+	allowed := []string{
+		"/api/fees", "/api/fees-analytics", "/api/invoices", "/api/payments",
+		"/api/subjects", "/api/school", "/api/notifications",
+		"/api/push/register", "/api/billing/me", "/api/me", "/api/me/export",
+	}
+	return func(c *gin.Context) {
+		if currentUser(c).Role != domain.RoleAccountant {
+			c.Next()
+			return
+		}
+		path := c.Request.URL.Path
+		for _, prefix := range allowed {
+			if path == prefix || strings.HasPrefix(path, prefix+"/") {
+				c.Next()
+				return
+			}
+		}
+		fail(c, http.StatusForbidden, "This account may only manage school finances")
+		c.Abort()
 	}
 }
 
@@ -610,7 +639,8 @@ func (s *Server) Router() *gin.Engine {
 	}
 
 	api := r.Group("/api", limitRequestBody())
-	api.Use(s.requireAuth(), s.apiRateLimit(), s.blockArchivedWrites(), s.contentEditorScope())
+	api.Use(s.requireAuth(), s.apiRateLimit(), s.blockArchivedWrites(),
+		s.contentEditorScope(), s.accountantScope())
 
 	api.GET("/subjects", func(c *gin.Context) { sendJSON(c, domain.Subjects) })
 
@@ -941,7 +971,7 @@ func (s *Server) Router() *gin.Engine {
 	payments := api.Group("/payments", s.schoolScope(), s.requireFeature(domain.FeatFees))
 	{
 		payments.GET("", s.listPayments)
-		payments.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.createPayment)
+		payments.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff, domain.RoleAccountant), s.createPayment)
 	}
 
 	// Invoices are the bill, payments against it are the money — the two
@@ -951,7 +981,40 @@ func (s *Server) Router() *gin.Engine {
 	{
 		invoices.GET("", s.listInvoices)
 		invoices.GET("/:id", s.invoiceDetail)
-		invoices.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.createInvoice)
+		invoices.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff, domain.RoleAccountant), s.createInvoice)
+	}
+
+	// Finance configuration (parity Phase 2): the fee type catalogue and the
+	// published fee structures, plus bulk invoice generation/voiding. Leaders
+	// and the bursar may write; teachers and support staff may read the
+	// catalogue so a payment screen can name a charge.
+	fees := api.Group("/fees", s.schoolScope(), s.requireFeature(domain.FeatFees))
+	{
+		fees.GET("/types", requireRole(financeReaders...), s.listFeeTypes)
+		fees.POST("/types", requireRole(financeManagers...), s.saveFeeType)
+		fees.PUT("/types/:id", requireRole(financeManagers...), s.saveFeeType)
+		fees.DELETE("/types/:id", requireRole(financeManagers...), s.deleteFeeType)
+
+		fees.GET("/structures", requireRole(financeReaders...), s.listFeeStructures)
+		fees.POST("/structures", requireRole(financeManagers...), s.saveFeeStructure)
+		fees.POST("/structures/bulk", requireRole(financeManagers...), s.bulkFeeStructures)
+		fees.PUT("/structures/:id", requireRole(financeManagers...), s.saveFeeStructure)
+		fees.DELETE("/structures/:id", requireRole(financeManagers...), s.deleteFeeStructure)
+
+		fees.POST("/invoices/bulk-generate", requireRole(financeManagers...), s.bulkGenerateInvoices)
+		fees.POST("/invoices/bulk-void", requireRole(financeManagers...), s.bulkVoidInvoices)
+	}
+
+	// Fee analytics (parity Phase 2): read-only projections of the same
+	// ledger. Teachers and support staff are excluded — this is a school-wide
+	// money view, not a classroom one.
+	feeAnalytics := api.Group("/fees-analytics", s.schoolScope(), s.requireFeature(domain.FeatFees))
+	{
+		feeAnalytics.GET("/overview", requireRole(financeManagers...), s.feesOverview)
+		feeAnalytics.GET("/by-class", requireRole(financeManagers...), s.feesByClass)
+		feeAnalytics.GET("/by-fee-type", requireRole(financeManagers...), s.feesByType)
+		feeAnalytics.GET("/outstanding-balances", requireRole(financeManagers...), s.feesOutstandingBalances)
+		feeAnalytics.GET("/payment-trends", requireRole(financeManagers...), s.feesPaymentTrends)
 	}
 
 	reports := api.Group("/reports", s.schoolScope())

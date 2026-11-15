@@ -734,6 +734,147 @@ func (p *Postgres) DeleteDepartment(id string) error {
 	return nil
 }
 
+// --- Finance configuration (parity Phase 2) ---
+
+func (p *Postgres) FeeTypes() []domain.FeeType {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, default_amount, applies_to, COALESCE(class_id,''),
+		       COALESCE(description,''), active, created_at::text, updated_at::text
+		FROM fee_types ORDER BY active DESC, name, id`)
+	if err != nil {
+		p.errLog("FeeTypes", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.FeeType
+	for rows.Next() {
+		var f domain.FeeType
+		if err := rows.Scan(&f.ID, &f.Name, &f.DefaultAmount, &f.AppliesTo,
+			&f.ClassID, &f.Description, &f.Active, &f.CreatedAt, &f.UpdatedAt); err != nil {
+			p.errLog("FeeTypes scan", err)
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func (p *Postgres) FeeTypeByID(id string) (domain.FeeType, bool) {
+	var f domain.FeeType
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, default_amount, applies_to, COALESCE(class_id,''),
+		       COALESCE(description,''), active, created_at::text, updated_at::text
+		FROM fee_types WHERE id = $1`, id).
+		Scan(&f.ID, &f.Name, &f.DefaultAmount, &f.AppliesTo, &f.ClassID,
+			&f.Description, &f.Active, &f.CreatedAt, &f.UpdatedAt)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			p.errLog("FeeTypeByID", err)
+		}
+		return domain.FeeType{}, false
+	}
+	return f, true
+}
+
+func (p *Postgres) SaveFeeType(f domain.FeeType) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO fee_types (id, name, default_amount, applies_to, class_id, description, active)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, default_amount = EXCLUDED.default_amount,
+			applies_to = EXCLUDED.applies_to, class_id = EXCLUDED.class_id,
+			description = EXCLUDED.description, active = EXCLUDED.active,
+			updated_at = now()`,
+		f.ID, f.Name, f.DefaultAmount, f.AppliesTo, nullStr(f.ClassID),
+		nullStr(f.Description), f.Active)
+	if err != nil {
+		p.errLog("SaveFeeType", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteFeeType(id string) error {
+	_, err := p.db.ExecContext(contextTODO(), `DELETE FROM fee_types WHERE id = $1`, id)
+	if err != nil {
+		p.errLog("DeleteFeeType", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) FeeStructures() []domain.FeeStructure {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, class_id, amount, term, COALESCE(due_date::text,''),
+		       COALESCE(fee_type_id,''), COALESCE(academic_year_id,''), active,
+		       created_at::text, updated_at::text
+		FROM fee_structures ORDER BY term DESC, class_id, name, id`)
+	if err != nil {
+		p.errLog("FeeStructures", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.FeeStructure
+	for rows.Next() {
+		var f domain.FeeStructure
+		if err := rows.Scan(&f.ID, &f.Name, &f.ClassID, &f.Amount, &f.Term,
+			&f.DueDate, &f.FeeTypeID, &f.AcademicYearID, &f.Active,
+			&f.CreatedAt, &f.UpdatedAt); err != nil {
+			p.errLog("FeeStructures scan", err)
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func (p *Postgres) FeeStructureByID(id string) (domain.FeeStructure, bool) {
+	var f domain.FeeStructure
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, class_id, amount, term, COALESCE(due_date::text,''),
+		       COALESCE(fee_type_id,''), COALESCE(academic_year_id,''), active,
+		       created_at::text, updated_at::text
+		FROM fee_structures WHERE id = $1`, id).
+		Scan(&f.ID, &f.Name, &f.ClassID, &f.Amount, &f.Term, &f.DueDate,
+			&f.FeeTypeID, &f.AcademicYearID, &f.Active, &f.CreatedAt, &f.UpdatedAt)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			p.errLog("FeeStructureByID", err)
+		}
+		return domain.FeeStructure{}, false
+	}
+	return f, true
+}
+
+func (p *Postgres) SaveFeeStructure(f domain.FeeStructure) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO fee_structures (id, name, class_id, amount, term, due_date,
+		                            fee_type_id, academic_year_id, active)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, class_id = EXCLUDED.class_id,
+			amount = EXCLUDED.amount, term = EXCLUDED.term,
+			due_date = EXCLUDED.due_date, fee_type_id = EXCLUDED.fee_type_id,
+			academic_year_id = EXCLUDED.academic_year_id, active = EXCLUDED.active,
+			updated_at = now()`,
+		f.ID, f.Name, f.ClassID, f.Amount, f.Term, nullStr(f.DueDate),
+		nullStr(f.FeeTypeID), nullStr(f.AcademicYearID), f.Active)
+	if err != nil {
+		p.errLog("SaveFeeStructure", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteFeeStructure(id string) error {
+	_, err := p.db.ExecContext(contextTODO(), `DELETE FROM fee_structures WHERE id = $1`, id)
+	if err != nil {
+		p.errLog("DeleteFeeStructure", err)
+		return err
+	}
+	return nil
+}
+
 const assignmentColumns = `id, user_id, class_id, subject_id, COALESCE(academic_year_id,''),
 	COALESCE(term,''), COALESCE(is_main_teacher,FALSE)`
 
@@ -2187,7 +2328,8 @@ func (p *Postgres) SaveAssignment(a domain.Assignment) error {
 func (p *Postgres) Invoices() []domain.Invoice {
 	rows, err := p.db.QueryContext(contextTODO(), `
 		SELECT i.id, i.student_id, i.issue_date::text, i.due_date::text,
-		       i.term, COALESCE(i.line_items, '[]'::jsonb), COALESCE(p.paid, 0)
+		       i.term, COALESCE(i.line_items, '[]'::jsonb), COALESCE(p.paid, 0),
+		       COALESCE(i.voided, FALSE), COALESCE(i.voided_at,''), COALESCE(i.void_reason,'')
 		FROM invoices i
 		LEFT JOIN (SELECT invoice_id, SUM(amount) AS paid
 		           FROM payments GROUP BY invoice_id) p
@@ -2204,7 +2346,8 @@ func (p *Postgres) Invoices() []domain.Invoice {
 		var inv domain.Invoice
 		var items string
 		if err := rows.Scan(&inv.ID, &inv.StudentID, &inv.IssueDate, &inv.DueDate,
-			&inv.Term, &items, &inv.AmountPaid); err != nil {
+			&inv.Term, &items, &inv.AmountPaid, &inv.Voided, &inv.VoidedAt,
+			&inv.VoidReason); err != nil {
 			p.errLog("Invoices scan", err)
 			continue
 		}
@@ -2235,14 +2378,17 @@ func (p *Postgres) InvoiceByID(id string) (domain.Invoice, bool) {
 // on read, from payments this server has seen.
 func (p *Postgres) SaveInvoice(inv domain.Invoice) error {
 	_, err := p.db.ExecContext(contextTODO(), `
-		INSERT INTO invoices (id, student_id, issue_date, due_date, term, line_items)
-		VALUES ($1,$2,$3,$4,$5,COALESCE($6::jsonb,'[]'::jsonb))
+		INSERT INTO invoices (id, student_id, issue_date, due_date, term, line_items,
+		                      voided, voided_at, void_reason)
+		VALUES ($1,$2,$3,$4,$5,COALESCE($6::jsonb,'[]'::jsonb),$7,$8,$9)
 		ON CONFLICT (id) DO UPDATE SET
 			student_id = EXCLUDED.student_id, issue_date = EXCLUDED.issue_date,
 			due_date = EXCLUDED.due_date, term = EXCLUDED.term,
-			line_items = EXCLUDED.line_items`,
+			line_items = EXCLUDED.line_items, voided = EXCLUDED.voided,
+			voided_at = EXCLUDED.voided_at, void_reason = EXCLUDED.void_reason`,
 		inv.ID, inv.StudentID, inv.IssueDate, inv.DueDate,
-		nullStr(inv.Term), toJSON(inv.LineItems))
+		nullStr(inv.Term), toJSON(inv.LineItems), inv.Voided,
+		nullStr(inv.VoidedAt), nullStr(inv.VoidReason))
 	if err != nil {
 		p.errLog("SaveInvoice", err)
 		return err

@@ -8,6 +8,27 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Fees & finance (EduMetrics parity, Phase 2). A reusable fee-type catalogue
+  (tuition, feeding, PTA levy, exam fee…, scoped to everyone, one class or one
+  student) and per-class, per-term fee structures priced from it, published
+  singly or in bulk (`POST /api/fees/structures/bulk`). Bulk invoicing raises
+  one invoice per pupil for a whole class in a single action
+  (`POST /api/fees/invoices/bulk-generate`, with a dry-run preview), billing
+  only charges that pupil has not already been billed for that term, and
+  append-only voids with a mandatory reason
+  (`POST /api/fees/invoices/bulk-void`) that refuse any invoice with money
+  recorded. Five fee-analytics projections read the same invoice/payment ledger
+  — `overview`, `by-class`, `by-fee-type` (collected allocated per line in
+  proportion to its share), `outstanding-balances` with ageing buckets and
+  `payment-trends` by month and channel — and voided invoices are excluded from
+  every figure. A finance-only `accountant` role (bursar) reaches fees, the
+  catalogue, bulk invoicing, analytics, subjects, the school profile and its own
+  billing/export, and no pupil, mark, roster or audit surface. Fee/structure
+  writes and voids are audited. Schema in `018_fees.sql`; the three new screens
+  are registered in the dashboard and are server-only (never the offline
+  outbox); RBAC matrices on both sides cover every new route, and the seeded
+  bursar demo account is `bursar@school.gh`.
+
 - Structure & people (EduMetrics parity, Phase 1). Academic years with terms
   and an explicit current year; an academic-year rollover that copies
   class-subject and staff-allocation configuration only (never promoting a

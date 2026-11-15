@@ -51,8 +51,11 @@ String? notificationDestination(NotificationKind kind, AppRole role) {
       return null;
     case NotificationKind.announcement:
       // Every role has the Announcements module except the curriculum-only
-      // editor, whose dashboard deliberately stays on question bank/resources.
-      if (role == AppRole.contentEditor) return null;
+      // editor and the finance-only bursar, whose dashboards deliberately stay
+      // on their own surfaces.
+      if (role == AppRole.contentEditor || role == AppRole.accountant) {
+        return null;
+      }
       return 'Announcements';
     case NotificationKind.system:
       return null;

@@ -29,6 +29,9 @@ import '../calendar/academic_calendar_screen.dart';
 import '../communication/announcements_screen.dart';
 import '../communication/messages_screen.dart';
 import '../fees/fees_module.dart';
+import '../fees/fee_analytics_screen.dart';
+import '../fees/fee_types_screen.dart';
+import '../fees/bulk_invoices_screen.dart';
 import '../interventions/interventions_screen.dart';
 import '../marking/marking_dashboard_screen.dart';
 import '../ocr/ocr_review_screen.dart';
@@ -149,6 +152,15 @@ final _adminModules = [
   Module(Icons.account_balance_wallet, FeesModule.adminLabel, NavSection.finance,
       subtitle: 'Bills, payments & receipts',
       builder: FeesModule.adminBuilder),
+  Module(Icons.category_outlined, 'Fee Types & Structures', NavSection.finance,
+      subtitle: 'Catalogue, term charges & bulk publish',
+      builder: (_) => const FeeTypesScreen()),
+  Module(Icons.playlist_add_check, 'Bulk Invoices', NavSection.finance,
+      subtitle: 'Raise a class & void cancelled bills',
+      builder: (_) => const BulkInvoicesScreen()),
+  Module(Icons.query_stats, 'Fee Analytics', NavSection.finance,
+      subtitle: 'Collected, outstanding & payment trends',
+      builder: (_) => const FeeAnalyticsScreen()),
 ];
 
 /// The platform owner: onboarding schools, then any school's management.
@@ -415,6 +427,38 @@ class ContentEditorDashboard extends StatelessWidget {
   }
 }
 
+/// The finance-only seat: money surfaces and the school's contact details,
+/// nothing academic. Matches the server's accountant scope.
+final _accountantModules = [
+  Module(Icons.account_balance_wallet, FeesModule.adminLabel, NavSection.finance,
+      subtitle: 'Bills, payments & receipts',
+      builder: FeesModule.adminBuilder),
+  Module(Icons.category_outlined, 'Fee Types & Structures', NavSection.finance,
+      subtitle: 'Catalogue, term charges & bulk publish',
+      builder: (_) => const FeeTypesScreen()),
+  Module(Icons.playlist_add_check, 'Bulk Invoices', NavSection.finance,
+      subtitle: 'Raise a class & void cancelled bills',
+      builder: (_) => const BulkInvoicesScreen()),
+  Module(Icons.query_stats, 'Fee Analytics', NavSection.finance,
+      subtitle: 'Collected, outstanding & payment trends',
+      builder: (_) => const FeeAnalyticsScreen()),
+];
+
+class AccountantDashboard extends StatelessWidget {
+  const AccountantDashboard({super.key, required this.user});
+
+  final User user;
+
+  @override
+  Widget build(BuildContext context) {
+    return DashboardScaffold(
+      user: user,
+      listTitle: 'School finances',
+      modules: modulesFor(user.role),
+    );
+  }
+}
+
 /// The module set a role may reach — the single source of truth that
 /// [`dashboardFor`] uses. Mirrors the backend's per-route role gates.
 List<Module> modulesFor(AppRole role) => _capabilityFiltered(switch (role) {
@@ -425,6 +469,7 @@ List<Module> modulesFor(AppRole role) => _capabilityFiltered(switch (role) {
       AppRole.student => _studentModules,
       AppRole.staff || AppRole.educationAuthority => _staffModules,
       AppRole.contentEditor => _contentEditorModules,
+      AppRole.accountant => _accountantModules,
     });
 
 /// Module labels that belong to a school-only feature — hidden in an
@@ -447,6 +492,9 @@ const _moduleFeature = <String, String>{
   'Announcements': Feature.announcements,
   'Parent Meetings': Feature.reportApproval,
   FeesModule.adminLabel: Feature.fees,
+  'Fee Types & Structures': Feature.fees,
+  'Bulk Invoices': Feature.fees,
+  'Fee Analytics': Feature.fees,
 };
 
 /// Removes modules the current workspace's kind cannot use (independent
@@ -470,4 +518,5 @@ Widget dashboardFor(User user) => switch (user.role) {
       AppRole.student => StudentDashboard(user: user),
       AppRole.staff || AppRole.educationAuthority => StaffDashboard(user: user),
       AppRole.contentEditor => ContentEditorDashboard(user: user),
+      AppRole.accountant => AccountantDashboard(user: user),
     };

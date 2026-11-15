@@ -24,6 +24,7 @@ const _demoAccounts = <(String, String, String)>[
   ('Parent', 'ama.owusu@school.gh', 'parent123'),
   ('Student', 'kojo.owusu@school.gh', 'student123'),
   ('Staff', 'staff@school.gh', 'staff123'),
+  ('Bursar', 'bursar@school.gh', 'bursar123'),
 ];
 
 class _LoginScreenState extends State<LoginScreen> {

@@ -962,6 +962,15 @@ class LocalStore {
         role: AppRole.staff,
         schoolId: 'SCH-001',
       ),
+      const User(
+        id: 'USR-ACC-001',
+        name: 'Mr. Kofi Mensah',
+        email: 'bursar@school.gh',
+        phone: '0248000008',
+        password: 'bursar123',
+        role: AppRole.accountant,
+        schoolId: 'SCH-001',
+      ),
     ];
     prefs.setString(
       _usersKey,

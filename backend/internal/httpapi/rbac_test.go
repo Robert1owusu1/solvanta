@@ -28,6 +28,8 @@ var demoAccounts = map[string][2]string{
 	"teacher":     {"efua.mensah@school.gh", "teacher123"},
 	"parent":      {"ama.owusu@school.gh", "parent123"},
 	"student":     {"kojo.owusu@school.gh", "student123"},
+	"staff":       {"staff@school.gh", "staff123"},
+	"accountant":  {"bursar@school.gh", "bursar123"},
 }
 
 func TestRoleEndpointMatrix(t *testing.T) {
@@ -218,6 +220,14 @@ func TestRoleEndpointMatrix(t *testing.T) {
 			denied:  []string{"parent", "student"},
 		},
 		{
+			name: "record payment includes the bursar", method: "POST",
+			path: "/api/payments",
+			body: `{"id":"PAY-RBAC-BURSAR","invoiceId":"INV-2026T1-STU-004","studentId":"STU-004",` +
+				`"amount":10,"method":"cash","paidAt":"2026-10-01 10:00","recordedBy":"RBAC"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff", "accountant"},
+			denied:  []string{"parent", "student", "contentEditor"},
+		},
+		{
 			name: "account bans are leaders only", method: "POST",
 			path: "/api/user/USR-TCH-001/ban", body: `{"reason":"matrix"}`,
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
@@ -240,6 +250,51 @@ func TestRoleEndpointMatrix(t *testing.T) {
 			path: "/api/staff/assignments/bulk-delete", body: `{"ids":[]}`,
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
 			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "fee type writes are leaders + bursar", method: "POST",
+			path: "/api/fees/types", body: `{"name":"Excursion levy","defaultAmount":50,"appliesTo":"all"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "fee analytics are finance-only", method: "GET",
+			path: "/api/fees-analytics/overview", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "bulk invoice generation is finance-only", method: "POST",
+			path: "/api/fees/invoices/bulk-generate",
+			body: `{"classId":"JHS2A","term":"Term 2 · 2026/2027","issueDate":"2027-01-11",` +
+				`"dueDate":"2027-02-10","feeTypeIds":["FEE-EXAM"]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "bulk invoice void is finance-only", method: "POST",
+			path:    "/api/fees/invoices/bulk-void",
+			body:    `{"invoiceIds":[],"reason":"test"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "accountant can read the ledger", method: "GET",
+			path: "/api/invoices", body: ``,
+			allowed: []string{"accountant"},
+			denied:  nil,
+		},
+		{
+			name: "accountant cannot read the pupil roster", method: "GET",
+			path: "/api/students", body: ``,
+			allowed: nil,
+			denied:  []string{"accountant"},
+		},
+		{
+			name: "accountant cannot read assessments", method: "GET",
+			path: "/api/assessments", body: ``,
+			allowed: nil,
+			denied:  []string{"accountant"},
 		},
 	}
 
