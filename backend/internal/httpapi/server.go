@@ -917,6 +917,69 @@ func (s *Server) Router() *gin.Engine {
 		analytics.GET("/at-risk", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.atRisk)
 	}
 
+	// Analytics parity (Phase 4). Everything below is a read-only projection
+	// of the gradebook, attendance ledger, staffing and audit chain, except
+	// the scoring-profile catalogue (school configuration) and the guarded
+	// guardian notification.
+	scoring := api.Group("/scoring-profiles", s.schoolScope())
+	{
+		scoring.GET("", requireRole(analyticsReaders...), s.listScoringProfiles)
+		scoring.POST("", requireRole(analyticsManagers...), s.saveScoringProfile)
+		scoring.PUT("/:id", requireRole(analyticsManagers...), s.saveScoringProfile)
+		scoring.DELETE("/:id", requireRole(analyticsManagers...), s.deleteScoringProfile)
+		scoring.PUT("/:id/weights", requireRole(analyticsManagers...), s.updateScoringWeights)
+		scoring.POST("/compute", requireRole(analyticsReaders...), s.computeScoringProfile)
+		scoring.GET("/department-links", requireRole(analyticsReaders...), s.listScoringLinks)
+		scoring.POST("/department-links", requireRole(analyticsManagers...), s.saveScoringLink)
+		scoring.PUT("/department-links/:id", requireRole(analyticsManagers...), s.saveScoringLink)
+		scoring.DELETE("/department-links/:id", requireRole(analyticsManagers...), s.deleteScoringLink)
+	}
+
+	mock := api.Group("/mock-analysis", s.schoolScope(), requireRole(analyticsReaders...))
+	{
+		mock.GET("/school", s.mockAnalysisSchool)
+		mock.GET("/classes/:id", s.mockAnalysisClass)
+		mock.GET("/students/:id", s.mockAnalysisStudent)
+	}
+
+	classAnalysis := api.Group("/class-analysis", s.schoolScope(), requireRole(analyticsReaders...))
+	{
+		classAnalysis.GET("/overview", s.classAnalysisOverview)
+		classAnalysis.GET("/assessment-statistics", s.classAssessmentStatistics)
+		classAnalysis.GET("/attendance-breakdown", s.classAttendanceBreakdown)
+		classAnalysis.GET("/attendance-trends", s.classAttendanceTrends)
+		classAnalysis.GET("/performance-trends", s.classPerformanceTrends)
+		classAnalysis.GET("/student-rankings", s.classStudentRankings)
+	}
+
+	api.GET("/student-analysis", s.schoolScope(),
+		requireRole(analyticsReaders...), s.studentAnalysis)
+
+	teacherReport := api.Group("/teacher-report", s.schoolScope(),
+		requireRole(analyticsManagers...))
+	{
+		teacherReport.GET("/overview", s.teacherReportOverview)
+		teacherReport.GET("/teachers", s.teacherReportTeachers)
+		teacherReport.GET("/by-teacher", s.teacherReportByTeacher)
+		teacherReport.GET("/by-teacher/export", s.teacherReportExport)
+	}
+
+	api.GET("/activity", s.schoolScope(),
+		requireRole(activityReaders...), s.activityFeed)
+	api.GET("/activity/analytics", s.schoolScope(),
+		requireRole(activityReaders...), s.activityAnalytics)
+
+	// Assessment analytics live under /assessments; Gin orders the static
+	// segments above the /:id parameter route.
+	assessmentsAnalytics := requireRole(analyticsReaders...)
+	assessments.GET("/analytics/frequency", assessmentsAnalytics, s.assessmentFrequency)
+	assessments.GET("/score-progress/grouped", assessmentsAnalytics, s.assessmentScoreProgress)
+	assessments.GET("/:id/term-analysis", assessmentsAnalytics, s.assessmentTermAnalysis)
+	assessments.GET("/:id/student/:studentId", assessmentsAnalytics, s.assessmentStudentAnalysis)
+	assessments.POST("/notify",
+		requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
+		s.notifyGuardians)
+
 	interventions := api.Group("/interventions", s.schoolScope())
 	{
 		interventions.GET("", s.listInterventions)

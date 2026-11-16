@@ -236,6 +236,18 @@ type Store interface {
 	SaveReportCardRemark(r domain.ReportCardRemark) error
 	DeleteReportCardRemark(id string) error
 
+	// Analytics (parity Phase 4). The analytic endpoints are projections of
+	// existing marks/attendance/audit rows; the scoring-profile catalogue and
+	// its department links are the only new stored configuration.
+	ScoringProfiles() []domain.ScoringProfile
+	ScoringProfileByID(id string) (domain.ScoringProfile, bool)
+	SaveScoringProfile(p domain.ScoringProfile) error
+	DeleteScoringProfile(id string) error
+	ScoringProfileLinks() []domain.ScoringProfileLink
+	ScoringProfileLinkByID(id string) (domain.ScoringProfileLink, bool)
+	SaveScoringProfileLink(l domain.ScoringProfileLink) error
+	DeleteScoringProfileLink(id string) error
+
 	Invoices() []domain.Invoice
 	InvoiceByID(id string) (domain.Invoice, bool)
 	SaveInvoice(inv domain.Invoice) error
@@ -298,6 +310,8 @@ type Memory struct {
 	reportCards       []domain.PublishedReportCard
 	cardTemplates     []domain.ReportCardTemplate
 	cardRemarks       []domain.ReportCardRemark
+	scoringProfiles   []domain.ScoringProfile
+	scoringLinks      []domain.ScoringProfileLink
 	audit             []domain.AuditEntry
 	refreshTokens     map[string]refreshRecord
 	notifReads        map[string]map[string]bool // userID → notification ids
@@ -1492,6 +1506,101 @@ func (m *Memory) DeleteReportCardRemark(id string) error {
 		}
 	}
 	m.cardRemarks = kept
+	return nil
+}
+
+// --- Analytics (parity Phase 4) -------------------------------------------
+
+func (m *Memory) ScoringProfiles() []domain.ScoringProfile {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.ScoringProfile, len(m.scoringProfiles))
+	copy(out, m.scoringProfiles)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Active != out[j].Active {
+			return out[i].Active
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+func (m *Memory) ScoringProfileByID(id string) (domain.ScoringProfile, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, p := range m.scoringProfiles {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return domain.ScoringProfile{}, false
+}
+
+func (m *Memory) SaveScoringProfile(p domain.ScoringProfile) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.scoringProfiles = upsert(m.scoringProfiles, p.ID, p)
+	return nil
+}
+
+func (m *Memory) DeleteScoringProfile(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.scoringProfiles[:0]
+	for _, p := range m.scoringProfiles {
+		if p.ID != id {
+			kept = append(kept, p)
+		}
+	}
+	m.scoringProfiles = kept
+	// A link to a deleted profile is meaningless; drop it with the profile.
+	links := m.scoringLinks[:0]
+	for _, l := range m.scoringLinks {
+		if l.ProfileID != id {
+			links = append(links, l)
+		}
+	}
+	m.scoringLinks = links
+	return nil
+}
+
+func (m *Memory) ScoringProfileLinks() []domain.ScoringProfileLink {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.ScoringProfileLink, len(m.scoringLinks))
+	copy(out, m.scoringLinks)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (m *Memory) ScoringProfileLinkByID(id string) (domain.ScoringProfileLink, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, l := range m.scoringLinks {
+		if l.ID == id {
+			return l, true
+		}
+	}
+	return domain.ScoringProfileLink{}, false
+}
+
+func (m *Memory) SaveScoringProfileLink(l domain.ScoringProfileLink) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.scoringLinks = upsert(m.scoringLinks, l.ID, l)
+	return nil
+}
+
+func (m *Memory) DeleteScoringProfileLink(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.scoringLinks[:0]
+	for _, l := range m.scoringLinks {
+		if l.ID != id {
+			kept = append(kept, l)
+		}
+	}
+	m.scoringLinks = kept
 	return nil
 }
 

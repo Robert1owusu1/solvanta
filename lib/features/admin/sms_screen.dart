@@ -40,6 +40,8 @@ class _SmsScreenState extends State<SmsScreen> {
     ('absences', 'Absence', 'When a pupil is marked absent'),
     ('meetings', 'Meeting booked', 'When a parent meeting is scheduled'),
     ('feeReminders', 'Fee reminders', 'Only when you send them below'),
+    ('assessments', 'Assessment results',
+        'Only when a teacher releases a paper'),
   ];
 
   /// Loads only with a server to ask (never, offline).

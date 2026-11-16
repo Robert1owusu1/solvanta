@@ -29,6 +29,9 @@ type smsSettings struct {
 	Absences     bool   `json:"absences"`
 	Meetings     bool   `json:"meetings"`
 	FeeReminders bool   `json:"feeReminders"`
+	// Assessments covers an explicit "results are out" release from a
+	// teacher (POST /api/assessments/notify), not every mark as it is entered.
+	Assessments bool `json:"assessments"`
 }
 
 // Kept as internal records: not exposed through /api/records, so only the
@@ -45,6 +48,7 @@ const (
 	smsAbsence     = "absence"
 	smsMeeting     = "meeting"
 	smsFeeReminder = "feeReminder"
+	smsAssessment  = "assessment"
 )
 
 type smsJob struct {
@@ -90,6 +94,8 @@ func (cfg smsSettings) allows(purpose string) bool {
 		return cfg.Meetings
 	case smsFeeReminder:
 		return cfg.FeeReminders
+	case smsAssessment:
+		return cfg.Assessments
 	}
 	return false
 }

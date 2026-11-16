@@ -170,6 +170,28 @@ enum AppRole {
   /// reader may use it (backend `reportReaders`).
   bool get canUseIndependentReports => isSchoolStaff;
 
+  // ---- Analytics (Phase 4) ----
+
+  /// Read the class/student/mock/assessment projections (backend
+  /// `analyticsReaders`). Finance and curriculum seats see no marks.
+  bool get canReadAssessmentAnalytics => isSchoolStaff;
+
+  /// Edit the scoring-profile catalogue — shared school configuration
+  /// (backend `analyticsManagers`).
+  bool get canManageScoringProfiles => isSchoolLeader;
+
+  /// Read teacher workload reports. Leaders only: a teacher does not audit
+  /// colleagues (backend `analyticsManagers`).
+  bool get canReadTeacherReports => isSchoolLeader;
+
+  /// Read the activity feed projection of the audit chain. Leaders and
+  /// support staff; teachers are deliberately excluded (backend
+  /// `activityReaders`).
+  bool get canReadActivity => isSchoolLeader || this == AppRole.staff;
+
+  /// Release results to families (backend: leaders + the owning teacher).
+  bool get canNotifyGuardians => isSchoolLeader || this == AppRole.teacher;
+
   static AppRole fromKey(String key) =>
       AppRole.values.firstWhere((r) => r.name == key, orElse: () => AppRole.student);
 }

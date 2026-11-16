@@ -37,7 +37,7 @@ func (f *fakeGateway) texts() []string {
 	return append([]string(nil), f.sent...)
 }
 
-const allOn = `{"enabled":true,"reportCards":true,"absences":true,"meetings":true,"feeReminders":true}`
+const allOn = `{"enabled":true,"reportCards":true,"absences":true,"meetings":true,"feeReminders":true,"assessments":true}`
 
 func TestSMSIsOffUntilTheSchoolTurnsItOn(t *testing.T) {
 	gw := &fakeGateway{}

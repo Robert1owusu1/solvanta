@@ -22,8 +22,14 @@ import '../assignments/assignments_screen.dart';
 import '../attendance/attendance_correction_screen.dart';
 import '../attendance/attendance_screen.dart';
 import '../attendance/student_check_in_screen.dart';
+import '../analytics/activity_feed_screen.dart';
 import '../analytics/analytics_screen.dart';
+import '../analytics/assessment_reports_screen.dart';
+import '../analytics/class_analysis_screen.dart';
 import '../analytics/learning_profile_screen.dart';
+import '../analytics/scoring_profiles_screen.dart';
+import '../analytics/student_analysis_screen.dart';
+import '../analytics/teacher_reports_screen.dart';
 import '../audit/audit_screen.dart';
 import '../calendar/academic_calendar_screen.dart';
 import '../communication/announcements_screen.dart';
@@ -177,6 +183,24 @@ final _adminModules = [
   Module(Icons.query_stats, 'Fee Analytics', NavSection.finance,
       subtitle: 'Collected, outstanding & payment trends',
       builder: (_) => const FeeAnalyticsScreen()),
+  Module(Icons.insights_outlined, 'Class Analysis', NavSection.marking,
+      subtitle: 'Overview, papers, attendance & rankings',
+      builder: (_) => const ClassAnalysisScreen()),
+  Module(Icons.school_outlined, 'Student Analysis', NavSection.marking,
+      subtitle: 'One pupil across the terms',
+      builder: (_) => const StudentAnalysisScreen()),
+  Module(Icons.analytics_outlined, 'Assessment Reports', NavSection.marking,
+      subtitle: 'Frequency, progress & paper drill-down',
+      builder: (_) => const AssessmentReportsScreen()),
+  Module(Icons.tune, 'Scoring Profiles', NavSection.marking,
+      subtitle: 'Named final-score compositions',
+      builder: (_) => const ScoringProfilesScreen()),
+  Module(Icons.groups_outlined, 'Teacher Reports', NavSection.records,
+      subtitle: 'Workload & outcomes by teacher',
+      builder: (_) => const TeacherReportsScreen()),
+  Module(Icons.dynamic_feed, 'Activity Feed', NavSection.records,
+      subtitle: 'Who changed what, across the school',
+      builder: (_) => const ActivityFeedScreen()),
 ];
 
 /// The platform owner: onboarding schools, then any school's management.
@@ -266,6 +290,15 @@ final _teacherModules = [
   Module(Icons.event_note, 'Academic Calendar', NavSection.comms,
       subtitle: 'Term, assessments & deadlines',
       builder: (_) => const AcademicCalendarScreen()),
+  Module(Icons.insights_outlined, 'Class Analysis', NavSection.marking,
+      subtitle: 'My class: papers, attendance & rankings',
+      builder: (_) => const ClassAnalysisScreen()),
+  Module(Icons.school_outlined, 'Student Analysis', NavSection.marking,
+      subtitle: 'One pupil across the terms',
+      builder: (_) => const StudentAnalysisScreen()),
+  Module(Icons.analytics_outlined, 'Assessment Reports', NavSection.marking,
+      subtitle: 'Frequency, progress & release results',
+      builder: (_) => const AssessmentReportsScreen()),
 ];
 
 final _parentModules = [
@@ -358,6 +391,18 @@ final _staffModules = [
   Module(Icons.campaign, 'Announcements', NavSection.comms,
       subtitle: 'School, class & emergency notices',
       builder: (_) => const AnnouncementsScreen()),
+  Module(Icons.insights_outlined, 'Class Analysis', NavSection.marking,
+      subtitle: 'Overview, papers, attendance & rankings',
+      builder: (_) => const ClassAnalysisScreen()),
+  Module(Icons.school_outlined, 'Student Analysis', NavSection.marking,
+      subtitle: 'One pupil across the terms',
+      builder: (_) => const StudentAnalysisScreen()),
+  Module(Icons.analytics_outlined, 'Assessment Reports', NavSection.marking,
+      subtitle: 'Frequency, progress & paper drill-down',
+      builder: (_) => const AssessmentReportsScreen()),
+  Module(Icons.dynamic_feed, 'Activity Feed', NavSection.records,
+      subtitle: 'Who changed what, across the school',
+      builder: (_) => const ActivityFeedScreen()),
 ];
 
 class AdminDashboard extends StatelessWidget {
@@ -533,6 +578,14 @@ const _moduleFeature = <String, String>{
   'Fee Types & Structures': Feature.fees,
   'Bulk Invoices': Feature.fees,
   'Fee Analytics': Feature.fees,
+  // Phase 4 analytics read school-wide server projections, so an independent
+  // workspace (a single teacher on a device) cannot use them.
+  'Class Analysis': Feature.analyticsSchool,
+  'Student Analysis': Feature.analyticsSchool,
+  'Assessment Reports': Feature.analyticsSchool,
+  'Scoring Profiles': Feature.analyticsSchool,
+  'Teacher Reports': Feature.analyticsSchool,
+  'Activity Feed': Feature.audit,
 };
 
 /// Removes modules the current workspace's kind cannot use (independent

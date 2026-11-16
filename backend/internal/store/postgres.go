@@ -1204,6 +1204,158 @@ func (p *Postgres) DeleteReportCardRemark(id string) error {
 	return nil
 }
 
+// --- Analytics (parity Phase 4) -------------------------------------------
+
+func (p *Postgres) ScoringProfiles() []domain.ScoringProfile {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, description, class_names::text, components::text,
+		       active, created_by, created_at::text, updated_at::text,
+		       last_edited_by
+		FROM scoring_profiles ORDER BY active DESC, name`)
+	if err != nil {
+		p.errLog("ScoringProfiles", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.ScoringProfile
+	for rows.Next() {
+		var sp domain.ScoringProfile
+		var classes, components string
+		if err := rows.Scan(&sp.ID, &sp.Name, &sp.Description, &classes,
+			&components, &sp.Active, &sp.CreatedBy, &sp.CreatedAt,
+			&sp.UpdatedAt, &sp.LastEditedBy); err != nil {
+			p.errLog("ScoringProfiles scan", err)
+			continue
+		}
+		_ = json.Unmarshal([]byte(classes), &sp.ClassNames)
+		_ = json.Unmarshal([]byte(components), &sp.Components)
+		out = append(out, sp)
+	}
+	return out
+}
+
+func (p *Postgres) ScoringProfileByID(id string) (domain.ScoringProfile, bool) {
+	var sp domain.ScoringProfile
+	var classes, components string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, description, class_names::text, components::text,
+		       active, created_by, created_at::text, updated_at::text,
+		       last_edited_by
+		FROM scoring_profiles WHERE id = $1`, id).
+		Scan(&sp.ID, &sp.Name, &sp.Description, &classes, &components,
+			&sp.Active, &sp.CreatedBy, &sp.CreatedAt, &sp.UpdatedAt,
+			&sp.LastEditedBy)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("ScoringProfileByID", err)
+		}
+		return domain.ScoringProfile{}, false
+	}
+	_ = json.Unmarshal([]byte(classes), &sp.ClassNames)
+	_ = json.Unmarshal([]byte(components), &sp.Components)
+	return sp, true
+}
+
+func (p *Postgres) SaveScoringProfile(sp domain.ScoringProfile) error {
+	classes, err := json.Marshal(sp.ClassNames)
+	if err != nil {
+		return err
+	}
+	components, err := json.Marshal(sp.Components)
+	if err != nil {
+		return err
+	}
+	_, err = p.db.ExecContext(contextTODO(), `
+		INSERT INTO scoring_profiles (id, name, description, class_names,
+		                              components, active, created_by,
+		                              last_edited_by)
+		VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, description = EXCLUDED.description,
+			class_names = EXCLUDED.class_names, components = EXCLUDED.components,
+			active = EXCLUDED.active, last_edited_by = EXCLUDED.last_edited_by,
+			updated_at = now()`,
+		sp.ID, sp.Name, sp.Description, string(classes), string(components),
+		sp.Active, sp.CreatedBy, sp.LastEditedBy)
+	if err != nil {
+		p.errLog("SaveScoringProfile", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteScoringProfile(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM scoring_profiles WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteScoringProfile", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) ScoringProfileLinks() []domain.ScoringProfileLink {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, profile_id, department_id, academic_year_id, created_at::text
+		FROM scoring_profile_links ORDER BY id`)
+	if err != nil {
+		p.errLog("ScoringProfileLinks", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.ScoringProfileLink
+	for rows.Next() {
+		var l domain.ScoringProfileLink
+		if err := rows.Scan(&l.ID, &l.ProfileID, &l.DepartmentID,
+			&l.AcademicYearID, &l.CreatedAt); err != nil {
+			p.errLog("ScoringProfileLinks scan", err)
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+func (p *Postgres) ScoringProfileLinkByID(id string) (domain.ScoringProfileLink, bool) {
+	var l domain.ScoringProfileLink
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, profile_id, department_id, academic_year_id, created_at::text
+		FROM scoring_profile_links WHERE id = $1`, id).
+		Scan(&l.ID, &l.ProfileID, &l.DepartmentID, &l.AcademicYearID, &l.CreatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("ScoringProfileLinkByID", err)
+		}
+		return domain.ScoringProfileLink{}, false
+	}
+	return l, true
+}
+
+func (p *Postgres) SaveScoringProfileLink(l domain.ScoringProfileLink) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO scoring_profile_links (id, profile_id, department_id,
+		                                   academic_year_id)
+		VALUES ($1,$2,$3,$4)
+		ON CONFLICT (id) DO UPDATE SET
+			profile_id = EXCLUDED.profile_id,
+			department_id = EXCLUDED.department_id,
+			academic_year_id = EXCLUDED.academic_year_id`,
+		l.ID, l.ProfileID, l.DepartmentID, l.AcademicYearID)
+	if err != nil {
+		p.errLog("SaveScoringProfileLink", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteScoringProfileLink(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM scoring_profile_links WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteScoringProfileLink", err)
+		return err
+	}
+	return nil
+}
+
 const assignmentColumns = `id, user_id, class_id, subject_id, COALESCE(academic_year_id,''),
 	COALESCE(term,''), COALESCE(is_main_teacher,FALSE)`
 

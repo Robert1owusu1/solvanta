@@ -43,6 +43,122 @@ func TestRoleEndpointMatrix(t *testing.T) {
 	tokens["contentEditor"] = contentEditorToken(t, r, tokens["schoolAdmin"])
 
 	cases := []rbacCase{
+
+		// Analytics parity (Phase 4). Academic analytics are for the
+		// assessment-facing roles; finance and content seats see no marks.
+		{
+			name: "scoring profiles are readable by academic roles", method: "GET",
+			path: "/api/scoring-profiles", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "scoring profiles are written by leaders", method: "POST",
+			path:    "/api/scoring-profiles",
+			body:    `{"name":"RBAC","components":[{"source":"all","weight":100}]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "scoring weights are leader-only", method: "PUT",
+			path:    "/api/scoring-profiles/SP-GES-3070/weights",
+			body:    `{"components":[{"source":"all","weight":100}]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "accountant", "contentEditor"},
+		},
+		{
+			name: "scoring compute follows analytics read scope", method: "POST",
+			path:    "/api/scoring-profiles/compute",
+			body:    `{"profileId":"SP-GES-3070","studentId":"STU-001"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "department links are leader-only", method: "POST",
+			path:    "/api/scoring-profiles/department-links",
+			body:    `{"profileId":"SP-GES-3070","departmentId":"DEP-X"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "accountant", "contentEditor"},
+		},
+		{
+			name: "mock analysis is academic", method: "GET",
+			path: "/api/mock-analysis/school", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "class analysis overview is academic", method: "GET",
+			path: "/api/class-analysis/overview?classId=JHS2A", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "class analysis rankings are academic", method: "GET",
+			path: "/api/class-analysis/student-rankings?classId=JHS2A", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "student analysis is academic", method: "GET",
+			path: "/api/student-analysis?studentId=STU-001", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "teacher reports are leader-only", method: "GET",
+			path: "/api/teacher-report/overview", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "teacher report CSV export is leader-only", method: "GET",
+			path: "/api/teacher-report/by-teacher/export?teacherId=USR-TCH-001", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "accountant", "contentEditor"},
+		},
+		{
+			name: "activity feed is leaders and support staff", method: "GET",
+			path: "/api/activity", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff"},
+			denied:  []string{"teacher", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "activity analytics is leaders and support staff", method: "GET",
+			path: "/api/activity/analytics", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff"},
+			denied:  []string{"teacher", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "assessment frequency is academic", method: "GET",
+			path: "/api/assessments/analytics/frequency", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "score progress is academic", method: "GET",
+			path: "/api/assessments/score-progress/grouped", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "per-assessment term analysis is academic", method: "GET",
+			path: "/api/assessments/ASSMT-ENG-T1/term-analysis", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "per-assessment student drill-down is academic", method: "GET",
+			path: "/api/assessments/ASSMT-ENG-T1/student/STU-001", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "guardian notify is assessment writers only", method: "POST",
+			path:    "/api/assessments/notify",
+			body:    `{"assessmentId":"ASSMT-ENG-T1"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
 		{
 			name: "create student is admin+head only", method: "POST",
 			path: "/api/students", body: `{"firstName":"Test","lastName":"Child","gender":"M","classId":"JHS1A"}`,

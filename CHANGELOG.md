@@ -8,6 +8,34 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Analytics (EduMetrics parity, Phase 4). A scoring-profile catalogue
+  (`/api/scoring-profiles`, leaders write, academic roles read) defines named
+  final-score compositions from weighted components — continuous assessment,
+  examinations, all graded work, attendance or a concrete paper type — with
+  weights required to total 100; `POST /api/scoring-profiles/compute` shows its
+  working per component, excludes components with no recorded work and reports
+  `coverage`/`complete` instead of scoring unrecorded work as zero. A class
+  analysis suite (`/api/class-analysis/*`) projects the overview, per-paper
+  statistics, attendance breakdown and trends, performance by paper and term,
+  and pupil rankings from the same gradebook and attendance ledger the report
+  cards use; a teacher is scoped by the server to their own class. Mock
+  analysis, whole-pupil term-by-term analysis, and per-assessment frequency,
+  score progress, term analysis and pupil drill-down reuse the Phase 3
+  aggregation helpers. Guarded result release
+  (`POST /api/assessments/notify`, explicit `confirm: true`) queues an in-app
+  notification and, where the new `assessments` SMS purpose is on, a text to
+  each guardian number, and refuses to announce a pupil with no recorded
+  script. Teacher reports (`/api/teacher-report/*`, leaders only) attribute
+  papers to the creating account, state unattributed papers rather than
+  guessing, and export the same table as CSV. The activity feed
+  (`/api/activity`, leaders and support staff) is a read-only, categorised
+  projection of the existing tamper-evident audit chain — not a second log.
+  Reports project recorded marks only; empty mocks and unmarked pupils show no
+  invented average. Schema in `020_analytics.sql`; six new screens are
+  registered in the dashboard and are server-only; RBAC matrices on both sides
+  cover every new route, including teacher class scoping and the leaders-only
+  release actions.
+
 - Records, report cards & transcripts (EduMetrics parity, Phase 3). A
   transcript is issued from the marks and attendance already in the ledger and
   frozen at generation time, so a later mark correction never rewrites a

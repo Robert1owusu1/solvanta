@@ -59,6 +59,12 @@ void main() {
         'Fee Types & Structures',
         'Bulk Invoices',
         'Fee Analytics',
+        'Class Analysis',
+        'Student Analysis',
+        'Assessment Reports',
+        'Scoring Profiles',
+        'Teacher Reports',
+        'Activity Feed',
       ]));
       // Admin-only surfaces that no lower role may reach.
       expect(labels(AppRole.schoolAdmin), containsAll(<String>[
@@ -93,8 +99,14 @@ void main() {
         'Transcripts',
         'Remarks Bank',
         'CSV Report Cards',
+        'Class Analysis',
+        'Student Analysis',
+        'Assessment Reports',
       ]));
       expect(teacher, isNot(contains('Audit Log')));
+      expect(teacher, isNot(contains('Scoring Profiles')));
+      expect(teacher, isNot(contains('Teacher Reports')));
+      expect(teacher, isNot(contains('Activity Feed')));
       expect(teacher, isNot(contains('Staff & Teachers')));
       expect(teacher, isNot(contains('Parent Linking')));
       expect(teacher, isNot(contains('Reports & Export')));
@@ -130,11 +142,14 @@ void main() {
       expect(staff, containsAll(<String>[
         'Attendance', 'Check-in', 'Safety Gate', 'Assessments',
         'Question Bank', 'Announcements', 'Transcripts', 'Remarks Bank',
-        'CSV Report Cards',
+        'CSV Report Cards', 'Class Analysis', 'Student Analysis',
+        'Assessment Reports', 'Activity Feed',
       ]));
       expect(staff, isNot(contains('Mark Work')));
       expect(staff, isNot(contains('Audit Log')));
       expect(staff, isNot(contains('My Students')));
+      expect(staff, isNot(contains('Scoring Profiles')));
+      expect(staff, isNot(contains('Teacher Reports')));
     });
 
     test('education authority routes like staff', () {
@@ -206,6 +221,13 @@ void main() {
       expect(grid, isNot(contains('Report Card Publishing')));
       expect(grid, isNot(contains('Report Card Setup')));
       expect(grid, contains('CSV Report Cards'));
+      // Phase 4 analytics read school-wide server projections.
+      expect(grid, isNot(contains('Class Analysis')));
+      expect(grid, isNot(contains('Student Analysis')));
+      expect(grid, isNot(contains('Assessment Reports')));
+      expect(grid, isNot(contains('Scoring Profiles')));
+      expect(grid, isNot(contains('Teacher Reports')));
+      expect(grid, isNot(contains('Activity Feed')));
       // Classroom modules stay.
       expect(grid, containsAll(<String>['Students', 'Assessments', 'Mark Work']));
     });
@@ -378,6 +400,36 @@ void main() {
       expect(AppRole.contentEditor.canReadRecords, isFalse);
       expect(AppRole.parent.canUseIndependentReports, isFalse);
       expect(AppRole.student.canGenerateTranscript, isFalse);
+    });
+
+    test('analytics capabilities mirror the Phase 4 allow-lists', () {
+      for (final r in AppRole.values) {
+        final leader = r.isSchoolLeader;
+        final academic = r.isSchoolStaff;
+        final teacherPlus = leader || r == AppRole.teacher;
+        expect(r.canReadAssessmentAnalytics, academic,
+            reason: '$r read analytics');
+        expect(r.canManageScoringProfiles, leader,
+            reason: '$r scoring profiles');
+        expect(r.canReadTeacherReports, leader, reason: '$r teacher reports');
+        expect(r.canReadActivity, leader || r == AppRole.staff,
+            reason: '$r activity');
+        expect(r.canNotifyGuardians, teacherPlus,
+            reason: '$r notify guardians');
+      }
+      // The bursar and curriculum editor never see marks or the audit feed.
+      expect(AppRole.accountant.canReadAssessmentAnalytics, isFalse);
+      expect(AppRole.accountant.canReadActivity, isFalse);
+      expect(AppRole.contentEditor.canReadAssessmentAnalytics, isFalse);
+      expect(AppRole.contentEditor.canReadActivity, isFalse);
+      // A teacher reads analytics for their class but does not audit others.
+      expect(AppRole.teacher.canReadAssessmentAnalytics, isTrue);
+      expect(AppRole.teacher.canReadActivity, isFalse);
+      expect(AppRole.teacher.canManageScoringProfiles, isFalse);
+      expect(AppRole.teacher.canNotifyGuardians, isTrue);
+      // Support staff may read the feed but not release results.
+      expect(AppRole.staff.canReadActivity, isTrue);
+      expect(AppRole.staff.canNotifyGuardians, isFalse);
     });
   });
 

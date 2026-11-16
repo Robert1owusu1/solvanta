@@ -286,6 +286,40 @@ func Seed(st Store) {
 	// overdue/due states through.
 	seedFees(st, st.Term(), st.Students())
 	seedReportSetup(st)
+	seedAnalytics(st)
+}
+
+// seedAnalytics installs two scoring profiles so a school meets a working
+// composition instead of an empty picker. They are configuration, not marks:
+// no score is computed until a teacher asks for one.
+func seedAnalytics(st Store) {
+	ts := seedRef.Format("2006-01-02 15:04")
+	for _, p := range []domain.ScoringProfile{
+		{
+			ID: "SP-GES-3070", Name: "GES 30 / 70",
+			Description: "Continuous assessment 30%, end-of-term examination 70% — the GES basic-school split.",
+			Components: []domain.ScoringComponent{
+				{Key: "classScore", Label: "Continuous assessment", Source: domain.ScoringSourceClassScore, Weight: 30},
+				{Key: "exam", Label: "Examination", Source: domain.ScoringSourceExam, Weight: 70},
+			},
+			Active: true, CreatedBy: "Mrs. Adjoa Amankwah",
+			CreatedAt: ts, UpdatedAt: ts, LastEditedBy: "Mrs. Adjoa Amankwah",
+		},
+		{
+			ID: "SP-MOCK-206020", Name: "Mock-weighted",
+			Description: "Mock readiness: continuous assessment 20%, mock examinations 20%, final examinations 60%.",
+			ClassNames:  []string{"JHS3"},
+			Components: []domain.ScoringComponent{
+				{Key: "classScore", Label: "Continuous assessment", Source: domain.ScoringSourceClassScore, Weight: 20},
+				{Key: "mock", Label: "Mock examinations", Source: domain.TypeMock, Weight: 20},
+				{Key: "exam", Label: "Final examinations", Source: domain.ScoringSourceExam, Weight: 60},
+			},
+			Active: true, CreatedBy: "Kwame Boateng",
+			CreatedAt: ts, UpdatedAt: ts, LastEditedBy: "Kwame Boateng",
+		},
+	} {
+		st.SaveScoringProfile(p)
+	}
 }
 
 // seedReportSetup installs the three layouts the client's designer already
