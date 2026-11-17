@@ -8,6 +8,26 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- OMR bubble sheets (EduMetrics parity, Phase 6d). Answer keys, assessments,
+  scan jobs, results and reusable templates under `/api/omr`. A job uploads a
+  page as bytes (`imageBase64`); the server refuses an `imageUrl` so the API
+  never becomes an outbound request proxy. The detector in `internal/omr` is a
+  geometry reader, not the handwriting OCR pipeline: it samples the printed
+  circles from the template's A4/200-DPI grid, flags a row with two competing
+  marks as ambiguous and refuses a page whose proportions are not a portrait
+  A4 sheet. The answer key grades the reading (`correct × maxScore ÷
+  questions`, blanks are blank, never wrong) and the detector never records a
+  mark by itself: a person assigns the pupil (the index box is handwriting)
+  and reviews anything ambiguous. One current score row per pupil per paper,
+  marked `omr`/`review`/`manual` so a mark always says how it was produced.
+  `GET /api/omr/templates/:id/sheet` prints the matching bubble sheet as a
+  PDF. Leaders own the shared layouts; leaders and teachers run papers, keys
+  and reviews; support staff and the education authority may read results.
+  A template whose bubbles run off the page is refused when saved, not
+  misread later. Schema in `025_omr.sql`; the paper, answer-key, scan, review
+  and template screens are registered for the roles the server admits, and
+  both RBAC matrices cover the new routes.
+
 - Retail POS (EduMetrics parity, Phase 6c). The shop counter sells from the
   Phase 6b catalogue and stock ledger, but posts money too: one sale writes its
   stock-out movements and its till movement in a single transaction

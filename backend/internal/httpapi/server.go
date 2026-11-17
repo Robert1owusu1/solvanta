@@ -424,6 +424,7 @@ func (s *Server) contentEditorScope() gin.HandlerFunc {
 		"/api/invoices", "/api/payments", "/api/fees", "/api/fees-analytics",
 		"/api/canteen", "/api/canteen-analytics",
 		"/api/inventory", "/api/inventory-analytics", "/api/retail",
+		"/api/omr",
 		"/api/audit", "/api/interventions", "/api/reports", "/api/sync",
 	}
 	return func(c *gin.Context) {
@@ -1242,6 +1243,48 @@ func (s *Server) Router() *gin.Engine {
 		retail.GET("/sales/:id", requireRole(retailReaders...), s.retailSaleDetail)
 
 		retail.GET("/till", requireRole(retailManagers...), s.retailTill)
+	}
+
+	// OMR bubble sheets (parity Phase 6d). Templates are shared document
+	// layouts, so leaders own them; teachers run the paper — create the
+	// assessment, key it, scan sheets and review the readings; support staff
+	// assist exams and the education authority observes, so both may read the
+	// results but not change them. The feature gate is the academic one: a
+	// school that cannot create assessments cannot scan them either.
+	// `/jobs` is a list rather than an assessment sub-resource because a sheet
+	// is uploaded against a key, not a paper.
+	omrGroup := api.Group("/omr", s.schoolScope(),
+		s.requireFeature(domain.FeatAssessmentsCreate))
+	{
+		omrGroup.GET("/templates", requireRole(omrReaders...), s.listOmrTemplates)
+		omrGroup.POST("/templates", requireRole(omrManagers...), s.saveOmrTemplate)
+		omrGroup.GET("/templates/:id", requireRole(omrReaders...), s.omrTemplateDetail)
+		omrGroup.PUT("/templates/:id", requireRole(omrManagers...), s.saveOmrTemplate)
+		omrGroup.DELETE("/templates/:id", requireRole(omrManagers...), s.deactivateOmrTemplate)
+		omrGroup.GET("/templates/:id/sheet", requireRole(omrReaders...), s.omrTemplateSheet)
+
+		omrGroup.GET("/assessments", requireRole(omrReaders...), s.listOmrAssessments)
+		omrGroup.POST("/assessments", requireRole(omrWriters...), s.saveOmrAssessment)
+		omrGroup.GET("/assessments/:id", requireRole(omrReaders...), s.omrAssessmentDetail)
+		omrGroup.PUT("/assessments/:id", requireRole(omrWriters...), s.saveOmrAssessment)
+		omrGroup.DELETE("/assessments/:id", requireRole(omrWriters...), s.deleteOmrAssessment)
+		omrGroup.GET("/assessments/:id/roster", requireRole(omrReaders...), s.omrRoster)
+		omrGroup.POST("/assessments/:id/scores", requireRole(omrWriters...), s.saveOmrScore)
+		omrGroup.POST("/assessments/:id/scores/bulk", requireRole(omrWriters...), s.saveOmrScoresBulk)
+		omrGroup.GET("/assessments/:id/analytics", requireRole(omrReaders...), s.omrAnalytics)
+
+		omrGroup.GET("/answer-keys", requireRole(omrReaders...), s.listOmrAnswerKeys)
+		omrGroup.POST("/answer-keys", requireRole(omrWriters...), s.saveOmrAnswerKey)
+		omrGroup.PUT("/answer-keys/:id", requireRole(omrWriters...), s.saveOmrAnswerKey)
+		omrGroup.DELETE("/answer-keys/:id", requireRole(omrWriters...), s.deleteOmrAnswerKey)
+
+		omrGroup.GET("/jobs", requireRole(omrReaders...), s.listOmrJobs)
+		omrGroup.POST("/jobs", requireRole(omrWriters...), s.createOmrJob)
+		omrGroup.GET("/jobs/:id", requireRole(omrReaders...), s.omrJobDetail)
+		omrGroup.POST("/jobs/:id/retry", requireRole(omrWriters...), s.retryOmrJob)
+
+		omrGroup.GET("/results/:id", requireRole(omrReaders...), s.omrResultDetail)
+		omrGroup.POST("/results/:id/review", requireRole(omrWriters...), s.reviewOmrJob)
 	}
 
 	reports := api.Group("/reports", s.schoolScope())

@@ -1877,6 +1877,429 @@ func (p *Postgres) SaveRetailSale(s domain.RetailSale, stock []domain.InventoryM
 	return tx.Commit()
 }
 
+// --- OMR bubble sheets (parity Phase 6d) -----------------------------------
+
+const omrTemplateColumns = `id, name, description, grid::text,
+	id_box::text, active, created_at::text, updated_at::text`
+
+func scanOmrTemplate(scan func(...any) error) (domain.OmrTemplate, error) {
+	var t domain.OmrTemplate
+	var grid, box string
+	err := scan(&t.ID, &t.Name, &t.Description, &grid, &box, &t.Active,
+		&t.CreatedAt, &t.UpdatedAt)
+	if err != nil {
+		return domain.OmrTemplate{}, err
+	}
+	_ = json.Unmarshal([]byte(grid), &t.Grid)
+	_ = json.Unmarshal([]byte(box), &t.IDBox)
+	return t, nil
+}
+
+func (p *Postgres) OmrTemplates() []domain.OmrTemplate {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+omrTemplateColumns+` FROM omr_templates
+		 ORDER BY active DESC, lower(name), id`)
+	if err != nil {
+		p.errLog("OmrTemplates", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.OmrTemplate, 0)
+	for rows.Next() {
+		t, err := scanOmrTemplate(rows.Scan)
+		if err != nil {
+			p.errLog("OmrTemplates scan", err)
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+func (p *Postgres) OmrTemplateByID(id string) (domain.OmrTemplate, bool) {
+	t, err := scanOmrTemplate(p.db.QueryRowContext(contextTODO(),
+		`SELECT `+omrTemplateColumns+` FROM omr_templates WHERE id = $1`, id).Scan)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("OmrTemplateByID", err)
+		}
+		return domain.OmrTemplate{}, false
+	}
+	return t, true
+}
+
+func (p *Postgres) SaveOmrTemplate(t domain.OmrTemplate) error {
+	grid, _ := json.Marshal(t.Grid)
+	box, _ := json.Marshal(t.IDBox)
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO omr_templates (id, name, description, grid, id_box, active)
+		VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, description = EXCLUDED.description,
+			grid = EXCLUDED.grid, id_box = EXCLUDED.id_box,
+			active = EXCLUDED.active, updated_at = now()`,
+		t.ID, t.Name, t.Description, string(grid), string(box), t.Active)
+	if err != nil {
+		p.errLog("SaveOmrTemplate", err)
+		return err
+	}
+	return nil
+}
+
+const omrAssessmentColumns = `id, name, subject_id, class_id, year_id, term_id,
+	type, max_score, assessment_date, draft_id, created_by,
+	created_at::text, updated_at::text`
+
+func scanOmrAssessment(scan func(...any) error) (domain.OmrAssessment, error) {
+	var a domain.OmrAssessment
+	err := scan(&a.ID, &a.Name, &a.SubjectID, &a.ClassID, &a.YearID, &a.TermID,
+		&a.Type, &a.MaxScore, &a.Date, &a.DraftID, &a.CreatedBy,
+		&a.CreatedAt, &a.UpdatedAt)
+	return a, err
+}
+
+func (p *Postgres) OmrAssessments() []domain.OmrAssessment {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+omrAssessmentColumns+` FROM omr_assessments
+		 ORDER BY created_at DESC, id DESC`)
+	if err != nil {
+		p.errLog("OmrAssessments", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.OmrAssessment, 0)
+	for rows.Next() {
+		a, err := scanOmrAssessment(rows.Scan)
+		if err != nil {
+			p.errLog("OmrAssessments scan", err)
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func (p *Postgres) OmrAssessmentByID(id string) (domain.OmrAssessment, bool) {
+	a, err := scanOmrAssessment(p.db.QueryRowContext(contextTODO(),
+		`SELECT `+omrAssessmentColumns+` FROM omr_assessments WHERE id = $1`, id).Scan)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("OmrAssessmentByID", err)
+		}
+		return domain.OmrAssessment{}, false
+	}
+	return a, true
+}
+
+func (p *Postgres) SaveOmrAssessment(a domain.OmrAssessment) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO omr_assessments (id, name, subject_id, class_id, year_id,
+		                             term_id, type, max_score, assessment_date,
+		                             draft_id, created_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, subject_id = EXCLUDED.subject_id,
+			class_id = EXCLUDED.class_id, year_id = EXCLUDED.year_id,
+			term_id = EXCLUDED.term_id, type = EXCLUDED.type,
+			max_score = EXCLUDED.max_score,
+			assessment_date = EXCLUDED.assessment_date,
+			draft_id = EXCLUDED.draft_id, updated_at = now()`,
+		a.ID, a.Name, a.SubjectID, a.ClassID, a.YearID, a.TermID, a.Type,
+		a.MaxScore, a.Date, a.DraftID, a.CreatedBy)
+	if err != nil {
+		p.errLog("SaveOmrAssessment", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteOmrAssessment(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM omr_assessments WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteOmrAssessment", err)
+		return err
+	}
+	return nil
+}
+
+const omrKeyColumns = `id, assessment_id, template_id, answers::text,
+	created_by, created_at::text, updated_at::text`
+
+func scanOmrKey(scan func(...any) error) (domain.OmrAnswerKey, error) {
+	var k domain.OmrAnswerKey
+	var answers string
+	err := scan(&k.ID, &k.AssessmentID, &k.TemplateID, &answers, &k.CreatedBy,
+		&k.CreatedAt, &k.UpdatedAt)
+	if err != nil {
+		return domain.OmrAnswerKey{}, err
+	}
+	if answers != "" {
+		_ = json.Unmarshal([]byte(answers), &k.Answers)
+	}
+	if k.Answers == nil {
+		k.Answers = map[string]string{}
+	}
+	return k, nil
+}
+
+func (p *Postgres) OmrAnswerKeys() []domain.OmrAnswerKey {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+omrKeyColumns+` FROM omr_answer_keys ORDER BY created_at, id`)
+	if err != nil {
+		p.errLog("OmrAnswerKeys", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.OmrAnswerKey, 0)
+	for rows.Next() {
+		k, err := scanOmrKey(rows.Scan)
+		if err != nil {
+			p.errLog("OmrAnswerKeys scan", err)
+			continue
+		}
+		out = append(out, k)
+	}
+	return out
+}
+
+func (p *Postgres) OmrAnswerKeyByID(id string) (domain.OmrAnswerKey, bool) {
+	k, err := scanOmrKey(p.db.QueryRowContext(contextTODO(),
+		`SELECT `+omrKeyColumns+` FROM omr_answer_keys WHERE id = $1`, id).Scan)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("OmrAnswerKeyByID", err)
+		}
+		return domain.OmrAnswerKey{}, false
+	}
+	return k, true
+}
+
+func (p *Postgres) OmrAnswerKeyForAssessment(assessmentID string) (domain.OmrAnswerKey, bool) {
+	k, err := scanOmrKey(p.db.QueryRowContext(contextTODO(),
+		`SELECT `+omrKeyColumns+` FROM omr_answer_keys WHERE assessment_id = $1`,
+		assessmentID).Scan)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("OmrAnswerKeyForAssessment", err)
+		}
+		return domain.OmrAnswerKey{}, false
+	}
+	return k, true
+}
+
+func (p *Postgres) SaveOmrAnswerKey(k domain.OmrAnswerKey) error {
+	answers, _ := json.Marshal(k.Answers)
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO omr_answer_keys (id, assessment_id, template_id, answers,
+		                             created_by)
+		VALUES ($1,$2,$3,$4::jsonb,$5)
+		ON CONFLICT (id) DO UPDATE SET
+			assessment_id = EXCLUDED.assessment_id,
+			template_id = EXCLUDED.template_id, answers = EXCLUDED.answers,
+			updated_at = now()`,
+		k.ID, k.AssessmentID, k.TemplateID, string(answers), k.CreatedBy)
+	if err != nil {
+		p.errLog("SaveOmrAnswerKey", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteOmrAnswerKey(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM omr_answer_keys WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteOmrAnswerKey", err)
+		return err
+	}
+	return nil
+}
+
+const omrJobColumns = `id, assessment_id, answer_key_id, status, error,
+	reading::text, corrections::text, grade::text, student_id, student_index,
+	attempts, reviewed_by, reviewed_at, created_by, at, updated_at`
+
+func scanOmrJob(scan func(...any) error) (domain.OmrJob, error) {
+	var j domain.OmrJob
+	var reading, corrections, grade string
+	err := scan(&j.ID, &j.AssessmentID, &j.AnswerKeyID, &j.Status, &j.Error,
+		&reading, &corrections, &grade, &j.StudentID, &j.StudentIndex,
+		&j.Attempts, &j.ReviewedBy, &j.ReviewedAt, &j.CreatedBy, &j.At,
+		&j.UpdatedAt)
+	if err != nil {
+		return domain.OmrJob{}, err
+	}
+	if reading != "" {
+		_ = json.Unmarshal([]byte(reading), &j.Reading)
+	}
+	if j.Reading.Answers == nil {
+		j.Reading.Answers = map[string]string{}
+	}
+	if corrections != "" {
+		_ = json.Unmarshal([]byte(corrections), &j.Corrections)
+	}
+	if grade != "" {
+		_ = json.Unmarshal([]byte(grade), &j.Grade)
+	}
+	return j, nil
+}
+
+func (p *Postgres) OmrJobs() []domain.OmrJob {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+omrJobColumns+` FROM omr_jobs ORDER BY at DESC, id DESC`)
+	if err != nil {
+		p.errLog("OmrJobs", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.OmrJob, 0)
+	for rows.Next() {
+		j, err := scanOmrJob(rows.Scan)
+		if err != nil {
+			p.errLog("OmrJobs scan", err)
+			continue
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
+func (p *Postgres) OmrJobByID(id string) (domain.OmrJob, bool) {
+	j, err := scanOmrJob(p.db.QueryRowContext(contextTODO(),
+		`SELECT `+omrJobColumns+` FROM omr_jobs WHERE id = $1`, id).Scan)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("OmrJobByID", err)
+		}
+		return domain.OmrJob{}, false
+	}
+	return j, true
+}
+
+func (p *Postgres) OmrJobsForAssessment(assessmentID string) []domain.OmrJob {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+omrJobColumns+` FROM omr_jobs
+		 WHERE assessment_id = $1 ORDER BY at DESC, id DESC`, assessmentID)
+	if err != nil {
+		p.errLog("OmrJobsForAssessment", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.OmrJob, 0)
+	for rows.Next() {
+		j, err := scanOmrJob(rows.Scan)
+		if err != nil {
+			p.errLog("OmrJobsForAssessment scan", err)
+			continue
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
+func (p *Postgres) SaveOmrJob(j domain.OmrJob) error {
+	if j.Reading.Answers == nil {
+		j.Reading.Answers = map[string]string{}
+	}
+	reading, _ := json.Marshal(j.Reading)
+	corrections, _ := json.Marshal(j.Corrections)
+	grade, _ := json.Marshal(j.Grade)
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO omr_jobs (id, assessment_id, answer_key_id, status, error,
+		                      reading, corrections, grade, student_id,
+		                      student_index, attempts, reviewed_by, reviewed_at,
+		                      created_by, at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,$16)
+		ON CONFLICT (id) DO UPDATE SET
+			answer_key_id = EXCLUDED.answer_key_id, status = EXCLUDED.status,
+			error = EXCLUDED.error, reading = EXCLUDED.reading,
+			corrections = EXCLUDED.corrections, grade = EXCLUDED.grade,
+			student_id = EXCLUDED.student_id,
+			student_index = EXCLUDED.student_index,
+			attempts = EXCLUDED.attempts, reviewed_by = EXCLUDED.reviewed_by,
+			reviewed_at = EXCLUDED.reviewed_at,
+			updated_at = EXCLUDED.updated_at`,
+		j.ID, j.AssessmentID, j.AnswerKeyID, j.Status, j.Error, string(reading),
+		string(corrections), string(grade), j.StudentID, j.StudentIndex,
+		j.Attempts, j.ReviewedBy, j.ReviewedAt, j.CreatedBy, j.At, j.UpdatedAt)
+	if err != nil {
+		p.errLog("SaveOmrJob", err)
+		return err
+	}
+	return nil
+}
+
+const omrScoreColumns = `id, assessment_id, student_id, score, source,
+	job_id, recorded_by, at`
+
+func scanOmrScore(scan func(...any) error) (domain.OmrScore, error) {
+	var s domain.OmrScore
+	err := scan(&s.ID, &s.AssessmentID, &s.StudentID, &s.Score, &s.Source,
+		&s.JobID, &s.RecordedBy, &s.At)
+	return s, err
+}
+
+func (p *Postgres) OmrScores() []domain.OmrScore {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+omrScoreColumns+` FROM omr_scores ORDER BY at DESC, id DESC`)
+	if err != nil {
+		p.errLog("OmrScores", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.OmrScore, 0)
+	for rows.Next() {
+		s, err := scanOmrScore(rows.Scan)
+		if err != nil {
+			p.errLog("OmrScores scan", err)
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (p *Postgres) OmrScoresForAssessment(assessmentID string) []domain.OmrScore {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+omrScoreColumns+` FROM omr_scores
+		 WHERE assessment_id = $1 ORDER BY at DESC, id DESC`, assessmentID)
+	if err != nil {
+		p.errLog("OmrScoresForAssessment", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.OmrScore, 0)
+	for rows.Next() {
+		s, err := scanOmrScore(rows.Scan)
+		if err != nil {
+			p.errLog("OmrScoresForAssessment scan", err)
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// SaveOmrScore keeps one current mark per pupil per assessment. A re-mark
+// replaces the row (same assessment and pupil) rather than adding a second
+// "latest" answer, and the audit chain records what changed.
+func (p *Postgres) SaveOmrScore(s domain.OmrScore) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO omr_scores (id, assessment_id, student_id, score, source,
+		                        job_id, recorded_by, at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT (assessment_id, student_id) DO UPDATE SET
+			id = EXCLUDED.id, score = EXCLUDED.score, source = EXCLUDED.source,
+			job_id = EXCLUDED.job_id, recorded_by = EXCLUDED.recorded_by,
+			at = EXCLUDED.at`,
+		s.ID, s.AssessmentID, s.StudentID, s.Score, s.Source, s.JobID,
+		s.RecordedBy, s.At)
+	if err != nil {
+		p.errLog("SaveOmrScore", err)
+		return err
+	}
+	return nil
+}
+
 // --- Records, report cards & transcripts (parity Phase 3) -----------------
 
 func (p *Postgres) Transcripts() []domain.Transcript {

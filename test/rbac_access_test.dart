@@ -66,6 +66,7 @@ void main() {
         'Inventory',
         'Inventory Analytics',
         'Retail POS',
+        'OMR Sheets',
         'Class Analysis',
         'Student Analysis',
         'Assessment Reports',
@@ -100,6 +101,7 @@ void main() {
         'Question Bank',
         'AI Question Generator',
         'Mark Work',
+        'OMR Sheets',
         'Learning Gaps',
         'Interventions',
         'Assignments',
@@ -155,7 +157,7 @@ void main() {
         'Question Bank', 'Announcements', 'Transcripts', 'Remarks Bank',
         'CSV Report Cards', 'Class Analysis', 'Student Analysis',
         'Assessment Reports', 'Activity Feed', 'Canteen',
-        'Inventory', 'Retail POS', 'Notification Settings',
+        'Inventory', 'Retail POS', 'OMR Sheets', 'Notification Settings',
       ]));
       expect(staff, isNot(contains('Mark Work')));
       expect(staff, isNot(contains('Audit Log')));
@@ -206,6 +208,7 @@ void main() {
         'My Students',
         'Staff & Teachers',
         'Assessments',
+        'OMR Sheets',
         'Mark Work',
         'Analytics',
         'Audit Log',
@@ -255,7 +258,9 @@ void main() {
       expect(grid, isNot(contains('Teacher Reports')));
       expect(grid, isNot(contains('Activity Feed')));
       // Classroom modules stay.
-      expect(grid, containsAll(<String>['Students', 'Assessments', 'Mark Work']));
+      expect(grid, containsAll(<String>[
+        'Students', 'Assessments', 'Mark Work', 'OMR Sheets',
+      ]));
     });
 
     test('a normal school keeps the full grid', () {

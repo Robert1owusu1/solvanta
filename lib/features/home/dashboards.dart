@@ -49,6 +49,7 @@ import '../retail/retail_pos_screen.dart';
 import '../marking/marking_dashboard_screen.dart';
 import '../notifications/notification_settings_screen.dart';
 import '../ocr/ocr_review_screen.dart';
+import '../omr/omr_screen.dart';
 import '../prep/prep_screen.dart';
 import '../prep/study_hub_screen.dart';
 import '../questions/question_gen_screen.dart';
@@ -227,6 +228,9 @@ final _adminModules = [
   Module(Icons.point_of_sale_outlined, 'Retail POS', NavSection.finance,
       subtitle: 'Counter sales, till & promotions',
       builder: (_) => const RetailPosScreen()),
+  Module(Icons.grid_on, 'OMR Sheets', NavSection.marking,
+      subtitle: 'Bubble-sheet papers, scans & results',
+      builder: (_) => const OmrScreen()),
   Module(Icons.notifications_active_outlined, 'Notification Settings',
       NavSection.comms,
       subtitle: 'Channels & push devices for your account',
@@ -284,6 +288,9 @@ final _teacherModules = [
   Module(Icons.document_scanner_outlined, 'OCR Review', NavSection.marking,
       subtitle: 'Read photographed work, then confirm it yourself',
       builder: (_) => const OcrReviewScreen()),
+  Module(Icons.grid_on, 'OMR Sheets', NavSection.marking,
+      subtitle: 'Print sheets, scan pages & review readings',
+      builder: (_) => const OmrScreen()),
   Module(Icons.fact_check_outlined, 'Marking Feedback', NavSection.marking,
       subtitle: 'Per-student & class feedback from marking',
       builder: (_) => const MarkingFeedbackScreen()),
@@ -427,6 +434,9 @@ final _staffModules = [
   Module(Icons.assignment, 'Assessments', NavSection.teaching,
       subtitle: 'Exam administration',
       builder: (_) => const AssessmentsScreen()),
+  Module(Icons.grid_on, 'OMR Sheets', NavSection.marking,
+      subtitle: 'Read bubble-sheet papers & results',
+      builder: (_) => const OmrScreen()),
   Module(Icons.shelves, 'Question Bank', NavSection.teaching,
       subtitle: 'Curriculum-aligned questions',
       builder: (_) => const QuestionBankScreen()),
@@ -673,6 +683,7 @@ const _moduleFeature = <String, String>{
   'Inventory': Feature.fees,
   'Inventory Analytics': Feature.fees,
   'Retail POS': Feature.fees,
+  'OMR Sheets': Feature.assessmentsCreate,
   // Phase 4 analytics read school-wide server projections, so an independent
   // workspace (a single teacher on a device) cannot use them.
   'Class Analysis': Feature.analyticsSchool,

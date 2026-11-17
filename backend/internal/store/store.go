@@ -295,6 +295,33 @@ type Store interface {
 	RetailTillMovements() []domain.RetailTillMovement
 	SaveRetailSale(s domain.RetailSale, stock []domain.InventoryMovement, till domain.RetailTillMovement) error
 
+	// OMR bubble sheets (parity Phase 6d). A scanned page is a job; its reading
+	// and a reviewer's corrections are kept apart, and a score is derived from
+	// the answer key rather than stored by the detector.
+	OmrTemplates() []domain.OmrTemplate
+	OmrTemplateByID(id string) (domain.OmrTemplate, bool)
+	SaveOmrTemplate(t domain.OmrTemplate) error
+
+	OmrAssessments() []domain.OmrAssessment
+	OmrAssessmentByID(id string) (domain.OmrAssessment, bool)
+	SaveOmrAssessment(a domain.OmrAssessment) error
+	DeleteOmrAssessment(id string) error
+
+	OmrAnswerKeys() []domain.OmrAnswerKey
+	OmrAnswerKeyByID(id string) (domain.OmrAnswerKey, bool)
+	OmrAnswerKeyForAssessment(assessmentID string) (domain.OmrAnswerKey, bool)
+	SaveOmrAnswerKey(k domain.OmrAnswerKey) error
+	DeleteOmrAnswerKey(id string) error
+
+	OmrJobs() []domain.OmrJob
+	OmrJobByID(id string) (domain.OmrJob, bool)
+	OmrJobsForAssessment(assessmentID string) []domain.OmrJob
+	SaveOmrJob(j domain.OmrJob) error
+
+	OmrScores() []domain.OmrScore
+	OmrScoresForAssessment(assessmentID string) []domain.OmrScore
+	SaveOmrScore(s domain.OmrScore) error
+
 	// Records, report cards & transcripts (parity Phase 3). Official documents
 	// and shared configuration: transcripts (revocable, never edited),
 	// transcript batches, published report-card versions, server-managed
@@ -411,6 +438,11 @@ type Memory struct {
 	retailDiscounts    []domain.RetailDiscount
 	retailSales        []domain.RetailSale
 	retailTill         []domain.RetailTillMovement
+	omrTemplates       []domain.OmrTemplate
+	omrAssessments     []domain.OmrAssessment
+	omrKeys            []domain.OmrAnswerKey
+	omrJobs            []domain.OmrJob
+	omrScores          []domain.OmrScore
 	invoices           []domain.Invoice
 	payments           []domain.Payment
 	transcripts        []domain.Transcript
@@ -2019,6 +2051,234 @@ func (m *Memory) SaveRetailSale(s domain.RetailSale, stock []domain.InventoryMov
 	m.inventoryMoves = stagedMoves
 	m.retailTill = append(stagedTill, till)
 	m.retailSales = append(m.retailSales, s)
+	return nil
+}
+
+// --- OMR bubble sheets (parity Phase 6d) -----------------------------------
+
+func (m *Memory) OmrTemplates() []domain.OmrTemplate {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.omrTemplates)
+}
+
+func (m *Memory) OmrTemplateByID(id string) (domain.OmrTemplate, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, t := range m.omrTemplates {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return domain.OmrTemplate{}, false
+}
+
+func (m *Memory) SaveOmrTemplate(t domain.OmrTemplate) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.omrTemplates = upsert(m.omrTemplates, t.ID, t)
+	return nil
+}
+
+func (m *Memory) OmrAssessments() []domain.OmrAssessment {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := slices.Clone(m.omrAssessments)
+	// Newest first, matching the Postgres ordering.
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt > out[j].CreatedAt
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out
+}
+
+func (m *Memory) OmrAssessmentByID(id string) (domain.OmrAssessment, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, a := range m.omrAssessments {
+		if a.ID == id {
+			return a, true
+		}
+	}
+	return domain.OmrAssessment{}, false
+}
+
+func (m *Memory) SaveOmrAssessment(a domain.OmrAssessment) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.omrAssessments = upsert(m.omrAssessments, a.ID, a)
+	return nil
+}
+
+// DeleteOmrAssessment removes the paper and everything that only exists to
+// mark it: its key, its scanned jobs and its recorded scores.
+func (m *Memory) DeleteOmrAssessment(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	keepAssessments := m.omrAssessments[:0]
+	for _, a := range m.omrAssessments {
+		if a.ID != id {
+			keepAssessments = append(keepAssessments, a)
+		}
+	}
+	m.omrAssessments = keepAssessments
+	keepKeys := m.omrKeys[:0]
+	for _, k := range m.omrKeys {
+		if k.AssessmentID != id {
+			keepKeys = append(keepKeys, k)
+		}
+	}
+	m.omrKeys = keepKeys
+	keepJobs := m.omrJobs[:0]
+	for _, j := range m.omrJobs {
+		if j.AssessmentID != id {
+			keepJobs = append(keepJobs, j)
+		}
+	}
+	m.omrJobs = keepJobs
+	keepScores := m.omrScores[:0]
+	for _, s := range m.omrScores {
+		if s.AssessmentID != id {
+			keepScores = append(keepScores, s)
+		}
+	}
+	m.omrScores = keepScores
+	return nil
+}
+
+func (m *Memory) OmrAnswerKeys() []domain.OmrAnswerKey {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.omrKeys)
+}
+
+func (m *Memory) OmrAnswerKeyByID(id string) (domain.OmrAnswerKey, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, k := range m.omrKeys {
+		if k.ID == id {
+			return k, true
+		}
+	}
+	return domain.OmrAnswerKey{}, false
+}
+
+func (m *Memory) OmrAnswerKeyForAssessment(assessmentID string) (domain.OmrAnswerKey, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, k := range m.omrKeys {
+		if k.AssessmentID == assessmentID {
+			return k, true
+		}
+	}
+	return domain.OmrAnswerKey{}, false
+}
+
+func (m *Memory) SaveOmrAnswerKey(k domain.OmrAnswerKey) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.omrKeys = upsert(m.omrKeys, k.ID, k)
+	return nil
+}
+
+func (m *Memory) DeleteOmrAnswerKey(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.omrKeys[:0]
+	for _, k := range m.omrKeys {
+		if k.ID != id {
+			kept = append(kept, k)
+		}
+	}
+	m.omrKeys = kept
+	return nil
+}
+
+func (m *Memory) OmrJobs() []domain.OmrJob {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := slices.Clone(m.omrJobs)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].At != out[j].At {
+			return out[i].At > out[j].At
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out
+}
+
+func (m *Memory) OmrJobByID(id string) (domain.OmrJob, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, j := range m.omrJobs {
+		if j.ID == id {
+			return j, true
+		}
+	}
+	return domain.OmrJob{}, false
+}
+
+func (m *Memory) OmrJobsForAssessment(assessmentID string) []domain.OmrJob {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.OmrJob, 0)
+	for _, j := range m.omrJobs {
+		if j.AssessmentID == assessmentID {
+			out = append(out, j)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].At != out[j].At {
+			return out[i].At > out[j].At
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out
+}
+
+func (m *Memory) SaveOmrJob(j domain.OmrJob) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.omrJobs = upsert(m.omrJobs, j.ID, j)
+	return nil
+}
+
+func (m *Memory) OmrScores() []domain.OmrScore {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.omrScores)
+}
+
+func (m *Memory) OmrScoresForAssessment(assessmentID string) []domain.OmrScore {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.OmrScore, 0)
+	for _, s := range m.omrScores {
+		if s.AssessmentID == assessmentID {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// SaveOmrScore keeps one current mark per pupil per assessment. A re-mark
+// replaces the row rather than adding a second "latest" answer; the audit chain
+// records what changed.
+func (m *Memory) SaveOmrScore(s domain.OmrScore) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, existing := range m.omrScores {
+		if existing.AssessmentID == s.AssessmentID && existing.StudentID == s.StudentID {
+			if s.ID == "" {
+				s.ID = existing.ID
+			}
+			m.omrScores[i] = s
+			return nil
+		}
+	}
+	m.omrScores = append(m.omrScores, s)
 	return nil
 }
 

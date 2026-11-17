@@ -172,6 +172,22 @@ enum AppRole {
   /// Read the till balance and every money movement in the drawer.
   bool get canViewRetailTill => isFinanceManager;
 
+  // ---- OMR bubble sheets (Phase 6d) ----
+
+  /// Edit the shared sheet layouts (backend `omrManagers`: school leaders).
+  /// A layout is a printed document, so it belongs with the other shared
+  /// templates, not with the teacher who scans a page.
+  bool get canManageOmrTemplates => isSchoolLeader;
+
+  /// Create papers, key them, scan and review sheets (backend `omrWriters`:
+  /// leaders + teachers). A mark is an academic record, so support staff are
+  /// excluded.
+  bool get canWriteOmr => isSchoolLeader || this == AppRole.teacher;
+
+  /// Read papers, rosters and results (backend `omrReaders`: writers plus
+  /// support staff and the education authority).
+  bool get canReadOmr => isSchoolStaff || this == AppRole.educationAuthority;
+
   // ---- Records, report cards & transcripts (Phase 3) ----
 
   /// Read transcripts and published report cards: leaders, teachers and

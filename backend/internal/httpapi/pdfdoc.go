@@ -37,11 +37,16 @@ type pdfText struct {
 
 type pdfDoc struct {
 	pages [][]pdfText
-	y     float64
+	// ops holds raw content-stream operations (lines, circles, positioned
+	// labels) for each page, drawn beneath its text block. Official documents
+	// are text-only, but a bubble sheet is geometry: the circles must sit where
+	// the template says they sit.
+	ops [][]string
+	y   float64
 }
 
 func newPDF() *pdfDoc {
-	return &pdfDoc{pages: [][]pdfText{{}}, y: pdfTop}
+	return &pdfDoc{pages: [][]pdfText{{}}, ops: [][]string{{}}, y: pdfTop}
 }
 
 // add appends one line, starting a new page when this one is full.
@@ -97,7 +102,49 @@ func (d *pdfDoc) blank() {
 
 func (d *pdfDoc) page() {
 	d.pages = append(d.pages, []pdfText{})
+	d.ops = append(d.ops, []string{})
 	d.y = pdfTop
+}
+
+// raw appends one content-stream operation to the current page.
+func (d *pdfDoc) raw(op string) {
+	d.ops[len(d.ops)-1] = append(d.ops[len(d.ops)-1], op)
+}
+
+// strokeCircle outlines a circle in PDF user space (origin bottom-left).
+func (d *pdfDoc) strokeCircle(x, y, r float64) {
+	const k = 0.5522847498307936
+	d.raw(fmt.Sprintf("%s %s m", pdfNum(x+r), pdfNum(y)))
+	d.raw(fmt.Sprintf("%s %s %s %s %s %s c",
+		pdfNum(x+r), pdfNum(y+r*k), pdfNum(x+r*k), pdfNum(y+r),
+		pdfNum(x), pdfNum(y+r)))
+	d.raw(fmt.Sprintf("%s %s %s %s %s %s c",
+		pdfNum(x-r*k), pdfNum(y+r), pdfNum(x-r), pdfNum(y+r*k),
+		pdfNum(x-r), pdfNum(y)))
+	d.raw(fmt.Sprintf("%s %s %s %s %s %s c",
+		pdfNum(x-r), pdfNum(y-r*k), pdfNum(x-r*k), pdfNum(y-r),
+		pdfNum(x), pdfNum(y-r)))
+	d.raw(fmt.Sprintf("%s %s %s %s %s %s c",
+		pdfNum(x+r*k), pdfNum(y-r), pdfNum(x+r), pdfNum(y-r*k),
+		pdfNum(x+r), pdfNum(y)))
+	d.raw("S")
+}
+
+// strokeRect outlines a rectangle in PDF user space.
+func (d *pdfDoc) strokeRect(x, y, w, h float64) {
+	d.raw(fmt.Sprintf("%s %s %s %s re S", pdfNum(x), pdfNum(y),
+		pdfNum(w), pdfNum(h)))
+}
+
+// labelAt prints one string at an absolute position, without advancing the
+// flowing text cursor. Used for sheet labels that belong beside a shape.
+func (d *pdfDoc) labelAt(x, y float64, text string, size float64, bold bool) {
+	font := "/F1"
+	if bold {
+		font = "/F2"
+	}
+	d.raw(fmt.Sprintf("BT %s %s Tf 1 0 0 1 %s %s Tm (%s) Tj ET",
+		font, pdfNum(size), pdfNum(x), pdfNum(y), pdfEscape(text)))
 }
 
 // pdfASCII makes text safe for the built-in Helvetica font: control
@@ -173,6 +220,10 @@ func (d *pdfDoc) bytes() []byte {
 	for i, lines := range d.pages {
 		contentObj := firstPageObj + 2*i + 1
 		var content strings.Builder
+		for _, op := range d.ops[i] {
+			content.WriteString(op)
+			content.WriteString("\n")
+		}
 		content.WriteString("BT\n")
 		content.WriteString(fmt.Sprintf("1 0 0 1 %s %s Tm\n", pdfNum(pdfMargin), pdfNum(pdfTop)))
 		for _, l := range lines {

@@ -622,6 +622,64 @@ func TestRoleEndpointMatrix(t *testing.T) {
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
 			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
 		},
+
+		// OMR bubble sheets (Phase 6d). Leaders own the shared sheet layouts;
+		// teachers run the paper; support staff may read the results; the
+		// finance and curriculum seats stay out of the exam room entirely.
+		{
+			name: "omr templates are readable by exam-facing roles", method: "GET",
+			path: "/api/omr/templates", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "omr template writes are leader-only", method: "POST",
+			path:    "/api/omr/templates",
+			body:    `{"name":"Matrix","gridConfig":{"rows":5,"cols":4,"bubble_radius_px":10,"start_x":200,"start_y":400,"step_x":60,"step_y":60}}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "omr assessments are readable by support staff", method: "GET",
+			path: "/api/omr/assessments", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "omr assessments are written by teachers", method: "POST",
+			path:    "/api/omr/assessments",
+			body:    `{"name":"Matrix","subjectId":"MATH","classId":"JHS2A","maxScore":10}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "omr answer keys are written by teachers", method: "POST",
+			path:    "/api/omr/answer-keys",
+			body:    `{"omrAssessmentId":"NOPE","templateId":"NOPE","answers":{"1":"A"}}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "omr scan uploads are written by teachers", method: "POST",
+			path:    "/api/omr/jobs",
+			body:    `{"omrAssessmentId":"NOPE","imageBase64":""}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "omr review is a teacher action", method: "POST",
+			path:    "/api/omr/results/OMRJ-NOPE/review",
+			body:    `{"corrections":{}}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "omr manual scores are not for support staff", method: "POST",
+			path:    "/api/omr/assessments/NOPE/scores",
+			body:    `{"studentId":"STU-001","score":1}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
 		{
 			name: "account bans are leaders only", method: "POST",
 			path: "/api/user/USR-TCH-001/ban", body: `{"reason":"matrix"}`,
