@@ -149,6 +149,18 @@ enum AppRole {
   /// `canteenWriters`: leaders, bursar and support staff; not teachers).
   bool get canWriteCanteen => isFinanceManager || this == AppRole.staff;
 
+  /// Configure the school shop — products, categories, batches, groups,
+  /// discounts, reports and analytics (backend `inventoryManagers`: leaders
+  /// + bursar).
+  bool get canManageInventory => isFinanceManager;
+
+  /// Run the shop counter — receive stock, move stock and sell (backend
+  /// `inventoryWriters`: leaders, bursar and support staff; not teachers).
+  bool get canWriteInventory => isFinanceManager || this == AppRole.staff;
+
+  /// Read the school-wide inventory analytics and exports.
+  bool get canViewInventoryAnalytics => isFinanceManager;
+
   // ---- Records, report cards & transcripts (Phase 3) ----
 
   /// Read transcripts and published report cards: leaders, teachers and

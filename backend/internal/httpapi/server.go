@@ -423,6 +423,7 @@ func (s *Server) contentEditorScope() gin.HandlerFunc {
 		"/api/students", "/api/attendance", "/api/gate", "/api/assessments",
 		"/api/invoices", "/api/payments", "/api/fees", "/api/fees-analytics",
 		"/api/canteen", "/api/canteen-analytics",
+		"/api/inventory", "/api/inventory-analytics",
 		"/api/audit", "/api/interventions", "/api/reports", "/api/sync",
 	}
 	return func(c *gin.Context) {
@@ -452,6 +453,7 @@ func (s *Server) accountantScope() gin.HandlerFunc {
 	allowed := []string{
 		"/api/fees", "/api/fees-analytics", "/api/invoices", "/api/payments",
 		"/api/canteen", "/api/canteen-analytics",
+		"/api/inventory", "/api/inventory-analytics",
 		"/api/subjects", "/api/school", "/api/notifications",
 		"/api/push/register", "/api/billing/me", "/api/me", "/api/me/export",
 	}
@@ -1161,6 +1163,64 @@ func (s *Server) Router() *gin.Engine {
 		canteenAnalytics.GET("/student-term-report", s.canteenStudentTermReport)
 		canteenAnalytics.GET("/batch-student-report", s.canteenBatchStudentReport)
 		canteenAnalytics.GET("/by-status", s.canteenByStatus)
+	}
+
+	// Inventory (parity Phase 6b). The catalogue, batches, movements,
+	// discounts and sales of the school shop. Stock is only ever the fold of
+	// append-only movements; a sale writes its stock-out rows in the same
+	// transaction. Support staff may read the catalogue and run the counter;
+	// configuring it and reading the school-wide money views stay with
+	// leaders and the bursar. Static routes precede /:id so /export and
+	// /reports are not read as a product id.
+	inventory := api.Group("/inventory", s.schoolScope(), s.requireFeature(domain.FeatFees))
+	{
+		inventory.GET("/categories", requireRole(inventoryReaders...), s.listInventoryCategories)
+		inventory.POST("/categories", requireRole(inventoryManagers...), s.saveInventoryCategory)
+		inventory.PUT("/categories/:id", requireRole(inventoryManagers...), s.saveInventoryCategory)
+		inventory.DELETE("/categories/:id", requireRole(inventoryManagers...), s.deleteInventoryCategory)
+
+		inventory.GET("/products", requireRole(inventoryReaders...), s.listInventoryProducts)
+		inventory.GET("/products/export", requireRole(inventoryManagers...), s.exportInventoryProducts)
+		inventory.POST("/products", requireRole(inventoryManagers...), s.saveInventoryProduct)
+		inventory.GET("/products/:id", requireRole(inventoryReaders...), s.inventoryProductDetail)
+		inventory.PUT("/products/:id", requireRole(inventoryManagers...), s.saveInventoryProduct)
+		inventory.DELETE("/products/:id", requireRole(inventoryManagers...), s.deleteInventoryProduct)
+
+		inventory.GET("/batches", requireRole(inventoryReaders...), s.listInventoryBatches)
+		inventory.POST("/batches", requireRole(inventoryWriters...), s.saveInventoryBatch)
+
+		inventory.GET("/movements", requireRole(inventoryReaders...), s.listInventoryMovements)
+		inventory.GET("/movements/export", requireRole(inventoryManagers...), s.exportInventoryMovements)
+		inventory.POST("/movements", requireRole(inventoryWriters...), s.createInventoryMovement)
+
+		inventory.GET("/groups", requireRole(inventoryReaders...), s.listInventoryGroups)
+		inventory.POST("/groups", requireRole(inventoryManagers...), s.saveInventoryGroup)
+		inventory.PUT("/groups/:id", requireRole(inventoryManagers...), s.saveInventoryGroup)
+		inventory.DELETE("/groups/:id", requireRole(inventoryManagers...), s.deleteInventoryGroup)
+
+		inventory.GET("/discounts", requireRole(inventoryReaders...), s.listInventoryDiscounts)
+		inventory.POST("/discounts", requireRole(inventoryManagers...), s.saveInventoryDiscount)
+		inventory.PUT("/discounts/:id", requireRole(inventoryManagers...), s.saveInventoryDiscount)
+		inventory.DELETE("/discounts/:id", requireRole(inventoryManagers...), s.deleteInventoryDiscount)
+
+		inventory.GET("/sales", requireRole(inventoryReaders...), s.listInventorySales)
+		inventory.GET("/sales/export", requireRole(inventoryManagers...), s.exportInventorySales)
+		inventory.POST("/sales", requireRole(inventoryWriters...), s.sellInventory)
+		inventory.GET("/sales/:id", requireRole(inventoryReaders...), s.inventorySaleDetail)
+
+		inventory.GET("/reports/stock", requireRole(inventoryManagers...), s.inventoryStockReport)
+		inventory.GET("/reports/low-stock", requireRole(inventoryManagers...), s.inventoryLowStockReport)
+	}
+
+	// Inventory analytics (parity Phase 6b): four read-only projections of
+	// the same catalogue, movement fold and sales. Leaders and the bursar only.
+	inventoryAnalytics := api.Group("/inventory-analytics", s.schoolScope(),
+		s.requireFeature(domain.FeatFees), requireRole(inventoryManagers...))
+	{
+		inventoryAnalytics.GET("/overview", s.inventoryOverview)
+		inventoryAnalytics.GET("/by-category", s.inventoryByCategory)
+		inventoryAnalytics.GET("/sales-trends", s.inventorySalesTrends)
+		inventoryAnalytics.GET("/top-products", s.inventoryTopProducts)
 	}
 
 	reports := api.Group("/reports", s.schoolScope())

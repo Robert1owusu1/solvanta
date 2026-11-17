@@ -1101,6 +1101,551 @@ func (p *Postgres) DeleteCanteenTermFee(id string) error {
 	return nil
 }
 
+// --- Inventory (parity Phase 6b) ------------------------------------------
+
+func (p *Postgres) InventoryCategories() []domain.InventoryCategory {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, COALESCE(description,''), active,
+		       created_at::text, updated_at::text
+		FROM inventory_categories ORDER BY name, id`)
+	if err != nil {
+		p.errLog("InventoryCategories", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.InventoryCategory
+	for rows.Next() {
+		var c domain.InventoryCategory
+		if err := rows.Scan(&c.ID, &c.Name, &c.Description, &c.Active,
+			&c.CreatedAt, &c.UpdatedAt); err != nil {
+			p.errLog("InventoryCategories scan", err)
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func (p *Postgres) InventoryCategoryByID(id string) (domain.InventoryCategory, bool) {
+	var c domain.InventoryCategory
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, COALESCE(description,''), active,
+		       created_at::text, updated_at::text
+		FROM inventory_categories WHERE id = $1`, id).
+		Scan(&c.ID, &c.Name, &c.Description, &c.Active, &c.CreatedAt, &c.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("InventoryCategoryByID", err)
+		}
+		return domain.InventoryCategory{}, false
+	}
+	return c, true
+}
+
+func (p *Postgres) SaveInventoryCategory(c domain.InventoryCategory) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO inventory_categories (id, name, description, active)
+		VALUES ($1,$2,$3,$4)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, description = EXCLUDED.description,
+			active = EXCLUDED.active, updated_at = now()`,
+		c.ID, c.Name, c.Description, c.Active)
+	if err != nil {
+		p.errLog("SaveInventoryCategory", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteInventoryCategory(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM inventory_categories WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteInventoryCategory", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) InventoryProducts() []domain.InventoryProduct {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, COALESCE(sku,''), name, COALESCE(category_id,''), COALESCE(unit,''),
+		       cost_price, sale_price, reorder_level, active,
+		       created_at::text, updated_at::text
+		FROM inventory_products ORDER BY name, id`)
+	if err != nil {
+		p.errLog("InventoryProducts", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.InventoryProduct
+	for rows.Next() {
+		var pr domain.InventoryProduct
+		if err := rows.Scan(&pr.ID, &pr.SKU, &pr.Name, &pr.CategoryID, &pr.Unit,
+			&pr.CostPrice, &pr.SalePrice, &pr.ReorderLevel, &pr.Active,
+			&pr.CreatedAt, &pr.UpdatedAt); err != nil {
+			p.errLog("InventoryProducts scan", err)
+			continue
+		}
+		out = append(out, pr)
+	}
+	return out
+}
+
+func (p *Postgres) InventoryProductByID(id string) (domain.InventoryProduct, bool) {
+	var pr domain.InventoryProduct
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, COALESCE(sku,''), name, COALESCE(category_id,''), COALESCE(unit,''),
+		       cost_price, sale_price, reorder_level, active,
+		       created_at::text, updated_at::text
+		FROM inventory_products WHERE id = $1`, id).
+		Scan(&pr.ID, &pr.SKU, &pr.Name, &pr.CategoryID, &pr.Unit, &pr.CostPrice,
+			&pr.SalePrice, &pr.ReorderLevel, &pr.Active, &pr.CreatedAt, &pr.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("InventoryProductByID", err)
+		}
+		return domain.InventoryProduct{}, false
+	}
+	return pr, true
+}
+
+func (p *Postgres) SaveInventoryProduct(pr domain.InventoryProduct) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO inventory_products (id, sku, name, category_id, unit,
+		                                cost_price, sale_price, reorder_level, active)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		ON CONFLICT (id) DO UPDATE SET
+			sku = EXCLUDED.sku, name = EXCLUDED.name,
+			category_id = EXCLUDED.category_id, unit = EXCLUDED.unit,
+			cost_price = EXCLUDED.cost_price, sale_price = EXCLUDED.sale_price,
+			reorder_level = EXCLUDED.reorder_level, active = EXCLUDED.active,
+			updated_at = now()`,
+		pr.ID, pr.SKU, pr.Name, pr.CategoryID, pr.Unit, pr.CostPrice,
+		pr.SalePrice, pr.ReorderLevel, pr.Active)
+	if err != nil {
+		p.errLog("SaveInventoryProduct", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteInventoryProduct(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM inventory_products WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteInventoryProduct", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) InventoryBatches() []domain.InventoryBatch {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, product_id, batch_no, unit_cost, received_at,
+		       COALESCE(expiry_date,''), COALESCE(note,''),
+		       created_at::text, updated_at::text
+		FROM inventory_batches ORDER BY received_at DESC, id`)
+	if err != nil {
+		p.errLog("InventoryBatches", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.InventoryBatch
+	for rows.Next() {
+		var b domain.InventoryBatch
+		if err := rows.Scan(&b.ID, &b.ProductID, &b.BatchNo, &b.UnitCost,
+			&b.ReceivedAt, &b.ExpiryDate, &b.Note, &b.CreatedAt, &b.UpdatedAt); err != nil {
+			p.errLog("InventoryBatches scan", err)
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+func (p *Postgres) InventoryBatchByID(id string) (domain.InventoryBatch, bool) {
+	var b domain.InventoryBatch
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, product_id, batch_no, unit_cost, received_at,
+		       COALESCE(expiry_date,''), COALESCE(note,''),
+		       created_at::text, updated_at::text
+		FROM inventory_batches WHERE id = $1`, id).
+		Scan(&b.ID, &b.ProductID, &b.BatchNo, &b.UnitCost, &b.ReceivedAt,
+			&b.ExpiryDate, &b.Note, &b.CreatedAt, &b.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("InventoryBatchByID", err)
+		}
+		return domain.InventoryBatch{}, false
+	}
+	return b, true
+}
+
+func (p *Postgres) SaveInventoryBatch(b domain.InventoryBatch, opening domain.InventoryMovement) error {
+	tx, err := p.db.BeginTx(contextTODO(), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(contextTODO(), `
+		INSERT INTO inventory_batches (id, product_id, batch_no, unit_cost,
+		                               received_at, expiry_date, note)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (id) DO NOTHING`,
+		b.ID, b.ProductID, b.BatchNo, b.UnitCost, b.ReceivedAt, b.ExpiryDate, b.Note)
+	if err != nil {
+		p.errLog("SaveInventoryBatch", err)
+		return err
+	}
+	// A batch id already present is the same receipt; adding its opening
+	// movement again would double the stock.
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return tx.Commit()
+	}
+	if _, err := tx.ExecContext(contextTODO(), `
+		INSERT INTO inventory_movements (id, product_id, batch_id, direction,
+		                                 quantity, reason, reference, note, recorded_by, at)
+		VALUES ($1,$2,$3,'in',$4,$5,$6,$7,$8,$9)
+		ON CONFLICT (id) DO NOTHING`,
+		opening.ID, b.ProductID, b.ID, opening.Quantity, domain.InventoryReasonReceipt,
+		opening.Reference, opening.Note, opening.RecordedBy, opening.At); err != nil {
+		p.errLog("SaveInventoryBatch movement", err)
+		return err
+	}
+	return tx.Commit()
+}
+
+func (p *Postgres) InventoryMovements() []domain.InventoryMovement {
+	return p.inventoryMovements(``, ``)
+}
+
+func (p *Postgres) InventoryMovementsForProduct(productID string) []domain.InventoryMovement {
+	return p.inventoryMovements(`product_id = $1`, productID)
+}
+
+func (p *Postgres) InventoryMovementsForBatch(batchID string) []domain.InventoryMovement {
+	return p.inventoryMovements(`batch_id = $1`, batchID)
+}
+
+func (p *Postgres) inventoryMovements(where string, arg string) []domain.InventoryMovement {
+	q := `SELECT id, product_id, COALESCE(batch_id,''), direction, quantity,
+	             reason, COALESCE(reference,''), COALESCE(note,''),
+	             COALESCE(recorded_by,''), at
+	      FROM inventory_movements`
+	args := []any{}
+	if where != "" {
+		q += ` WHERE ` + where
+		args = append(args, arg)
+	}
+	q += ` ORDER BY at, id`
+	rows, err := p.db.QueryContext(contextTODO(), q, args...)
+	if err != nil {
+		p.errLog("InventoryMovements", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.InventoryMovement
+	for rows.Next() {
+		var m domain.InventoryMovement
+		if err := rows.Scan(&m.ID, &m.ProductID, &m.BatchID, &m.Direction,
+			&m.Quantity, &m.Reason, &m.Reference, &m.Note, &m.RecordedBy, &m.At); err != nil {
+			p.errLog("InventoryMovements scan", err)
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func (p *Postgres) SaveInventoryMovement(m domain.InventoryMovement) error {
+	// A movement id already present is the same movement; checking stock first
+	// would refuse a retry of an issue that has already left the shelf.
+	var exists bool
+	if err := p.db.QueryRowContext(contextTODO(),
+		`SELECT EXISTS(SELECT 1 FROM inventory_movements WHERE id = $1)`, m.ID).
+		Scan(&exists); err != nil {
+		p.errLog("SaveInventoryMovement exists", err)
+		return err
+	}
+	if exists {
+		return nil
+	}
+	if m.Direction == domain.InventoryDirectionOut {
+		var stock int
+		q := `SELECT COALESCE(SUM(CASE WHEN direction='in' THEN quantity ELSE -quantity END),0)
+		      FROM inventory_movements WHERE product_id = $1`
+		args := []any{m.ProductID}
+		if m.BatchID != "" {
+			q += ` AND batch_id = $2`
+			args = append(args, m.BatchID)
+		}
+		if err := p.db.QueryRowContext(contextTODO(), q, args...).Scan(&stock); err != nil {
+			p.errLog("SaveInventoryMovement stock", err)
+			return err
+		}
+		if stock < m.Quantity {
+			return ErrInsufficientStock
+		}
+	}
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO inventory_movements (id, product_id, batch_id, direction,
+		                                 quantity, reason, reference, note, recorded_by, at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		ON CONFLICT (id) DO NOTHING`,
+		m.ID, m.ProductID, m.BatchID, m.Direction, m.Quantity, m.Reason,
+		m.Reference, m.Note, m.RecordedBy, m.At)
+	if err != nil {
+		p.errLog("SaveInventoryMovement", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) InventoryGroups() []domain.InventoryGroup {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, product_ids::text, discount_pct, active,
+		       created_at::text, updated_at::text
+		FROM inventory_groups ORDER BY name, id`)
+	if err != nil {
+		p.errLog("InventoryGroups", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.InventoryGroup
+	for rows.Next() {
+		var g domain.InventoryGroup
+		var ids string
+		if err := rows.Scan(&g.ID, &g.Name, &ids, &g.DiscountPct, &g.Active,
+			&g.CreatedAt, &g.UpdatedAt); err != nil {
+			p.errLog("InventoryGroups scan", err)
+			continue
+		}
+		_ = json.Unmarshal([]byte(ids), &g.ProductIDs)
+		out = append(out, g)
+	}
+	return out
+}
+
+func (p *Postgres) InventoryGroupByID(id string) (domain.InventoryGroup, bool) {
+	var g domain.InventoryGroup
+	var ids string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, product_ids::text, discount_pct, active,
+		       created_at::text, updated_at::text
+		FROM inventory_groups WHERE id = $1`, id).
+		Scan(&g.ID, &g.Name, &ids, &g.DiscountPct, &g.Active, &g.CreatedAt, &g.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("InventoryGroupByID", err)
+		}
+		return domain.InventoryGroup{}, false
+	}
+	_ = json.Unmarshal([]byte(ids), &g.ProductIDs)
+	return g, true
+}
+
+func (p *Postgres) SaveInventoryGroup(g domain.InventoryGroup) error {
+	ids, _ := json.Marshal(g.ProductIDs)
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO inventory_groups (id, name, product_ids, discount_pct, active)
+		VALUES ($1,$2,$3::jsonb,$4,$5)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, product_ids = EXCLUDED.product_ids,
+			discount_pct = EXCLUDED.discount_pct, active = EXCLUDED.active,
+			updated_at = now()`,
+		g.ID, g.Name, string(ids), g.DiscountPct, g.Active)
+	if err != nil {
+		p.errLog("SaveInventoryGroup", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteInventoryGroup(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM inventory_groups WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteInventoryGroup", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) InventoryDiscounts() []domain.InventoryDiscount {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, scope, target_id, percent, active,
+		       COALESCE(starts_at,''), COALESCE(ends_at,''),
+		       created_at::text, updated_at::text
+		FROM inventory_discounts ORDER BY name, id`)
+	if err != nil {
+		p.errLog("InventoryDiscounts", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.InventoryDiscount
+	for rows.Next() {
+		var d domain.InventoryDiscount
+		if err := rows.Scan(&d.ID, &d.Name, &d.Scope, &d.TargetID, &d.Percent,
+			&d.Active, &d.StartsAt, &d.EndsAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
+			p.errLog("InventoryDiscounts scan", err)
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func (p *Postgres) InventoryDiscountByID(id string) (domain.InventoryDiscount, bool) {
+	var d domain.InventoryDiscount
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, scope, target_id, percent, active,
+		       COALESCE(starts_at,''), COALESCE(ends_at,''),
+		       created_at::text, updated_at::text
+		FROM inventory_discounts WHERE id = $1`, id).
+		Scan(&d.ID, &d.Name, &d.Scope, &d.TargetID, &d.Percent, &d.Active,
+			&d.StartsAt, &d.EndsAt, &d.CreatedAt, &d.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("InventoryDiscountByID", err)
+		}
+		return domain.InventoryDiscount{}, false
+	}
+	return d, true
+}
+
+func (p *Postgres) SaveInventoryDiscount(d domain.InventoryDiscount) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO inventory_discounts (id, name, scope, target_id, percent,
+		                                 active, starts_at, ends_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, scope = EXCLUDED.scope,
+			target_id = EXCLUDED.target_id, percent = EXCLUDED.percent,
+			active = EXCLUDED.active, starts_at = EXCLUDED.starts_at,
+			ends_at = EXCLUDED.ends_at, updated_at = now()`,
+		d.ID, d.Name, d.Scope, d.TargetID, d.Percent, d.Active, d.StartsAt, d.EndsAt)
+	if err != nil {
+		p.errLog("SaveInventoryDiscount", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteInventoryDiscount(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM inventory_discounts WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteInventoryDiscount", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) InventorySales() []domain.InventorySale {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, COALESCE(reference,''), COALESCE(customer,''), COALESCE(student_id,''),
+		       lines::text, subtotal, discount, total, method, amount_paid,
+		       change, status, COALESCE(sold_by,''), at, created_at::text
+		FROM inventory_sales ORDER BY at DESC, id DESC`)
+	if err != nil {
+		p.errLog("InventorySales", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.InventorySale
+	for rows.Next() {
+		var s domain.InventorySale
+		var lines string
+		if err := rows.Scan(&s.ID, &s.Reference, &s.Customer, &s.StudentID,
+			&lines, &s.Subtotal, &s.Discount, &s.Total, &s.Method,
+			&s.AmountPaid, &s.Change, &s.Status, &s.SoldBy, &s.At,
+			&s.CreatedAt); err != nil {
+			p.errLog("InventorySales scan", err)
+			continue
+		}
+		_ = json.Unmarshal([]byte(lines), &s.Lines)
+		out = append(out, s)
+	}
+	return out
+}
+
+func (p *Postgres) InventorySaleByID(id string) (domain.InventorySale, bool) {
+	var s domain.InventorySale
+	var lines string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, COALESCE(reference,''), COALESCE(customer,''), COALESCE(student_id,''),
+		       lines::text, subtotal, discount, total, method, amount_paid,
+		       change, status, COALESCE(sold_by,''), at, created_at::text
+		FROM inventory_sales WHERE id = $1`, id).
+		Scan(&s.ID, &s.Reference, &s.Customer, &s.StudentID, &lines, &s.Subtotal,
+			&s.Discount, &s.Total, &s.Method, &s.AmountPaid, &s.Change,
+			&s.Status, &s.SoldBy, &s.At, &s.CreatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("InventorySaleByID", err)
+		}
+		return domain.InventorySale{}, false
+	}
+	_ = json.Unmarshal([]byte(lines), &s.Lines)
+	return s, true
+}
+
+// SaveInventorySale writes the sale and its stock-out rows in one transaction.
+// An id already present returns without touching stock, so a retried sale at
+// the counter cannot take the goods twice.
+func (p *Postgres) SaveInventorySale(s domain.InventorySale, movements []domain.InventoryMovement) error {
+	tx, err := p.db.BeginTx(contextTODO(), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var exists bool
+	if err := tx.QueryRowContext(contextTODO(),
+		`SELECT EXISTS(SELECT 1 FROM inventory_sales WHERE id = $1)`, s.ID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	for _, m := range movements {
+		var stock int
+		q := `SELECT COALESCE(SUM(CASE WHEN direction='in' THEN quantity ELSE -quantity END),0)
+		      FROM inventory_movements WHERE product_id = $1`
+		args := []any{m.ProductID}
+		if m.BatchID != "" {
+			q += ` AND batch_id = $2`
+			args = append(args, m.BatchID)
+		}
+		if err := tx.QueryRowContext(contextTODO(), q, args...).Scan(&stock); err != nil {
+			return err
+		}
+		if stock < m.Quantity {
+			return ErrInsufficientStock
+		}
+		if _, err := tx.ExecContext(contextTODO(), `
+			INSERT INTO inventory_movements (id, product_id, batch_id, direction,
+			                                 quantity, reason, reference, note, recorded_by, at)
+			VALUES ($1,$2,$3,'out',$4,'sale',$5,$6,$7,$8)
+			ON CONFLICT (id) DO NOTHING`,
+			m.ID, m.ProductID, m.BatchID, m.Quantity, s.Reference, m.Note,
+			m.RecordedBy, m.At); err != nil {
+			p.errLog("SaveInventorySale movement", err)
+			return err
+		}
+	}
+	lines, _ := json.Marshal(s.Lines)
+	if _, err := tx.ExecContext(contextTODO(), `
+		INSERT INTO inventory_sales (id, reference, customer, student_id, lines,
+		                             subtotal, discount, total, method, amount_paid,
+		                             change, status, sold_by, at)
+		VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		s.ID, s.Reference, s.Customer, s.StudentID, string(lines), s.Subtotal,
+		s.Discount, s.Total, s.Method, s.AmountPaid, s.Change, s.Status,
+		s.SoldBy, s.At); err != nil {
+		p.errLog("SaveInventorySale", err)
+		return err
+	}
+	return tx.Commit()
+}
+
 // --- Records, report cards & transcripts (parity Phase 3) -----------------
 
 func (p *Postgres) Transcripts() []domain.Transcript {

@@ -7,6 +7,7 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -14,6 +15,15 @@ import (
 	"time"
 
 	"solvanta/backend/internal/domain"
+)
+
+// Inventory write errors. Exported so the API can answer 409 for a request
+// that is valid but impossible (stock on the shelf, a batch that belongs to
+// another product) instead of a generic 500.
+var (
+	ErrInsufficientStock       = errors.New("insufficient stock")
+	ErrInventoryBatchProduct   = errors.New("batch belongs to another product")
+	ErrInventoryMovementExists = errors.New("movement already recorded")
 )
 
 // Store is the persistence contract used by the API handlers.
@@ -236,6 +246,41 @@ type Store interface {
 	SaveCanteenTermFee(f domain.CanteenTermFee) error
 	DeleteCanteenTermFee(id string) error
 
+	// Inventory (parity Phase 6b). Stock is never stored on a product: it is
+	// the fold of append-only movements. A batch and its opening receipt are
+	// one write, and a sale writes its stock-out rows in the same transaction.
+	InventoryCategories() []domain.InventoryCategory
+	InventoryCategoryByID(id string) (domain.InventoryCategory, bool)
+	SaveInventoryCategory(c domain.InventoryCategory) error
+	DeleteInventoryCategory(id string) error
+
+	InventoryProducts() []domain.InventoryProduct
+	InventoryProductByID(id string) (domain.InventoryProduct, bool)
+	SaveInventoryProduct(p domain.InventoryProduct) error
+	DeleteInventoryProduct(id string) error
+
+	InventoryBatches() []domain.InventoryBatch
+	InventoryBatchByID(id string) (domain.InventoryBatch, bool)
+	SaveInventoryBatch(b domain.InventoryBatch, opening domain.InventoryMovement) error
+	InventoryMovements() []domain.InventoryMovement
+	InventoryMovementsForProduct(productID string) []domain.InventoryMovement
+	InventoryMovementsForBatch(batchID string) []domain.InventoryMovement
+	SaveInventoryMovement(m domain.InventoryMovement) error
+
+	InventoryGroups() []domain.InventoryGroup
+	InventoryGroupByID(id string) (domain.InventoryGroup, bool)
+	SaveInventoryGroup(g domain.InventoryGroup) error
+	DeleteInventoryGroup(id string) error
+
+	InventoryDiscounts() []domain.InventoryDiscount
+	InventoryDiscountByID(id string) (domain.InventoryDiscount, bool)
+	SaveInventoryDiscount(d domain.InventoryDiscount) error
+	DeleteInventoryDiscount(id string) error
+
+	InventorySales() []domain.InventorySale
+	InventorySaleByID(id string) (domain.InventorySale, bool)
+	SaveInventorySale(s domain.InventorySale, movements []domain.InventoryMovement) error
+
 	// Records, report cards & transcripts (parity Phase 3). Official documents
 	// and shared configuration: transcripts (revocable, never edited),
 	// transcript batches, published report-card versions, server-managed
@@ -314,57 +359,64 @@ type Store interface {
 type Memory struct {
 	mu sync.RWMutex
 
-	school            domain.School
-	term              domain.SchoolTerm
-	grading           map[string][]byte // schoolID → JSON, so callers get a copy
-	finished          map[string][]byte // schoolID → JSON list, oldest first
-	users             []domain.User
-	classes           []domain.ClassRoom
-	academicYears     []domain.AcademicYear
-	classSubjects     []domain.ClassSubject
-	departments       []domain.Department
-	staffAssignments  []domain.StaffAssignment
-	guardianLinks     []domain.GuardianLinkRequest
-	students          []domain.Student
-	attendance        []domain.AttendanceRecord
-	gate              []domain.GateEvent
-	questions         []domain.Question
-	aiRequests        []domain.GenRequest
-	assessments       []domain.Assessment
-	submissions       []domain.Submission
-	interventions     []domain.Intervention
-	messages          []domain.Message
-	announcements     []domain.Announcement
-	notifications     []domain.Notification
-	assignments       []domain.Assignment
-	feeTypes          []domain.FeeType
-	feeStructures     []domain.FeeStructure
-	canteenAccounts   []domain.CanteenAccount
-	canteenTxns       []domain.CanteenTransaction
-	canteenTermFees   []domain.CanteenTermFee
-	invoices          []domain.Invoice
-	payments          []domain.Payment
-	transcripts       []domain.Transcript
-	transcriptBatches []domain.TranscriptBatch
-	reportCards       []domain.PublishedReportCard
-	cardTemplates     []domain.ReportCardTemplate
-	cardRemarks       []domain.ReportCardRemark
-	scoringProfiles   []domain.ScoringProfile
-	scoringLinks      []domain.ScoringProfileLink
-	pushSubs          []domain.PushSubscription
-	notifPrefs        map[string]domain.NotificationPreferences
-	smsCredits        []domain.SMSCreditEntry
-	audit             []domain.AuditEntry
-	refreshTokens     map[string]refreshRecord
-	notifReads        map[string]map[string]bool // userID → notification ids
-	records           map[string][]domain.Record // kind → records
-	scanImages        map[string]scanImage
-	markingSchemes    []domain.MarkingScheme
-	schemeQuestions   []domain.SchemeQuestion
-	acceptedAnswers   []domain.AcceptedAnswer
-	misconceptions    []domain.Misconception
-	scanPages         []domain.ScanPage
-	markingDrafts     []domain.MarkingDraft
+	school             domain.School
+	term               domain.SchoolTerm
+	grading            map[string][]byte // schoolID → JSON, so callers get a copy
+	finished           map[string][]byte // schoolID → JSON list, oldest first
+	users              []domain.User
+	classes            []domain.ClassRoom
+	academicYears      []domain.AcademicYear
+	classSubjects      []domain.ClassSubject
+	departments        []domain.Department
+	staffAssignments   []domain.StaffAssignment
+	guardianLinks      []domain.GuardianLinkRequest
+	students           []domain.Student
+	attendance         []domain.AttendanceRecord
+	gate               []domain.GateEvent
+	questions          []domain.Question
+	aiRequests         []domain.GenRequest
+	assessments        []domain.Assessment
+	submissions        []domain.Submission
+	interventions      []domain.Intervention
+	messages           []domain.Message
+	announcements      []domain.Announcement
+	notifications      []domain.Notification
+	assignments        []domain.Assignment
+	feeTypes           []domain.FeeType
+	feeStructures      []domain.FeeStructure
+	canteenAccounts    []domain.CanteenAccount
+	canteenTxns        []domain.CanteenTransaction
+	canteenTermFees    []domain.CanteenTermFee
+	inventoryCats      []domain.InventoryCategory
+	inventoryProducts  []domain.InventoryProduct
+	inventoryBatches   []domain.InventoryBatch
+	inventoryMoves     []domain.InventoryMovement
+	inventoryGroups    []domain.InventoryGroup
+	inventoryDiscounts []domain.InventoryDiscount
+	inventorySales     []domain.InventorySale
+	invoices           []domain.Invoice
+	payments           []domain.Payment
+	transcripts        []domain.Transcript
+	transcriptBatches  []domain.TranscriptBatch
+	reportCards        []domain.PublishedReportCard
+	cardTemplates      []domain.ReportCardTemplate
+	cardRemarks        []domain.ReportCardRemark
+	scoringProfiles    []domain.ScoringProfile
+	scoringLinks       []domain.ScoringProfileLink
+	pushSubs           []domain.PushSubscription
+	notifPrefs         map[string]domain.NotificationPreferences
+	smsCredits         []domain.SMSCreditEntry
+	audit              []domain.AuditEntry
+	refreshTokens      map[string]refreshRecord
+	notifReads         map[string]map[string]bool // userID → notification ids
+	records            map[string][]domain.Record // kind → records
+	scanImages         map[string]scanImage
+	markingSchemes     []domain.MarkingScheme
+	schemeQuestions    []domain.SchemeQuestion
+	acceptedAnswers    []domain.AcceptedAnswer
+	misconceptions     []domain.Misconception
+	scanPages          []domain.ScanPage
+	markingDrafts      []domain.MarkingDraft
 }
 
 type scanImage struct {
@@ -1523,6 +1575,327 @@ func (m *Memory) DeleteCanteenTermFee(id string) error {
 	}
 	m.canteenTermFees = kept
 	return nil
+}
+
+// --- Inventory (parity Phase 6b) ------------------------------------------
+
+func (m *Memory) InventoryCategories() []domain.InventoryCategory {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.inventoryCats)
+}
+
+func (m *Memory) InventoryCategoryByID(id string) (domain.InventoryCategory, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, c := range m.inventoryCats {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return domain.InventoryCategory{}, false
+}
+
+func (m *Memory) SaveInventoryCategory(c domain.InventoryCategory) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inventoryCats = upsert(m.inventoryCats, c.ID, c)
+	return nil
+}
+
+func (m *Memory) DeleteInventoryCategory(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.inventoryCats[:0]
+	for _, c := range m.inventoryCats {
+		if c.ID != id {
+			kept = append(kept, c)
+		}
+	}
+	m.inventoryCats = kept
+	return nil
+}
+
+func (m *Memory) InventoryProducts() []domain.InventoryProduct {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.inventoryProducts)
+}
+
+func (m *Memory) InventoryProductByID(id string) (domain.InventoryProduct, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, p := range m.inventoryProducts {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return domain.InventoryProduct{}, false
+}
+
+func (m *Memory) SaveInventoryProduct(p domain.InventoryProduct) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inventoryProducts = upsert(m.inventoryProducts, p.ID, p)
+	return nil
+}
+
+func (m *Memory) DeleteInventoryProduct(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.inventoryProducts[:0]
+	for _, p := range m.inventoryProducts {
+		if p.ID != id {
+			kept = append(kept, p)
+		}
+	}
+	m.inventoryProducts = kept
+	return nil
+}
+
+func (m *Memory) InventoryBatches() []domain.InventoryBatch {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.inventoryBatches)
+}
+
+func (m *Memory) InventoryBatchByID(id string) (domain.InventoryBatch, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, b := range m.inventoryBatches {
+		if b.ID == id {
+			return b, true
+		}
+	}
+	return domain.InventoryBatch{}, false
+}
+
+// SaveInventoryBatch appends a new batch and its opening receipt as one write:
+// a batch never exists without the stock it received.
+func (m *Memory) SaveInventoryBatch(b domain.InventoryBatch, opening domain.InventoryMovement) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.inventoryBatches {
+		if existing.ID == b.ID {
+			return nil
+		}
+	}
+	if opening.Direction != domain.InventoryDirectionIn {
+		opening.Direction = domain.InventoryDirectionIn
+	}
+	if opening.Reason == "" {
+		opening.Reason = domain.InventoryReasonReceipt
+	}
+	opening.BatchID = b.ID
+	opening.ProductID = b.ProductID
+	m.inventoryBatches = append(m.inventoryBatches, b)
+	m.inventoryMoves = append(m.inventoryMoves, opening)
+	return nil
+}
+
+func (m *Memory) InventoryMovements() []domain.InventoryMovement {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.inventoryMoves)
+}
+
+func (m *Memory) InventoryMovementsForProduct(productID string) []domain.InventoryMovement {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.InventoryMovement, 0)
+	for _, mv := range m.inventoryMoves {
+		if mv.ProductID == productID {
+			out = append(out, mv)
+		}
+	}
+	return out
+}
+
+func (m *Memory) InventoryMovementsForBatch(batchID string) []domain.InventoryMovement {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.InventoryMovement, 0)
+	for _, mv := range m.inventoryMoves {
+		if mv.BatchID == batchID {
+			out = append(out, mv)
+		}
+	}
+	return out
+}
+
+// SaveInventoryMovement appends one movement. An id already present is a
+// no-op (a retried receipt cannot double the stock), and a movement that would
+// take stock below zero is refused.
+func (m *Memory) SaveInventoryMovement(mv domain.InventoryMovement) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.appendInventoryMovementLocked(mv)
+}
+
+func (m *Memory) appendInventoryMovementLocked(mv domain.InventoryMovement) error {
+	for _, existing := range m.inventoryMoves {
+		if existing.ID == mv.ID {
+			return nil
+		}
+	}
+	if mv.Direction == domain.InventoryDirectionOut {
+		if stock := inventoryStock(m.inventoryMoves, mv.ProductID, ""); stock < mv.Quantity {
+			return ErrInsufficientStock
+		}
+		if mv.BatchID != "" {
+			for _, b := range m.inventoryBatches {
+				if b.ID == mv.BatchID && b.ProductID != mv.ProductID {
+					return ErrInventoryBatchProduct
+				}
+			}
+			if stock := inventoryStock(m.inventoryMoves, mv.ProductID, mv.BatchID); stock < mv.Quantity {
+				return ErrInsufficientStock
+			}
+		}
+	}
+	m.inventoryMoves = append(m.inventoryMoves, mv)
+	return nil
+}
+
+func (m *Memory) InventoryGroups() []domain.InventoryGroup {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.inventoryGroups)
+}
+
+func (m *Memory) InventoryGroupByID(id string) (domain.InventoryGroup, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, g := range m.inventoryGroups {
+		if g.ID == id {
+			return g, true
+		}
+	}
+	return domain.InventoryGroup{}, false
+}
+
+func (m *Memory) SaveInventoryGroup(g domain.InventoryGroup) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inventoryGroups = upsert(m.inventoryGroups, g.ID, g)
+	return nil
+}
+
+func (m *Memory) DeleteInventoryGroup(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.inventoryGroups[:0]
+	for _, g := range m.inventoryGroups {
+		if g.ID != id {
+			kept = append(kept, g)
+		}
+	}
+	m.inventoryGroups = kept
+	return nil
+}
+
+func (m *Memory) InventoryDiscounts() []domain.InventoryDiscount {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.inventoryDiscounts)
+}
+
+func (m *Memory) InventoryDiscountByID(id string) (domain.InventoryDiscount, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, d := range m.inventoryDiscounts {
+		if d.ID == id {
+			return d, true
+		}
+	}
+	return domain.InventoryDiscount{}, false
+}
+
+func (m *Memory) SaveInventoryDiscount(d domain.InventoryDiscount) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inventoryDiscounts = upsert(m.inventoryDiscounts, d.ID, d)
+	return nil
+}
+
+func (m *Memory) DeleteInventoryDiscount(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.inventoryDiscounts[:0]
+	for _, d := range m.inventoryDiscounts {
+		if d.ID != id {
+			kept = append(kept, d)
+		}
+	}
+	m.inventoryDiscounts = kept
+	return nil
+}
+
+func (m *Memory) InventorySales() []domain.InventorySale {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.inventorySales)
+}
+
+func (m *Memory) InventorySaleByID(id string) (domain.InventorySale, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, s := range m.inventorySales {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return domain.InventorySale{}, false
+}
+
+// SaveInventorySale writes the sale and its stock-out rows under one lock. A
+// replayed id returns the existing sale without touching stock; a row that
+// would oversell rolls the whole sale back.
+func (m *Memory) SaveInventorySale(s domain.InventorySale, movements []domain.InventoryMovement) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.inventorySales {
+		if existing.ID == s.ID {
+			return nil
+		}
+	}
+	// Stage on a copy so a failed line cannot leave a partial sale.
+	staged := slices.Clone(m.inventoryMoves)
+	for _, mv := range movements {
+		for _, existing := range staged {
+			if existing.ID == mv.ID {
+				return ErrInventoryMovementExists
+			}
+		}
+		if mv.Direction == domain.InventoryDirectionOut {
+			if stock := inventoryStock(staged, mv.ProductID, ""); stock < mv.Quantity {
+				return ErrInsufficientStock
+			}
+			if mv.BatchID != "" {
+				if stock := inventoryStock(staged, mv.ProductID, mv.BatchID); stock < mv.Quantity {
+					return ErrInsufficientStock
+				}
+			}
+		}
+		staged = append(staged, mv)
+	}
+	m.inventoryMoves = staged
+	m.inventorySales = append(m.inventorySales, s)
+	return nil
+}
+
+func inventoryStock(moves []domain.InventoryMovement, productID, batchID string) int {
+	total := 0
+	for _, mv := range moves {
+		if mv.ProductID != productID {
+			continue
+		}
+		if batchID != "" && mv.BatchID != batchID {
+			continue
+		}
+		total += mv.Signed()
+	}
+	return total
 }
 
 // --- Records, report cards & transcripts (parity Phase 3) -----------------

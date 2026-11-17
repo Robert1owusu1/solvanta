@@ -537,6 +537,49 @@ func TestRoleEndpointMatrix(t *testing.T) {
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
 			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
 		},
+		// Inventory parity (Phase 6b). Stock is money on a shelf: support
+		// staff may read the catalogue and run the counter, but configuring
+		// it, the exports and the school-wide money views stay with leaders
+		// and the bursar. Teachers and families never see the shop ledger.
+		{
+			name: "inventory catalogue reads include counter staff", method: "GET",
+			path: "/api/inventory/products", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "inventory catalogue writes are finance-only", method: "POST",
+			path:    "/api/inventory/products",
+			body:    `{"name":"Exercise book","salePrice":5,"costPrice":3}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "inventory movements include counter staff", method: "POST",
+			path:    "/api/inventory/movements",
+			body:    `{"productId":"IPRD-NOPE","reason":"adjustment","direction":"in","quantity":1}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "inventory sales include counter staff", method: "POST",
+			path:    "/api/inventory/sales",
+			body:    `{"lines":[{"productId":"IPRD-NOPE","quantity":1}]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "inventory analytics are finance-only", method: "GET",
+			path: "/api/inventory-analytics/overview", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "inventory sales export is finance-only", method: "GET",
+			path: "/api/inventory/sales/export", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
 		{
 			name: "account bans are leaders only", method: "POST",
 			path: "/api/user/USR-TCH-001/ban", body: `{"reason":"matrix"}`,

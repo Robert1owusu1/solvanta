@@ -8,6 +8,28 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Inventory (EduMetrics parity, Phase 6b). The school shop's catalogue, stock
+  and sales. On-hand stock is never a stored number: `inventory_movements` is
+  append-only and every read folds it, so a product's `stock`, `stockValue`,
+  low/out status and a batch's remaining `quantity` are always derived. A batch
+  and its opening receipt are one write (`POST /api/inventory/batches`); a
+  counter sale and its stock-out rows are one transaction
+  (`POST /api/inventory/sales`), so a replayed sale id returns the original
+  sale instead of taking the goods twice and a line that would oversell rolls
+  the whole sale back with 409. The client sends only a product and a
+  quantity: unit price comes from the catalogue and the best active discount
+  (a product, category or product-group rule with an optional date window, or
+  a group's own standing percentage) is applied server-side. Catalogue CRUD
+  for products, categories, batches, groups and discounts; a stock and
+  low-stock report, CSV exports for stock, movements and sales, and four
+  read-only analytics projections
+  (`/api/inventory-analytics/{overview,by-category,sales-trends,top-products}`).
+  Support staff may read the catalogue and run the counter; configuring it,
+  exports and the school-wide money views stay with leaders and the bursar.
+  Schema in `023_inventory.sql`; the catalogue, product, counter, sales and
+  analytics screens are registered for the roles the server admits, and both
+  RBAC matrices cover the new routes.
+
 - Canteen (EduMetrics parity, Phase 6a). Every pupil gets one prepaid purse
   per term (`/api/canteen/accounts`, idempotent per pupil + term) and an
   append-only ledger (`/api/canteen/transactions`): a term fee is posted once

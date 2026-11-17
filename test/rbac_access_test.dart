@@ -63,6 +63,8 @@ void main() {
         'Fee Analytics',
         'Canteen',
         'Canteen Analytics',
+        'Inventory',
+        'Inventory Analytics',
         'Class Analysis',
         'Student Analysis',
         'Assessment Reports',
@@ -152,7 +154,7 @@ void main() {
         'Question Bank', 'Announcements', 'Transcripts', 'Remarks Bank',
         'CSV Report Cards', 'Class Analysis', 'Student Analysis',
         'Assessment Reports', 'Activity Feed', 'Canteen',
-        'Notification Settings',
+        'Inventory', 'Notification Settings',
       ]));
       expect(staff, isNot(contains('Mark Work')));
       expect(staff, isNot(contains('Audit Log')));
@@ -193,6 +195,8 @@ void main() {
         'Fee Analytics',
         'Canteen',
         'Canteen Analytics',
+        'Inventory',
+        'Inventory Analytics',
         'Notification Settings',
       ]);
       for (final academic in <String>[
