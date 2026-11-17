@@ -24,6 +24,7 @@ var (
 	ErrInsufficientStock       = errors.New("insufficient stock")
 	ErrInventoryBatchProduct   = errors.New("batch belongs to another product")
 	ErrInventoryMovementExists = errors.New("movement already recorded")
+	ErrRetailTillExists        = errors.New("till movement already recorded")
 )
 
 // Store is the persistence contract used by the API handlers.
@@ -281,6 +282,19 @@ type Store interface {
 	InventorySaleByID(id string) (domain.InventorySale, bool)
 	SaveInventorySale(s domain.InventorySale, movements []domain.InventoryMovement) error
 
+	// Retail POS (parity Phase 6c). A retail sale, its stock-out movements
+	// and its till movement are one atomic write: a failed stock line rolls
+	// the money entry back too, so the shelf and the drawer cannot disagree.
+	RetailDiscounts() []domain.RetailDiscount
+	RetailDiscountByID(id string) (domain.RetailDiscount, bool)
+	SaveRetailDiscount(d domain.RetailDiscount) error
+	DeleteRetailDiscount(id string) error
+
+	RetailSales() []domain.RetailSale
+	RetailSaleByID(id string) (domain.RetailSale, bool)
+	RetailTillMovements() []domain.RetailTillMovement
+	SaveRetailSale(s domain.RetailSale, stock []domain.InventoryMovement, till domain.RetailTillMovement) error
+
 	// Records, report cards & transcripts (parity Phase 3). Official documents
 	// and shared configuration: transcripts (revocable, never edited),
 	// transcript batches, published report-card versions, server-managed
@@ -394,6 +408,9 @@ type Memory struct {
 	inventoryGroups    []domain.InventoryGroup
 	inventoryDiscounts []domain.InventoryDiscount
 	inventorySales     []domain.InventorySale
+	retailDiscounts    []domain.RetailDiscount
+	retailSales        []domain.RetailSale
+	retailTill         []domain.RetailTillMovement
 	invoices           []domain.Invoice
 	payments           []domain.Payment
 	transcripts        []domain.Transcript
@@ -1896,6 +1913,113 @@ func inventoryStock(moves []domain.InventoryMovement, productID, batchID string)
 		total += mv.Signed()
 	}
 	return total
+}
+
+// --- Retail POS (parity Phase 6c) -----------------------------------------
+
+func (m *Memory) RetailDiscounts() []domain.RetailDiscount {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.retailDiscounts)
+}
+
+func (m *Memory) RetailDiscountByID(id string) (domain.RetailDiscount, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, d := range m.retailDiscounts {
+		if d.ID == id {
+			return d, true
+		}
+	}
+	return domain.RetailDiscount{}, false
+}
+
+func (m *Memory) SaveRetailDiscount(d domain.RetailDiscount) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.retailDiscounts = upsert(m.retailDiscounts, d.ID, d)
+	return nil
+}
+
+func (m *Memory) DeleteRetailDiscount(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.retailDiscounts[:0]
+	for _, d := range m.retailDiscounts {
+		if d.ID != id {
+			kept = append(kept, d)
+		}
+	}
+	m.retailDiscounts = kept
+	return nil
+}
+
+func (m *Memory) RetailSales() []domain.RetailSale {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.retailSales)
+}
+
+func (m *Memory) RetailSaleByID(id string) (domain.RetailSale, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, s := range m.retailSales {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return domain.RetailSale{}, false
+}
+
+func (m *Memory) RetailTillMovements() []domain.RetailTillMovement {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.retailTill)
+}
+
+// SaveRetailSale writes the sale, its stock-out rows and its till movement
+// under one lock. A replayed id returns the existing sale without touching
+// stock or money; a row that would oversell rolls the whole sale back, so a
+// failed sale never leaves the drawer ahead of the shelf.
+func (m *Memory) SaveRetailSale(s domain.RetailSale, stock []domain.InventoryMovement, till domain.RetailTillMovement) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.retailSales {
+		if existing.ID == s.ID {
+			return nil
+		}
+	}
+	for _, existing := range m.retailTill {
+		if existing.ID == till.ID {
+			return ErrRetailTillExists
+		}
+	}
+	// Stage on copies so a failed line cannot leave a partial sale or a
+	// phantom till entry.
+	stagedMoves := slices.Clone(m.inventoryMoves)
+	stagedTill := slices.Clone(m.retailTill)
+	for _, mv := range stock {
+		for _, existing := range stagedMoves {
+			if existing.ID == mv.ID {
+				return ErrInventoryMovementExists
+			}
+		}
+		if mv.Direction == domain.InventoryDirectionOut {
+			if stock := inventoryStock(stagedMoves, mv.ProductID, ""); stock < mv.Quantity {
+				return ErrInsufficientStock
+			}
+			if mv.BatchID != "" {
+				if stock := inventoryStock(stagedMoves, mv.ProductID, mv.BatchID); stock < mv.Quantity {
+					return ErrInsufficientStock
+				}
+			}
+		}
+		stagedMoves = append(stagedMoves, mv)
+	}
+	m.inventoryMoves = stagedMoves
+	m.retailTill = append(stagedTill, till)
+	m.retailSales = append(m.retailSales, s)
+	return nil
 }
 
 // --- Records, report cards & transcripts (parity Phase 3) -----------------

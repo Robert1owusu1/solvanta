@@ -8,6 +8,23 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Retail POS (EduMetrics parity, Phase 6c). The shop counter sells from the
+  Phase 6b catalogue and stock ledger, but posts money too: one sale writes its
+  stock-out movements and its till movement in a single transaction
+  (`POST /api/retail/sales`), so the shelf and the drawer can never disagree.
+  A replayed sale id returns the original receipt; an oversell rolls the whole
+  sale back with 409 and leaves the till untouched. Line prices and line
+  discounts remain the catalogue's; `retail/discounts` adds basket promotions
+  (a percentage or a flat GHS amount, with a minimum subtotal and an optional
+  date window) and the server applies the best live one after the line
+  discounts. `GET /api/retail/till` derives the drawer balance, per-method
+  totals and the append-only entries from the ledger — nothing is stored
+  twice. Staff may run the counter and read its register; promotions, the
+  drawer view and exports stay with leaders and the bursar. Schema in
+  `024_retail.sql`; the counter, register, promotions and drawer screens are
+  registered for the roles the server admits, and both RBAC matrices cover the
+  new routes.
+
 - Inventory (EduMetrics parity, Phase 6b). The school shop's catalogue, stock
   and sales. On-hand stock is never a stored number: `inventory_movements` is
   append-only and every read folds it, so a product's `stock`, `stockValue`,

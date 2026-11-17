@@ -423,7 +423,7 @@ func (s *Server) contentEditorScope() gin.HandlerFunc {
 		"/api/students", "/api/attendance", "/api/gate", "/api/assessments",
 		"/api/invoices", "/api/payments", "/api/fees", "/api/fees-analytics",
 		"/api/canteen", "/api/canteen-analytics",
-		"/api/inventory", "/api/inventory-analytics",
+		"/api/inventory", "/api/inventory-analytics", "/api/retail",
 		"/api/audit", "/api/interventions", "/api/reports", "/api/sync",
 	}
 	return func(c *gin.Context) {
@@ -453,7 +453,7 @@ func (s *Server) accountantScope() gin.HandlerFunc {
 	allowed := []string{
 		"/api/fees", "/api/fees-analytics", "/api/invoices", "/api/payments",
 		"/api/canteen", "/api/canteen-analytics",
-		"/api/inventory", "/api/inventory-analytics",
+		"/api/inventory", "/api/inventory-analytics", "/api/retail",
 		"/api/subjects", "/api/school", "/api/notifications",
 		"/api/push/register", "/api/billing/me", "/api/me", "/api/me/export",
 	}
@@ -1221,6 +1221,27 @@ func (s *Server) Router() *gin.Engine {
 		inventoryAnalytics.GET("/by-category", s.inventoryByCategory)
 		inventoryAnalytics.GET("/sales-trends", s.inventorySalesTrends)
 		inventoryAnalytics.GET("/top-products", s.inventoryTopProducts)
+	}
+
+	// Retail POS (parity Phase 6c). The counter sells from the Phase 6b
+	// catalogue but posts money as well as stock: a sale writes its stock-out
+	// rows and its till movement in one transaction. Support staff may run the
+	// counter and read the register; promotions, the drawer view and exports
+	// stay with leaders and the bursar. Static routes precede /:id so /export
+	// is not read as a sale id.
+	retail := api.Group("/retail", s.schoolScope(), s.requireFeature(domain.FeatFees))
+	{
+		retail.GET("/discounts", requireRole(retailWriters...), s.listRetailDiscounts)
+		retail.POST("/discounts", requireRole(retailManagers...), s.saveRetailDiscount)
+		retail.PUT("/discounts/:id", requireRole(retailManagers...), s.saveRetailDiscount)
+		retail.DELETE("/discounts/:id", requireRole(retailManagers...), s.deleteRetailDiscount)
+
+		retail.GET("/sales", requireRole(retailReaders...), s.listRetailSales)
+		retail.GET("/sales/export", requireRole(retailManagers...), s.exportRetailSales)
+		retail.POST("/sales", requireRole(retailWriters...), s.sellRetail)
+		retail.GET("/sales/:id", requireRole(retailReaders...), s.retailSaleDetail)
+
+		retail.GET("/till", requireRole(retailManagers...), s.retailTill)
 	}
 
 	reports := api.Group("/reports", s.schoolScope())

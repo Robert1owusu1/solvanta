@@ -1646,6 +1646,237 @@ func (p *Postgres) SaveInventorySale(s domain.InventorySale, movements []domain.
 	return tx.Commit()
 }
 
+// --- Retail POS (parity Phase 6c) -----------------------------------------
+
+func (p *Postgres) RetailDiscounts() []domain.RetailDiscount {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, kind, value, min_subtotal, active,
+		       COALESCE(starts_at,''), COALESCE(ends_at,''),
+		       created_at::text, updated_at::text
+		FROM retail_discounts ORDER BY lower(name), id`)
+	if err != nil {
+		p.errLog("RetailDiscounts", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.RetailDiscount, 0)
+	for rows.Next() {
+		var d domain.RetailDiscount
+		if err := rows.Scan(&d.ID, &d.Name, &d.Kind, &d.Value, &d.MinSubtotal,
+			&d.Active, &d.StartsAt, &d.EndsAt, &d.CreatedAt,
+			&d.UpdatedAt); err != nil {
+			p.errLog("RetailDiscounts scan", err)
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func (p *Postgres) RetailDiscountByID(id string) (domain.RetailDiscount, bool) {
+	var d domain.RetailDiscount
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, kind, value, min_subtotal, active,
+		       COALESCE(starts_at,''), COALESCE(ends_at,''),
+		       created_at::text, updated_at::text
+		FROM retail_discounts WHERE id = $1`, id).
+		Scan(&d.ID, &d.Name, &d.Kind, &d.Value, &d.MinSubtotal, &d.Active,
+			&d.StartsAt, &d.EndsAt, &d.CreatedAt, &d.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("RetailDiscountByID", err)
+		}
+		return domain.RetailDiscount{}, false
+	}
+	return d, true
+}
+
+func (p *Postgres) SaveRetailDiscount(d domain.RetailDiscount) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO retail_discounts (id, name, kind, value, min_subtotal,
+		                              active, starts_at, ends_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, kind = EXCLUDED.kind,
+			value = EXCLUDED.value, min_subtotal = EXCLUDED.min_subtotal,
+			active = EXCLUDED.active, starts_at = EXCLUDED.starts_at,
+			ends_at = EXCLUDED.ends_at, updated_at = now()`,
+		d.ID, d.Name, d.Kind, d.Value, d.MinSubtotal, d.Active,
+		d.StartsAt, d.EndsAt)
+	if err != nil {
+		p.errLog("SaveRetailDiscount", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteRetailDiscount(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM retail_discounts WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteRetailDiscount", err)
+		return err
+	}
+	return nil
+}
+
+const retailSaleColumns = `id, COALESCE(reference,''), COALESCE(note,''),
+	COALESCE(customer,''), COALESCE(student_id,''), lines::text,
+	subtotal, line_discount, basket_discount, discount, total, method,
+	amount_paid, change, status, COALESCE(till_movement_id,''),
+	COALESCE(sold_by,''), at, created_at::text`
+
+func scanRetailSale(scan func(...any) error) (domain.RetailSale, error) {
+	var s domain.RetailSale
+	var lines string
+	err := scan(&s.ID, &s.Reference, &s.Note, &s.Customer, &s.StudentID,
+		&lines, &s.Subtotal, &s.LineDiscount, &s.BasketDiscount, &s.Discount,
+		&s.Total, &s.Method, &s.AmountPaid, &s.Change, &s.Status,
+		&s.TillMovementID, &s.SoldBy, &s.At, &s.CreatedAt)
+	if err != nil {
+		return domain.RetailSale{}, err
+	}
+	if lines != "" {
+		_ = json.Unmarshal([]byte(lines), &s.Lines)
+	}
+	return s, nil
+}
+
+func (p *Postgres) RetailSales() []domain.RetailSale {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+retailSaleColumns+` FROM retail_sales ORDER BY at DESC, id DESC`)
+	if err != nil {
+		p.errLog("RetailSales", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.RetailSale, 0)
+	for rows.Next() {
+		s, err := scanRetailSale(rows.Scan)
+		if err != nil {
+			p.errLog("RetailSales scan", err)
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (p *Postgres) RetailSaleByID(id string) (domain.RetailSale, bool) {
+	s, err := scanRetailSale(p.db.QueryRowContext(contextTODO(),
+		`SELECT `+retailSaleColumns+` FROM retail_sales WHERE id = $1`, id).Scan)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("RetailSaleByID", err)
+		}
+		return domain.RetailSale{}, false
+	}
+	return s, true
+}
+
+func (p *Postgres) RetailTillMovements() []domain.RetailTillMovement {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, COALESCE(sale_id,''), direction, method, amount,
+		       COALESCE(reference,''), COALESCE(recorded_by,''), at
+		FROM retail_till_movements ORDER BY at, id`)
+	if err != nil {
+		p.errLog("RetailTillMovements", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.RetailTillMovement, 0)
+	for rows.Next() {
+		var m domain.RetailTillMovement
+		if err := rows.Scan(&m.ID, &m.SaleID, &m.Direction, &m.Method,
+			&m.Amount, &m.Reference, &m.RecordedBy, &m.At); err != nil {
+			p.errLog("RetailTillMovements scan", err)
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// SaveRetailSale writes the sale, its stock-out rows and its till movement in
+// one transaction. The sale row is inserted first with ON CONFLICT DO NOTHING:
+// a replayed id affects no row and returns before stock or money moves, so a
+// retried sale cannot take the goods twice or add the cash twice. Any later
+// failure rolls the sale row back with the rest.
+func (p *Postgres) SaveRetailSale(s domain.RetailSale, stock []domain.InventoryMovement, till domain.RetailTillMovement) error {
+	tx, err := p.db.BeginTx(contextTODO(), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	lines, _ := json.Marshal(s.Lines)
+	res, err := tx.ExecContext(contextTODO(), `
+		INSERT INTO retail_sales (id, reference, note, customer, student_id,
+		                          lines, subtotal, line_discount,
+		                          basket_discount, discount, total, method,
+		                          amount_paid, change, status, till_movement_id,
+		                          sold_by, at)
+		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+		ON CONFLICT (id) DO NOTHING`,
+		s.ID, s.Reference, s.Note, s.Customer, s.StudentID, string(lines),
+		s.Subtotal, s.LineDiscount, s.BasketDiscount, s.Discount, s.Total,
+		s.Method, s.AmountPaid, s.Change, s.Status, s.TillMovementID,
+		s.SoldBy, s.At)
+	if err != nil {
+		p.errLog("SaveRetailSale", err)
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return tx.Commit()
+	}
+
+	for _, m := range stock {
+		var onHand int
+		q := `SELECT COALESCE(SUM(CASE WHEN direction='in' THEN quantity ELSE -quantity END),0)
+		      FROM inventory_movements WHERE product_id = $1`
+		args := []any{m.ProductID}
+		if m.BatchID != "" {
+			q += ` AND batch_id = $2`
+			args = append(args, m.BatchID)
+		}
+		if err := tx.QueryRowContext(contextTODO(), q, args...).Scan(&onHand); err != nil {
+			return err
+		}
+		if onHand < m.Quantity {
+			return ErrInsufficientStock
+		}
+		if _, err := tx.ExecContext(contextTODO(), `
+			INSERT INTO inventory_movements (id, product_id, batch_id, direction,
+			                                 quantity, reason, reference, note, recorded_by, at)
+			VALUES ($1,$2,$3,'out',$4,'sale',$5,$6,$7,$8)
+			ON CONFLICT (id) DO NOTHING`,
+			m.ID, m.ProductID, m.BatchID, m.Quantity, m.Reference, m.Note,
+			m.RecordedBy, m.At); err != nil {
+			p.errLog("SaveRetailSale movement", err)
+			return err
+		}
+	}
+
+	var tillExists bool
+	if err := tx.QueryRowContext(contextTODO(),
+		`SELECT EXISTS(SELECT 1 FROM retail_till_movements WHERE id = $1)`,
+		till.ID).Scan(&tillExists); err != nil {
+		return err
+	}
+	if tillExists {
+		return ErrRetailTillExists
+	}
+	if _, err := tx.ExecContext(contextTODO(), `
+		INSERT INTO retail_till_movements (id, sale_id, direction, method,
+		                                   amount, reference, recorded_by, at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		till.ID, till.SaleID, till.Direction, till.Method, till.Amount,
+		till.Reference, till.RecordedBy, till.At); err != nil {
+		p.errLog("SaveRetailSale till", err)
+		return err
+	}
+	return tx.Commit()
+}
+
 // --- Records, report cards & transcripts (parity Phase 3) -----------------
 
 func (p *Postgres) Transcripts() []domain.Transcript {

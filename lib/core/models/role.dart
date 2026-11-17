@@ -161,6 +161,17 @@ enum AppRole {
   /// Read the school-wide inventory analytics and exports.
   bool get canViewInventoryAnalytics => isFinanceManager;
 
+  /// Configure retail promotions and read the drawer (backend
+  /// `retailManagers`: leaders + bursar).
+  bool get canManageRetail => isFinanceManager;
+
+  /// Run the shop counter and read its register (backend `retailWriters`:
+  /// leaders, bursar and support staff; not teachers).
+  bool get canWriteRetail => isFinanceManager || this == AppRole.staff;
+
+  /// Read the till balance and every money movement in the drawer.
+  bool get canViewRetailTill => isFinanceManager;
+
   // ---- Records, report cards & transcripts (Phase 3) ----
 
   /// Read transcripts and published report cards: leaders, teachers and

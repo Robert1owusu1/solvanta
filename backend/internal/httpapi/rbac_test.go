@@ -580,6 +580,48 @@ func TestRoleEndpointMatrix(t *testing.T) {
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
 			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
 		},
+		// Retail POS parity (Phase 6c). The counter sells from the same stock
+		// ledger but posts money: staff may sell and read the register, while
+		// promotions, the drawer view and exports stay with leaders and the
+		// bursar. Teachers and families never see the shop's takings.
+		{
+			name: "retail sales reads include counter staff", method: "GET",
+			path: "/api/retail/sales", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "retail sales include counter staff", method: "POST",
+			path:    "/api/retail/sales",
+			body:    `{"lines":[{"productId":"IPRD-NOPE","quantity":1}]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "retail discounts are readable at the counter", method: "GET",
+			path: "/api/retail/discounts", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "retail discount writes are finance-only", method: "POST",
+			path:    "/api/retail/discounts",
+			body:    `{"name":"Launch","kind":"amount","value":1}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "retail till is finance-only", method: "GET",
+			path: "/api/retail/till", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "retail sales export is finance-only", method: "GET",
+			path: "/api/retail/sales/export", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
 		{
 			name: "account bans are leaders only", method: "POST",
 			path: "/api/user/USR-TCH-001/ban", body: `{"reason":"matrix"}`,

@@ -45,6 +45,7 @@ import '../fees/bulk_invoices_screen.dart';
 import '../interventions/interventions_screen.dart';
 import '../inventory/inventory_analytics_screen.dart';
 import '../inventory/inventory_screen.dart';
+import '../retail/retail_pos_screen.dart';
 import '../marking/marking_dashboard_screen.dart';
 import '../notifications/notification_settings_screen.dart';
 import '../ocr/ocr_review_screen.dart';
@@ -223,6 +224,9 @@ final _adminModules = [
   Module(Icons.storefront_outlined, 'Inventory Analytics', NavSection.finance,
       subtitle: 'Stock value, sales & best sellers',
       builder: (_) => const InventoryAnalyticsScreen()),
+  Module(Icons.point_of_sale_outlined, 'Retail POS', NavSection.finance,
+      subtitle: 'Counter sales, till & promotions',
+      builder: (_) => const RetailPosScreen()),
   Module(Icons.notifications_active_outlined, 'Notification Settings',
       NavSection.comms,
       subtitle: 'Channels & push devices for your account',
@@ -444,6 +448,9 @@ final _staffModules = [
   Module(Icons.inventory_2_outlined, 'Inventory', NavSection.finance,
       subtitle: 'Stock, receipts & shop sales',
       builder: (_) => const InventoryScreen()),
+  Module(Icons.point_of_sale_outlined, 'Retail POS', NavSection.finance,
+      subtitle: 'Take shop payments',
+      builder: (_) => const RetailPosScreen()),
   Module(Icons.campaign, 'Announcements', NavSection.comms,
       subtitle: 'School, class & emergency notices',
       builder: (_) => const AnnouncementsScreen()),
@@ -597,6 +604,9 @@ final _accountantModules = [
   Module(Icons.storefront_outlined, 'Inventory Analytics', NavSection.finance,
       subtitle: 'Stock value, sales & best sellers',
       builder: (_) => const InventoryAnalyticsScreen()),
+  Module(Icons.point_of_sale_outlined, 'Retail POS', NavSection.finance,
+      subtitle: 'Counter sales, till & promotions',
+      builder: (_) => const RetailPosScreen()),
   Module(Icons.notifications_active_outlined, 'Notification Settings',
       NavSection.comms,
       subtitle: 'Channels & push devices for your account',
@@ -662,6 +672,7 @@ const _moduleFeature = <String, String>{
   'Canteen Analytics': Feature.fees,
   'Inventory': Feature.fees,
   'Inventory Analytics': Feature.fees,
+  'Retail POS': Feature.fees,
   // Phase 4 analytics read school-wide server projections, so an independent
   // workspace (a single teacher on a device) cannot use them.
   'Class Analysis': Feature.analyticsSchool,
