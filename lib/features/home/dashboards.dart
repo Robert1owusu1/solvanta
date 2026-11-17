@@ -37,6 +37,7 @@ import '../analytics/teacher_reports_screen.dart';
 import '../audit/audit_screen.dart';
 import '../calendar/academic_calendar_screen.dart';
 import '../communication/announcements_screen.dart';
+import '../compliance/compliance_screen.dart';
 import '../communication/messages_screen.dart';
 import '../fees/fees_module.dart';
 import '../fees/fee_analytics_screen.dart';
@@ -213,6 +214,9 @@ final _adminModules = [
   Module(Icons.dynamic_feed, 'Activity Feed', NavSection.records,
       subtitle: 'Who changed what, across the school',
       builder: (_) => const ActivityFeedScreen()),
+  Module(Icons.verified_outlined, 'Compliance', NavSection.records,
+      subtitle: 'EMIS return & governance filings',
+      builder: (_) => const ComplianceScreen()),
   Module(Icons.lunch_dining, 'Canteen', NavSection.finance,
       subtitle: 'Purses, top-ups & term fees',
       builder: (_) => const CanteenScreen()),
@@ -476,6 +480,9 @@ final _staffModules = [
   Module(Icons.dynamic_feed, 'Activity Feed', NavSection.records,
       subtitle: 'Who changed what, across the school',
       builder: (_) => const ActivityFeedScreen()),
+  Module(Icons.verified_outlined, 'Compliance', NavSection.records,
+      subtitle: 'EMIS return & governance filings',
+      builder: (_) => const ComplianceScreen()),
   Module(Icons.notifications_active_outlined, 'Notification Settings',
       NavSection.comms,
       subtitle: 'Channels & push devices for your account',
@@ -692,6 +699,7 @@ const _moduleFeature = <String, String>{
   'Scoring Profiles': Feature.analyticsSchool,
   'Teacher Reports': Feature.analyticsSchool,
   'Activity Feed': Feature.audit,
+  'Compliance': Feature.analyticsSchool,
 };
 
 /// Removes modules the current workspace's kind cannot use (independent

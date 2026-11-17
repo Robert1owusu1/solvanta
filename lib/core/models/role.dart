@@ -188,6 +188,20 @@ enum AppRole {
   /// support staff and the education authority).
   bool get canReadOmr => isSchoolStaff || this == AppRole.educationAuthority;
 
+  // ---- Compliance reports (Phase 6e) ----
+
+  /// Read filed compliance reports and the GES EMIS return (backend
+  /// `complianceReaders`: leaders, support staff and the education authority).
+  /// Teachers and the finance seat are deliberately excluded.
+  bool get canReadCompliance =>
+      isSchoolLeader ||
+      this == AppRole.staff ||
+      this == AppRole.educationAuthority;
+
+  /// Generate and file a report — a filing on the school's behalf (backend
+  /// `complianceManagers`: school leaders).
+  bool get canGenerateCompliance => isSchoolLeader;
+
   // ---- Records, report cards & transcripts (Phase 3) ----
 
   /// Read transcripts and published report cards: leaders, teachers and

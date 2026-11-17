@@ -424,7 +424,7 @@ func (s *Server) contentEditorScope() gin.HandlerFunc {
 		"/api/invoices", "/api/payments", "/api/fees", "/api/fees-analytics",
 		"/api/canteen", "/api/canteen-analytics",
 		"/api/inventory", "/api/inventory-analytics", "/api/retail",
-		"/api/omr",
+		"/api/omr", "/api/compliance",
 		"/api/audit", "/api/interventions", "/api/reports", "/api/sync",
 	}
 	return func(c *gin.Context) {
@@ -1285,6 +1285,21 @@ func (s *Server) Router() *gin.Engine {
 
 		omrGroup.GET("/results/:id", requireRole(omrReaders...), s.omrResultDetail)
 		omrGroup.POST("/results/:id/review", requireRole(omrWriters...), s.reviewOmrJob)
+	}
+
+	// Compliance reports (parity Phase 6e). A report is a stored snapshot of
+	// data the school already holds, and its CSV download is the one export
+	// path — the GES EMIS return is a report type, not a second endpoint.
+	// Generating a return is a leader's filing; support staff prepare the
+	// census and the education authority inspects it, so both may read.
+	// School-wide, so it is gated like the other school projections.
+	compliance := api.Group("/compliance", s.schoolScope(),
+		s.requireFeature(domain.FeatAnalyticsSchool))
+	{
+		compliance.GET("/reports", requireRole(complianceReaders...), s.listComplianceReports)
+		compliance.POST("/reports", requireRole(complianceManagers...), s.generateComplianceReport)
+		compliance.GET("/reports/:id", requireRole(complianceReaders...), s.complianceReportDetail)
+		compliance.GET("/reports/:id/download", requireRole(complianceReaders...), s.downloadComplianceReport)
 	}
 
 	reports := api.Group("/reports", s.schoolScope())

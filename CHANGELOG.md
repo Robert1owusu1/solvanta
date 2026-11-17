@@ -8,6 +8,27 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Compliance reports (EduMetrics parity, Phase 6e). `compliance/reports` stores
+  a snapshot of what the school already holds: enrolment per class by gender
+  and age band, attendance compliance over a window (the last 90 days by
+  default), recorded assessment outcomes, the fee ledger by term, and the
+  **GES EMIS** return. A report is filed once and never edited — re-generating
+  writes a new row — so a return sent to the district keeps the enrolment it
+  was built from even after a pupil transfers. There is one export path:
+  `GET /api/compliance/reports/:id/download` formats the stored snapshot's own
+  columns and rows as CSV, and the EMIS return is a report type with the
+  national enrolment columns (`domain.EMISColumns`), not a second endpoint.
+  Nothing is invented: a pupil with no birth date counts as `ageUnknown`, a
+  cell the school does not hold is blank, and a report with nothing to report
+  is refused with a message instead of being stored as a page of zeros. This
+  resolves the deferred "GES EMIS export" (ROADMAP #6). Generating a return is
+  a leader's filing; support staff preparing the census and the education
+  authority may read and download it, while teachers, families, the bursar and
+  the curriculum seat are refused. Schema in `026_compliance.sql`; the client
+  renders the snapshot's table without a second schema, the module is
+  registered for leaders and support staff (hidden from independent
+  workspaces), and both RBAC matrices cover the new routes.
+
 - OMR bubble sheets (EduMetrics parity, Phase 6d). Answer keys, assessments,
   scan jobs, results and reusable templates under `/api/omr`. A job uploads a
   page as bytes (`imageBase64`); the server refuses an `imageUrl` so the API

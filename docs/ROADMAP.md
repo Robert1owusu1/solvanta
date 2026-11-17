@@ -36,7 +36,7 @@ Ordered cheapest / highest-value first. None of these have code yet.
 | 3 | **RSVPs / event forms** | Parent-engagement depth beyond messaging: events with attendance replies (going / not going) and simple structured forms (consent, trips). New `events` + `rsvps` record kinds; notify guardians; roll up responses for staff. |
 | 4 | **Library / inventory** | Asset & book catalogue with lending/returns and overdue tracking. New `inventory_items` + `loans` record kinds; scoped reads; audit on checkout/return. |
 | 5 | **Transport** | Routes, pickup points, and vehicle/driver assignment; optionally link to gate events for pickup verification. New `transport_routes` + per-student assignment. |
-| 6 | **GES EMIS export** | National-reporting export file in the Ghana EMIS format. Pure read + format on the backend (new endpoint), no new storage. Confirm the current EMIS schema/spec before building. |
+| 6 | ~~**GES EMIS export**~~ | **Shipped** as the `GES_EMIS` compliance report (parity Phase 6e): one snapshot type among `compliance/reports`, with the national enrolment columns in `domain.EMISColumns` and the CSV formatted from the stored snapshot by the single export endpoint. There is no separate EMIS route. |
 | 7 | **OneRoster export** | OneRoster CSV/REST interop so rosters sync with other systems. Read + format; new export endpoint. |
 | 8 | **Golden PDF tests** | Test hardening: pin report-card PDF output against a committed golden so layout/glyph regressions are caught. Watch for font-dependent flakiness across environments. |
 

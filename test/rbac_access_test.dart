@@ -73,6 +73,7 @@ void main() {
         'Scoring Profiles',
         'Teacher Reports',
         'Activity Feed',
+        'Compliance',
         'Bulk Assessments',
         'Notification Settings',
       ]));
@@ -120,6 +121,7 @@ void main() {
       expect(teacher, isNot(contains('Scoring Profiles')));
       expect(teacher, isNot(contains('Teacher Reports')));
       expect(teacher, isNot(contains('Activity Feed')));
+      expect(teacher, isNot(contains('Compliance')));
       expect(teacher, isNot(contains('Staff & Teachers')));
       expect(teacher, isNot(contains('Parent Linking')));
       expect(teacher, isNot(contains('Reports & Export')));
@@ -156,7 +158,7 @@ void main() {
         'Attendance', 'Check-in', 'Safety Gate', 'Assessments',
         'Question Bank', 'Announcements', 'Transcripts', 'Remarks Bank',
         'CSV Report Cards', 'Class Analysis', 'Student Analysis',
-        'Assessment Reports', 'Activity Feed', 'Canteen',
+        'Assessment Reports', 'Activity Feed', 'Canteen', 'Compliance',
         'Inventory', 'Retail POS', 'OMR Sheets', 'Notification Settings',
       ]));
       expect(staff, isNot(contains('Mark Work')));
@@ -209,6 +211,7 @@ void main() {
         'Staff & Teachers',
         'Assessments',
         'OMR Sheets',
+        'Compliance',
         'Mark Work',
         'Analytics',
         'Audit Log',
@@ -257,6 +260,7 @@ void main() {
       expect(grid, isNot(contains('Scoring Profiles')));
       expect(grid, isNot(contains('Teacher Reports')));
       expect(grid, isNot(contains('Activity Feed')));
+      expect(grid, isNot(contains('Compliance')));
       // Classroom modules stay.
       expect(grid, containsAll(<String>[
         'Students', 'Assessments', 'Mark Work', 'OMR Sheets',

@@ -301,10 +301,11 @@ type omrAssessmentBody struct {
 	DraftID   string `json:"assessmentDraftId"`
 }
 
-// omrClassExists reports whether the class belongs to this school's store. The
-// assessment's roster and its grades both come from the class, so an unknown
-// id is refused rather than stored and left to fail later.
-func (s *Server) omrClassExists(c *gin.Context, classID string) bool {
+// classExists reports whether the class belongs to this school's store. A
+// paper's roster, its grades and a class-scoped compliance window all come from
+// the class, so an unknown id is refused rather than stored and left to fail
+// later.
+func (s *Server) classExists(c *gin.Context, classID string) bool {
 	for _, class := range s.db(c).Classes() {
 		if class.ID == classID {
 			return true
@@ -334,7 +335,7 @@ func (s *Server) saveOmrAssessment(c *gin.Context) {
 			"class marks come from the assessment's class")
 		return
 	}
-	if !s.omrClassExists(c, body.ClassID) {
+	if !s.classExists(c, body.ClassID) {
 		fail(c, http.StatusBadRequest, "Unknown class "+body.ClassID)
 		return
 	}

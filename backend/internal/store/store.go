@@ -322,6 +322,13 @@ type Store interface {
 	OmrScoresForAssessment(assessmentID string) []domain.OmrScore
 	SaveOmrScore(s domain.OmrScore) error
 
+	// Compliance reports (parity Phase 6e). A report is a stored snapshot: it
+	// is written once and read afterwards, never edited, so a filed return
+	// keeps the enrolment it was built from.
+	ComplianceReports() []domain.ComplianceReport
+	ComplianceReportByID(id string) (domain.ComplianceReport, bool)
+	SaveComplianceReport(r domain.ComplianceReport) error
+
 	// Records, report cards & transcripts (parity Phase 3). Official documents
 	// and shared configuration: transcripts (revocable, never edited),
 	// transcript batches, published report-card versions, server-managed
@@ -443,6 +450,7 @@ type Memory struct {
 	omrKeys            []domain.OmrAnswerKey
 	omrJobs            []domain.OmrJob
 	omrScores          []domain.OmrScore
+	complianceReports  []domain.ComplianceReport
 	invoices           []domain.Invoice
 	payments           []domain.Payment
 	transcripts        []domain.Transcript
@@ -2279,6 +2287,40 @@ func (m *Memory) SaveOmrScore(s domain.OmrScore) error {
 		}
 	}
 	m.omrScores = append(m.omrScores, s)
+	return nil
+}
+
+// --- Compliance reports (parity Phase 6e) ----------------------------------
+
+func (m *Memory) ComplianceReports() []domain.ComplianceReport {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := slices.Clone(m.complianceReports)
+	// Newest first, matching the Postgres ordering.
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].GeneratedAt != out[j].GeneratedAt {
+			return out[i].GeneratedAt > out[j].GeneratedAt
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out
+}
+
+func (m *Memory) ComplianceReportByID(id string) (domain.ComplianceReport, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, r := range m.complianceReports {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return domain.ComplianceReport{}, false
+}
+
+func (m *Memory) SaveComplianceReport(r domain.ComplianceReport) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.complianceReports = upsert(m.complianceReports, r.ID, r)
 	return nil
 }
 

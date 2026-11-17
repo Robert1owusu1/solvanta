@@ -2300,6 +2300,101 @@ func (p *Postgres) SaveOmrScore(s domain.OmrScore) error {
 	return nil
 }
 
+// --- Compliance reports (parity Phase 6e) ----------------------------------
+
+const complianceReportColumns = `id, report_type, status, parameters::text,
+	report_columns::text, data_rows::text, summary::text, generated_by,
+	generated_at, error`
+
+func scanComplianceReport(scan func(...any) error) (domain.ComplianceReport, error) {
+	var r domain.ComplianceReport
+	var params, columns, rows, summary string
+	err := scan(&r.ID, &r.ReportType, &r.Status, &params, &columns, &rows,
+		&summary, &r.GeneratedBy, &r.GeneratedAt, &r.Error)
+	if err != nil {
+		return domain.ComplianceReport{}, err
+	}
+	if params != "" {
+		_ = json.Unmarshal([]byte(params), &r.Parameters)
+	}
+	if columns != "" {
+		_ = json.Unmarshal([]byte(columns), &r.Columns)
+	}
+	if rows != "" {
+		_ = json.Unmarshal([]byte(rows), &r.Rows)
+	}
+	if summary != "" {
+		_ = json.Unmarshal([]byte(summary), &r.Summary)
+	}
+	if r.Rows == nil {
+		r.Rows = []map[string]any{}
+	}
+	if r.Columns == nil {
+		r.Columns = []string{}
+	}
+	return r, nil
+}
+
+func (p *Postgres) ComplianceReports() []domain.ComplianceReport {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+complianceReportColumns+` FROM compliance_reports
+		 ORDER BY generated_at DESC, id DESC`)
+	if err != nil {
+		p.errLog("ComplianceReports", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.ComplianceReport, 0)
+	for rows.Next() {
+		r, err := scanComplianceReport(rows.Scan)
+		if err != nil {
+			p.errLog("ComplianceReports scan", err)
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (p *Postgres) ComplianceReportByID(id string) (domain.ComplianceReport, bool) {
+	r, err := scanComplianceReport(p.db.QueryRowContext(contextTODO(),
+		`SELECT `+complianceReportColumns+` FROM compliance_reports WHERE id = $1`,
+		id).Scan)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("ComplianceReportByID", err)
+		}
+		return domain.ComplianceReport{}, false
+	}
+	return r, true
+}
+
+func (p *Postgres) SaveComplianceReport(r domain.ComplianceReport) error {
+	params, _ := json.Marshal(r.Parameters)
+	columns, _ := json.Marshal(r.Columns)
+	rows, _ := json.Marshal(r.Rows)
+	summary, _ := json.Marshal(r.Summary)
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO compliance_reports (id, report_type, status, parameters,
+		                                report_columns, data_rows, summary,
+		                                generated_by, generated_at, error)
+		VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,$8,$9,$10)
+		ON CONFLICT (id) DO UPDATE SET
+			report_type = EXCLUDED.report_type, status = EXCLUDED.status,
+			parameters = EXCLUDED.parameters,
+			report_columns = EXCLUDED.report_columns,
+			data_rows = EXCLUDED.data_rows,
+			summary = EXCLUDED.summary, generated_by = EXCLUDED.generated_by,
+			generated_at = EXCLUDED.generated_at, error = EXCLUDED.error`,
+		r.ID, r.ReportType, r.Status, string(params), string(columns),
+		string(rows), string(summary), r.GeneratedBy, r.GeneratedAt, r.Error)
+	if err != nil {
+		p.errLog("SaveComplianceReport", err)
+		return err
+	}
+	return nil
+}
+
 // --- Records, report cards & transcripts (parity Phase 3) -----------------
 
 func (p *Postgres) Transcripts() []domain.Transcript {
