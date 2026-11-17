@@ -26,6 +26,7 @@ import (
 	"solvanta/backend/internal/push"
 	"solvanta/backend/internal/sms"
 	"solvanta/backend/internal/store"
+	"solvanta/backend/internal/webpush"
 )
 
 // tokenTTL is how long a bearer token stays valid.
@@ -48,6 +49,10 @@ type Server struct {
 
 	// push delivers remote notifications to registered devices.
 	push push.Sender
+
+	// webPush delivers VAPID notifications to browser endpoints. Nil when no
+	// VAPID key is configured: the in-app feed still works.
+	webPush *webpush.Client
 
 	// ocrs routes a page to Mathpix, Cloud Vision, or the mock. It is built
 	// once at startup from the environment: absent credentials are the normal
@@ -107,6 +112,7 @@ func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
 		sms:      sender,
 		email:    mailer,
 		push:     pusher,
+		webPush:  webpush.FromEnv(),
 		cfg:      cfg,
 		secret:   []byte(cfg.Secret),
 		ocrs:     ocr.NewRouter(ocr.FromEnv()),
@@ -624,6 +630,8 @@ func (s *Server) Router() *gin.Engine {
 	// the endpoint is rate-limited per client address.
 	public := r.Group("/api/public", limitRequestBody())
 	public.GET("/transcripts/verify/:id", s.publicVerifyRateLimit(), s.publicVerifyTranscript)
+	// Signed, expiring, read-only assessment draft preview (parity Phase 5).
+	public.GET("/assessments/drafts/preview", s.publicVerifyRateLimit(), s.previewDraft)
 
 	auth := r.Group("/auth", limitRequestBody())
 	{
@@ -670,6 +678,11 @@ func (s *Server) Router() *gin.Engine {
 		platform.GET("/billing", s.getBilling)
 		platform.PUT("/billing", s.putBilling)
 		platform.GET("/usage", s.platformUsage)
+		// SMS credit ledger and activity (parity Phase 5): every text the
+		// provider sends is metered here, exactly once.
+		platform.GET("/sms/credits", s.getSMSCredits)
+		platform.PUT("/sms/credits", s.putSMSCredits)
+		platform.GET("/sms/activity", s.getSMSActivity)
 	}
 	plans := api.Group("/plans", requireRole(domain.RoleSuperAdmin))
 	{
@@ -690,6 +703,16 @@ func (s *Server) Router() *gin.Engine {
 
 	// Register this device for remote push notifications.
 	api.POST("/push/register", s.registerPushToken)
+
+	// Notification preferences and VAPID web push (parity Phase 5). These are
+	// per-account settings, so they are open to every signed-in role — the
+	// content-editor and accountant scopes already refuse unrelated routes.
+	api.GET("/notifications/preferences", s.getNotificationPreferences)
+	api.PUT("/notifications/preferences", s.putNotificationPreferences)
+	api.GET("/notifications/push/vapid-key", s.webPushVapidKey)
+	api.GET("/notifications/push/status", s.webPushStatus)
+	api.POST("/notifications/push/subscribe", s.subscribeWebPush)
+	api.POST("/notifications/push/unsubscribe", s.unsubscribeWebPush)
 
 	// Outbound webhooks (school leaders): wire SOLVANTA into other systems.
 	webhooks := api.Group("/webhooks", s.schoolScope(),
@@ -860,8 +883,13 @@ func (s *Server) Router() *gin.Engine {
 	{
 		assessments.GET("", s.listAssessments)
 		assessments.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createAssessment)
+		// Bulk create with marks (parity Phase 5): many papers, each with its
+		// class's marks, one transaction per row and a per-row report.
+		assessments.POST("/bulk-create-with-marks", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.requireManualScoresAllowed(), s.bulkCreateAssessmentsWithMarks)
 		assessments.PUT("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.updateAssessment)
 		assessments.GET("/:id", s.assessmentDetail)
+		// Mint a signed, expiring read-only preview link for a draft paper.
+		assessments.POST("/:id/draft-link", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createDraftPreviewLink)
 		assessments.POST("/:id/blueprint", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.blueprintGenerate)
 		assessments.POST("/:id/submit", s.submitAssessment)
 		assessments.POST("/:id/verdicts", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.markVerdicts)

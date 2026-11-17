@@ -33,10 +33,12 @@ void main() {
       // The platform owner also onboards schools and sets platform pricing;
       // school leaders don't.
       expect(labels(AppRole.superAdmin),
-          ['Schools', 'Plans & Pricing', 'Usage', ...labels(AppRole.schoolAdmin)]);
+          ['Schools', 'Plans & Pricing', 'Usage', 'SMS Credits',
+            ...labels(AppRole.schoolAdmin)]);
       expect(labels(AppRole.schoolAdmin), isNot(contains('Schools')));
       expect(labels(AppRole.schoolAdmin), isNot(contains('Plans & Pricing')));
       expect(labels(AppRole.schoolAdmin), isNot(contains('Usage')));
+      expect(labels(AppRole.schoolAdmin), isNot(contains('SMS Credits')));
       expect(labels(AppRole.schoolAdmin), labels(AppRole.headteacher));
       expect(labels(AppRole.schoolAdmin), containsAll(<String>[
         'Students',
@@ -65,6 +67,8 @@ void main() {
         'Scoring Profiles',
         'Teacher Reports',
         'Activity Feed',
+        'Bulk Assessments',
+        'Notification Settings',
       ]));
       // Admin-only surfaces that no lower role may reach.
       expect(labels(AppRole.schoolAdmin), containsAll(<String>[
@@ -87,6 +91,7 @@ void main() {
         'My Students',
         'Take Attendance',
         'Assessments',
+        'Bulk Assessments',
         'Question Bank',
         'AI Question Generator',
         'Mark Work',
@@ -102,6 +107,7 @@ void main() {
         'Class Analysis',
         'Student Analysis',
         'Assessment Reports',
+        'Notification Settings',
       ]));
       expect(teacher, isNot(contains('Audit Log')));
       expect(teacher, isNot(contains('Scoring Profiles')));
@@ -118,7 +124,7 @@ void main() {
       final parent = labels(AppRole.parent);
       expect(parent, ['Arrival / Departure', 'Results & Reports',
         'Attendance', 'Link a Child', 'Teacher Feedback', 'Announcements',
-        'My Fees']);
+        'My Fees', 'Notification Settings']);
       expect(parent, isNot(contains('Audit Log')));
       expect(parent, isNot(contains('Question Bank')));
       expect(parent, isNot(contains('Assignments')));
@@ -130,7 +136,7 @@ void main() {
       expect(student, ['My Profile', 'My Results', 'Announcements',
         'Academic Calendar', 'Assignments', 'Study Hub',
         if (kBecePrepEnabled) 'BECE / WASSCE',
-        'My Fees', 'My ID']);
+        'My Fees', 'My ID', 'Notification Settings']);
       expect(student, isNot(contains('Audit Log')));
       expect(student, isNot(contains('Question Bank')));
       expect(student, isNot(contains('Fees & Payments')));
@@ -143,7 +149,7 @@ void main() {
         'Attendance', 'Check-in', 'Safety Gate', 'Assessments',
         'Question Bank', 'Announcements', 'Transcripts', 'Remarks Bank',
         'CSV Report Cards', 'Class Analysis', 'Student Analysis',
-        'Assessment Reports', 'Activity Feed',
+        'Assessment Reports', 'Activity Feed', 'Notification Settings',
       ]));
       expect(staff, isNot(contains('Mark Work')));
       expect(staff, isNot(contains('Audit Log')));
@@ -156,9 +162,17 @@ void main() {
       expect(labels(AppRole.educationAuthority), labels(AppRole.staff));
     });
 
+    test('SMS credits are platform-owner only', () {
+      expect(labels(AppRole.superAdmin), contains('SMS Credits'));
+      for (final role in AppRole.values) {
+        if (role == AppRole.superAdmin) continue;
+        expect(labels(role), isNot(contains('SMS Credits')), reason: role.name);
+      }
+    });
+
     test('content editor sees curriculum surfaces only', () {
       final editor = labels(AppRole.contentEditor);
-      expect(editor, ['Question Bank', 'Resources']);
+      expect(editor, ['Question Bank', 'Resources', 'Notification Settings']);
       expect(editor, isNot(contains('Students')));
       expect(editor, isNot(contains('Staff & Teachers')));
       expect(editor, isNot(contains('Audit Log')));
@@ -174,6 +188,7 @@ void main() {
         'Fee Types & Structures',
         'Bulk Invoices',
         'Fee Analytics',
+        'Notification Settings',
       ]);
       for (final academic in <String>[
         'Students',

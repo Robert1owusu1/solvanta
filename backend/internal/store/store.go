@@ -117,6 +117,9 @@ type Store interface {
 	Assessments() []domain.Assessment
 	AssessmentByID(id string) (domain.Assessment, bool)
 	SaveAssessment(a domain.Assessment) error
+	// SaveAssessmentWithMarks writes a new assessment and its marks as one
+	// unit: either every row lands or none does (parity Phase 5 bulk create).
+	SaveAssessmentWithMarks(a domain.Assessment, subs []domain.Submission) error
 
 	// Submissions (doc §26)
 	Submissions() []domain.Submission
@@ -248,6 +251,20 @@ type Store interface {
 	SaveScoringProfileLink(l domain.ScoringProfileLink) error
 	DeleteScoringProfileLink(id string) error
 
+	// Notifications & platform (parity Phase 5). Push subscriptions and
+	// preferences are per-user and outlive a device reinstall; the SMS credit
+	// ledger is append-only so its balance is always SUM(delta).
+	PushSubscriptions(ownerID string) []domain.PushSubscription
+	PushSubscriptionByID(ownerID, id string) (domain.PushSubscription, bool)
+	SavePushSubscription(s domain.PushSubscription) error
+	DeletePushSubscription(ownerID, id string) error
+	NotificationPreferences(userID string) (domain.NotificationPreferences, bool)
+	SaveNotificationPreferences(p domain.NotificationPreferences) error
+	SMSCreditEntries() []domain.SMSCreditEntry
+	// AddSMSCreditEntry appends one ledger row. An id already present is a
+	// no-op, so replaying a send's debit cannot charge twice.
+	AddSMSCreditEntry(e domain.SMSCreditEntry) error
+
 	Invoices() []domain.Invoice
 	InvoiceByID(id string) (domain.Invoice, bool)
 	SaveInvoice(inv domain.Invoice) error
@@ -312,6 +329,9 @@ type Memory struct {
 	cardRemarks       []domain.ReportCardRemark
 	scoringProfiles   []domain.ScoringProfile
 	scoringLinks      []domain.ScoringProfileLink
+	pushSubs          []domain.PushSubscription
+	notifPrefs        map[string]domain.NotificationPreferences
+	smsCredits        []domain.SMSCreditEntry
 	audit             []domain.AuditEntry
 	refreshTokens     map[string]refreshRecord
 	notifReads        map[string]map[string]bool // userID → notification ids
@@ -935,6 +955,31 @@ func (m *Memory) SaveAssessment(a domain.Assessment) error {
 	defer m.mu.Unlock()
 	m.assessments = upsert(m.assessments, a.ID, a)
 
+	return nil
+}
+
+// SaveAssessmentWithMarks applies exactly the writes a successful bulk row
+// needs, under one lock: the assessment plus one submission per pupil. A
+// failure to apply any row leaves the store untouched, matching the Postgres
+// transaction the same call opens.
+func (m *Memory) SaveAssessmentWithMarks(a domain.Assessment, subs []domain.Submission) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	assessments := upsert(m.assessments, a.ID, a)
+	submissions := m.submissions
+	for _, s := range subs {
+		if s.MarkingSchemeID == "" {
+			for _, prev := range submissions {
+				if prev.AssessmentID == s.AssessmentID && prev.StudentID == s.StudentID {
+					s.MarkingSchemeID, s.MarkingSchemeVersion = prev.MarkingSchemeID, prev.MarkingSchemeVersion
+				}
+			}
+		}
+		submissions = removeMatch(submissions, s.AssessmentID, s.StudentID)
+		submissions = append(submissions, s)
+	}
+	m.assessments = assessments
+	m.submissions = submissions
 	return nil
 }
 
@@ -1601,6 +1646,116 @@ func (m *Memory) DeleteScoringProfileLink(id string) error {
 		}
 	}
 	m.scoringLinks = kept
+	return nil
+}
+
+// --- Notifications & platform (Phase 5) ---
+
+// PushSubscriptions returns one account's registered web-push endpoints,
+// newest first. Another account's rows are never included.
+func (m *Memory) PushSubscriptions(ownerID string) []domain.PushSubscription {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.PushSubscription, 0, len(m.pushSubs))
+	for _, s := range m.pushSubs {
+		if s.OwnerID == ownerID {
+			out = append(out, s)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].UpdatedAt != out[j].UpdatedAt {
+			return out[i].UpdatedAt > out[j].UpdatedAt
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (m *Memory) PushSubscriptionByID(ownerID, id string) (domain.PushSubscription, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, s := range m.pushSubs {
+		if s.ID == id && s.OwnerID == ownerID {
+			return s, true
+		}
+	}
+	return domain.PushSubscription{}, false
+}
+
+func (m *Memory) SavePushSubscription(s domain.PushSubscription) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pushSubs = upsert(m.pushSubs, s.ID, s)
+	return nil
+}
+
+// DeletePushSubscription removes one of the caller's own endpoints. A row
+// belonging to another account is left untouched.
+func (m *Memory) DeletePushSubscription(ownerID, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := make([]domain.PushSubscription, 0, len(m.pushSubs))
+	for _, s := range m.pushSubs {
+		if s.OwnerID == ownerID && s.ID == id {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	m.pushSubs = kept
+	return nil
+}
+
+func (m *Memory) NotificationPreferences(userID string) (domain.NotificationPreferences, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p, ok := m.notifPrefs[userID]
+	return p, ok
+}
+
+func (m *Memory) SaveNotificationPreferences(p domain.NotificationPreferences) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.notifPrefs == nil {
+		m.notifPrefs = map[string]domain.NotificationPreferences{}
+	}
+	// Copy the kind map: the caller keeps its own reference and must not be
+	// able to mutate what the store later hands back.
+	if p.Kinds != nil {
+		kinds := make(map[string]bool, len(p.Kinds))
+		for k, v := range p.Kinds {
+			kinds[k] = v
+		}
+		p.Kinds = kinds
+	}
+	m.notifPrefs[p.UserID] = p
+	return nil
+}
+
+// SMSCreditEntries returns the ledger oldest first, so a running balance can
+// be accumulated in one pass.
+func (m *Memory) SMSCreditEntries() []domain.SMSCreditEntry {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.SMSCreditEntry, len(m.smsCredits))
+	copy(out, m.smsCredits)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].At != out[j].At {
+			return out[i].At < out[j].At
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (m *Memory) AddSMSCreditEntry(e domain.SMSCreditEntry) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.smsCredits {
+		if existing.ID == e.ID {
+			return nil // idempotent: the debit is already recorded
+		}
+	}
+	m.smsCredits = append(m.smsCredits, e)
 	return nil
 }
 

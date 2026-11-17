@@ -1356,6 +1356,153 @@ func (p *Postgres) DeleteScoringProfileLink(id string) error {
 	return nil
 }
 
+// --- Notifications & platform (Phase 5) ---
+
+func (p *Postgres) PushSubscriptions(ownerID string) []domain.PushSubscription {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, owner_id, endpoint, p256dh, auth, user_agent, platform,
+		       created_at::text, updated_at::text
+		FROM push_subscriptions WHERE owner_id = $1
+		ORDER BY updated_at DESC, id`, ownerID)
+	if err != nil {
+		p.errLog("PushSubscriptions", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.PushSubscription
+	for rows.Next() {
+		var s domain.PushSubscription
+		if err := rows.Scan(&s.ID, &s.OwnerID, &s.Endpoint, &s.P256DH, &s.Auth,
+			&s.UserAgent, &s.Platform, &s.CreatedAt, &s.UpdatedAt); err != nil {
+			p.errLog("PushSubscriptions scan", err)
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (p *Postgres) PushSubscriptionByID(ownerID, id string) (domain.PushSubscription, bool) {
+	var s domain.PushSubscription
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, owner_id, endpoint, p256dh, auth, user_agent, platform,
+		       created_at::text, updated_at::text
+		FROM push_subscriptions WHERE owner_id = $1 AND id = $2`, ownerID, id).
+		Scan(&s.ID, &s.OwnerID, &s.Endpoint, &s.P256DH, &s.Auth, &s.UserAgent,
+			&s.Platform, &s.CreatedAt, &s.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("PushSubscriptionByID", err)
+		}
+		return domain.PushSubscription{}, false
+	}
+	return s, true
+}
+
+func (p *Postgres) SavePushSubscription(s domain.PushSubscription) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO push_subscriptions (id, owner_id, endpoint, p256dh, auth,
+		                                user_agent, platform)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (id) DO UPDATE SET
+			owner_id = EXCLUDED.owner_id, endpoint = EXCLUDED.endpoint,
+			p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth,
+			user_agent = EXCLUDED.user_agent, platform = EXCLUDED.platform,
+			updated_at = now()`,
+		s.ID, s.OwnerID, s.Endpoint, s.P256DH, s.Auth, s.UserAgent,
+		firstNonEmpty(s.Platform, "web"))
+	if err != nil {
+		p.errLog("SavePushSubscription", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeletePushSubscription(ownerID, id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM push_subscriptions WHERE owner_id = $1 AND id = $2`,
+		ownerID, id); err != nil {
+		p.errLog("DeletePushSubscription", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) NotificationPreferences(userID string) (domain.NotificationPreferences, bool) {
+	var prefs domain.NotificationPreferences
+	var kinds string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT user_id, in_app, push, email, sms, kinds::text, updated_at::text
+		FROM notification_preferences WHERE user_id = $1`, userID).
+		Scan(&prefs.UserID, &prefs.InApp, &prefs.Push, &prefs.Email, &prefs.SMS,
+			&kinds, &prefs.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("NotificationPreferences", err)
+		}
+		return domain.NotificationPreferences{}, false
+	}
+	_ = json.Unmarshal([]byte(kinds), &prefs.Kinds)
+	return prefs, true
+}
+
+func (p *Postgres) SaveNotificationPreferences(prefs domain.NotificationPreferences) error {
+	kinds, err := json.Marshal(prefs.Kinds)
+	if err != nil {
+		return err
+	}
+	if len(prefs.Kinds) == 0 {
+		kinds = []byte("{}")
+	}
+	_, err = p.db.ExecContext(contextTODO(), `
+		INSERT INTO notification_preferences (user_id, in_app, push, email, sms, kinds)
+		VALUES ($1,$2,$3,$4,$5,$6::jsonb)
+		ON CONFLICT (user_id) DO UPDATE SET
+			in_app = EXCLUDED.in_app, push = EXCLUDED.push,
+			email = EXCLUDED.email, sms = EXCLUDED.sms,
+			kinds = EXCLUDED.kinds, updated_at = now()`,
+		prefs.UserID, prefs.InApp, prefs.Push, prefs.Email, prefs.SMS, string(kinds))
+	if err != nil {
+		p.errLog("SaveNotificationPreferences", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) SMSCreditEntries() []domain.SMSCreditEntry {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, delta, reason, actor, ref, at
+		FROM sms_credit_entries ORDER BY at, id`)
+	if err != nil {
+		p.errLog("SMSCreditEntries", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.SMSCreditEntry
+	for rows.Next() {
+		var e domain.SMSCreditEntry
+		if err := rows.Scan(&e.ID, &e.Delta, &e.Reason, &e.Actor, &e.Ref, &e.At); err != nil {
+			p.errLog("SMSCreditEntries scan", err)
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func (p *Postgres) AddSMSCreditEntry(e domain.SMSCreditEntry) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO sms_credit_entries (id, delta, reason, actor, ref, at)
+		VALUES ($1,$2,$3,$4,$5,$6)
+		ON CONFLICT (id) DO NOTHING`,
+		e.ID, e.Delta, e.Reason, e.Actor, e.Ref, e.At)
+	if err != nil {
+		p.errLog("AddSMSCreditEntry", err)
+		return err
+	}
+	return nil
+}
+
 const assignmentColumns = `id, user_id, class_id, subject_id, COALESCE(academic_year_id,''),
 	COALESCE(term,''), COALESCE(is_main_teacher,FALSE)`
 
@@ -2320,6 +2467,53 @@ func (p *Postgres) SaveAssessment(a domain.Assessment) error {
 		return err
 	}
 
+	return nil
+}
+
+// SaveAssessmentWithMarks writes a new assessment and its marks in one
+// transaction. Bulk creation reports per row, and this is what makes "one
+// transaction per row" true on Postgres: a failure writing any mark rolls the
+// assessment back too, so a row is all-or-nothing.
+func (p *Postgres) SaveAssessmentWithMarks(a domain.Assessment, subs []domain.Submission) error {
+	tx, err := p.db.BeginTx(contextTODO(), nil)
+	if err != nil {
+		p.errLog("SaveAssessmentWithMarks begin", err)
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(contextTODO(), `
+		INSERT INTO assessments (id, title, type, subject_id, class_id, date, created_by, max_score)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		a.ID, a.Title, a.Type, a.SubjectID, a.ClassID, a.Date, nullStr(a.CreatedBy), nullFloat(a.MaxScore)); err != nil {
+		p.errLog("SaveAssessmentWithMarks assessment", err)
+		return err
+	}
+	for i, q := range a.Questions {
+		if _, err := tx.ExecContext(contextTODO(),
+			`INSERT INTO assessment_questions (assessment_id, question_id, position)
+			 VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, a.ID, q.ID, i); err != nil {
+			p.errLog("SaveAssessmentWithMarks question link", err)
+			return err
+		}
+	}
+	for _, s := range subs {
+		if _, err := tx.ExecContext(contextTODO(), `
+			INSERT INTO submissions (id, assessment_id, student_id, class_id, date, answers, teacher_marks, earned, status,
+				marking_scheme_id, marking_scheme_version, source, remark, absent)
+			VALUES ($1,$2,$3,$4,$5,COALESCE($6::jsonb,'{}'::jsonb),COALESCE($7::jsonb,'{}'::jsonb),$8,'auto_marked',
+				NULLIF($9,''), NULLIF($10,0), NULLIF($11,''), NULLIF($12,''), $13)`,
+			s.ID, s.AssessmentID, s.StudentID, s.ClassID, s.Date,
+			toJSON(s.Answers), toJSON(s.TeacherMarks), s.Earned,
+			s.MarkingSchemeID, s.MarkingSchemeVersion, s.Source, s.Remark, s.Absent); err != nil {
+			p.errLog("SaveAssessmentWithMarks submission", err)
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		p.errLog("SaveAssessmentWithMarks commit", err)
+		return err
+	}
 	return nil
 }
 

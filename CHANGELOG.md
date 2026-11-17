@@ -8,6 +8,34 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Notifications & platform (EduMetrics parity, Phase 5). Notification
+  preferences are now per account and server-stored
+  (`GET/PUT /api/notifications/preferences`): four channel switches — in-app,
+  push, email, SMS — plus optional per-kind overrides, defaulting to on so an
+  existing account sees no change until it opts out. The fan-out honours them:
+  a disabled channel is skipped for the in-app row, the device push and the
+  guardian text alike, while a school-wide broadcast (addressed to no single
+  account) still reaches its readers. Web push is real VAPID delivery
+  (`/api/notifications/push/{vapid-key,status,subscribe,unsubscribe}`): the
+  server signs an ES256 JWT, encrypts the payload with RFC 8291 aes128gcm and
+  stores one endpoint per browser per account, never echoing the
+  capability URL back; keys come from `VAPID_PRIVATE_KEY`/`VAPID_SUBJECT` and
+  the feature stays off, not broken, when unset. Bulk assessment creation
+  (`POST /api/assessments/bulk-create-with-marks`) validates every row first
+  and writes each paper with its marks as one all-or-nothing transaction,
+  returning a per-row report (200 when anything landed, 422 when nothing did).
+  Draft papers can be shared through a signed, expiring, read-only link
+  (`POST /api/assessments/:id/draft-link`,
+  `GET /api/public/assessments/drafts/preview`) whose public response always
+  redacts the answer key and every pupil field. The platform's SMS credit
+  ledger (`GET/PUT /api/platform/sms/credits`, `GET /api/platform/sms/activity`,
+  super-admin only) is append-only: balance is `SUM(delta)`, every accepted
+  send debits exactly one credit keyed by its SMS log id, so a retry cannot
+  charge twice, while failed or unconfigured sends cost nothing. Schema in
+  `021_notifications_platform.sql`; four new screens are registered in the
+  dashboard, notification settings for every role and SMS credits for the
+  platform owner, and both RBAC matrices cover every new route.
+
 - Analytics (EduMetrics parity, Phase 4). A scoring-profile catalogue
   (`/api/scoring-profiles`, leaders write, academic roles read) defines named
   final-score compositions from weighted components — continuous assessment,

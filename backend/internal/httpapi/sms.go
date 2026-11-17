@@ -136,6 +136,16 @@ func (s *Server) textFamily(c *gin.Context, studentID, purpose, text string) int
 	n := 0
 	from := settingsOf(st).SenderID
 	for _, to := range familyNumbers(st, student) {
+		// A linked parent's own number follows their per-account SMS setting;
+		// a guardian number with no account has no preference to honour and is
+		// governed by the school's switch alone.
+		if student.ParentUserID != "" {
+			if parent, ok := st.UserByID(student.ParentUserID); ok &&
+				sms.GhanaNumber(parent.Phone) == to &&
+				!s.preferencesFor(c, parent.ID).Allows(purpose, domain.ChannelSMS) {
+				continue
+			}
+		}
 		s.dispatchSMS(smsJob{st: st, from: from, studentID: studentID, purpose: purpose, to: to, text: text})
 		n++
 	}
@@ -185,6 +195,13 @@ func (s *Server) record(j smsJob, status, errText string) {
 		Kind: recordSMSLog, ID: e.ID, StudentID: e.StudentID, UpdatedAt: e.At, Data: data,
 	}); err != nil {
 		log.Printf("sms: could not log %s: %v", e.ID, err)
+		return
+	}
+	// Only a text the provider accepted costs a credit; "logged" means no
+	// provider was configured, and "failed" was never sent. The debit is keyed
+	// off the log row id, so it reconciles with the log and cannot double-charge.
+	if status == "sent" {
+		s.chargeSMSCredit(j.st, e.ID, e.At)
 	}
 }
 

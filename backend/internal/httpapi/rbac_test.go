@@ -428,6 +428,69 @@ func TestRoleEndpointMatrix(t *testing.T) {
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
 			denied:  []string{"staff", "parent", "student", "contentEditor", "accountant"},
 		},
+
+		// Notifications & platform parity (Phase 5). Preferences and web push
+		// are per-account: every signed-in role may manage its own. These run
+		// before the "account bans" case below, which suspends the teacher.
+		{
+			name: "notification preferences are self-service", method: "GET",
+			path: "/api/notifications/preferences", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+			denied:  nil,
+		},
+		{
+			name: "notification preferences can be changed by their owner", method: "PUT",
+			path:    "/api/notifications/preferences",
+			body:    `{"sms":false}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+			denied:  nil,
+		},
+		{
+			name: "web push status is self-service", method: "GET",
+			path: "/api/notifications/push/status", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+			denied:  nil,
+		},
+		{
+			name: "vapid key is readable by any signed-in account", method: "GET",
+			path: "/api/notifications/push/vapid-key", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+			denied:  nil,
+		},
+		{
+			name: "bulk assessment creation is for assessment writers", method: "POST",
+			path: "/api/assessments/bulk-create-with-marks",
+			body: `{"rows":[{"assessment":{"title":"Bulk RBAC","type":"quiz",` +
+				`"subjectId":"MATH","classId":"JHS2A","maxScore":10},"scores":[]}]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "draft preview links are minted by assessment writers", method: "POST",
+			path: "/api/assessments/ASSMT-MAT-HALF/draft-link", body: `{}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "sms credits are platform-owner only", method: "GET",
+			path: "/api/platform/sms/credits", body: ``,
+			allowed: []string{"superAdmin"},
+			denied:  []string{"schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "sms credits can only be changed by the platform owner", method: "PUT",
+			path:    "/api/platform/sms/credits",
+			body:    `{"topUp":100}`,
+			allowed: []string{"superAdmin"},
+			denied:  []string{"schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "sms activity is platform-owner only", method: "GET",
+			path: "/api/platform/sms/activity", body: ``,
+			allowed: []string{"superAdmin"},
+			denied:  []string{"schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+		},
+
 		{
 			name: "account bans are leaders only", method: "POST",
 			path: "/api/user/USR-TCH-001/ban", body: `{"reason":"matrix"}`,

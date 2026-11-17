@@ -13,10 +13,12 @@ import '../admin/school_structure_screen.dart';
 import '../admin/usage_screen.dart';
 import '../admin/school_admin_screen.dart';
 import '../admin/schools_screen.dart';
+import '../admin/sms_credits_screen.dart';
 import '../admin/sms_screen.dart';
 import '../admin/staff_allocations_screen.dart';
 import '../admin/staff_screen.dart';
 import '../assessment/assessments_screen.dart';
+import '../assessment/bulk_assessments_screen.dart';
 import '../assessment/question_bank_screen.dart';
 import '../assignments/assignments_screen.dart';
 import '../attendance/attendance_correction_screen.dart';
@@ -40,6 +42,7 @@ import '../fees/fee_types_screen.dart';
 import '../fees/bulk_invoices_screen.dart';
 import '../interventions/interventions_screen.dart';
 import '../marking/marking_dashboard_screen.dart';
+import '../notifications/notification_settings_screen.dart';
 import '../ocr/ocr_review_screen.dart';
 import '../prep/prep_screen.dart';
 import '../prep/study_hub_screen.dart';
@@ -108,6 +111,9 @@ final _adminModules = [
   Module(Icons.quiz, 'Assessments', NavSection.teaching,
       subtitle: 'Create, blueprint & capture results',
       builder: (_) => const AssessmentsScreen()),
+  Module(Icons.playlist_add_check_circle, 'Bulk Assessments', NavSection.teaching,
+      subtitle: 'Several papers with their marks, one upload',
+      builder: (_) => const BulkAssessmentsScreen()),
   Module(Icons.shelves, 'Question Bank', NavSection.teaching,
       subtitle: 'Tagged questions & marking schemes',
       builder: (_) => const QuestionBankScreen()),
@@ -201,6 +207,10 @@ final _adminModules = [
   Module(Icons.dynamic_feed, 'Activity Feed', NavSection.records,
       subtitle: 'Who changed what, across the school',
       builder: (_) => const ActivityFeedScreen()),
+  Module(Icons.notifications_active_outlined, 'Notification Settings',
+      NavSection.comms,
+      subtitle: 'Channels & push devices for your account',
+      builder: (_) => const NotificationSettingsScreen()),
 ];
 
 /// The platform owner: onboarding schools, then any school's management.
@@ -214,6 +224,9 @@ final _superAdminModules = [
   Module(Icons.insights_outlined, 'Usage', NavSection.records,
       subtitle: 'Per-tenant activity vs. cost',
       builder: (_) => const UsageScreen()),
+  Module(Icons.sms_outlined, 'SMS Credits', NavSection.records,
+      subtitle: 'Platform balance & per-text ledger',
+      builder: (_) => const SmsCreditsScreen()),
   ..._adminModules,
 ];
 
@@ -236,6 +249,9 @@ final _teacherModules = [
   Module(Icons.assignment, 'Assessments', NavSection.teaching,
       subtitle: 'Create, blueprint & capture results',
       builder: (_) => const AssessmentsScreen()),
+  Module(Icons.playlist_add_check_circle, 'Bulk Assessments', NavSection.teaching,
+      subtitle: 'Several papers with their marks, one upload',
+      builder: (_) => const BulkAssessmentsScreen()),
   Module(Icons.shelves, 'Question Bank', NavSection.teaching,
       subtitle: 'Tagged, curriculum-aligned questions',
       builder: (_) => const QuestionBankScreen()),
@@ -299,6 +315,10 @@ final _teacherModules = [
   Module(Icons.analytics_outlined, 'Assessment Reports', NavSection.marking,
       subtitle: 'Frequency, progress & release results',
       builder: (_) => const AssessmentReportsScreen()),
+  Module(Icons.notifications_active_outlined, 'Notification Settings',
+      NavSection.comms,
+      subtitle: 'Channels & push devices for your account',
+      builder: (_) => const NotificationSettingsScreen()),
 ];
 
 final _parentModules = [
@@ -323,6 +343,10 @@ final _parentModules = [
   Module(Icons.receipt_long, FeesModule.portalLabel, NavSection.finance,
       subtitle: 'Balances, charges & receipts',
       builder: FeesModule.parentBuilder),
+  Module(Icons.notifications_active_outlined, 'Notification Settings',
+      NavSection.comms,
+      subtitle: 'Channels & push devices for your account',
+      builder: (_) => const NotificationSettingsScreen()),
 ];
 
 /// BECE / WASSCE prep: on the school's own grading for the student's class.
@@ -358,6 +382,10 @@ final _studentModules = [
   Module(Icons.qr_code, 'My ID', NavSection.people,
       subtitle: 'Digital student ID card',
       builder: StudentQr.qrBuilder),
+  Module(Icons.notifications_active_outlined, 'Notification Settings',
+      NavSection.comms,
+      subtitle: 'Channels & push devices for your account',
+      builder: (_) => const NotificationSettingsScreen()),
 ];
 
 final _staffModules = [
@@ -403,6 +431,10 @@ final _staffModules = [
   Module(Icons.dynamic_feed, 'Activity Feed', NavSection.records,
       subtitle: 'Who changed what, across the school',
       builder: (_) => const ActivityFeedScreen()),
+  Module(Icons.notifications_active_outlined, 'Notification Settings',
+      NavSection.comms,
+      subtitle: 'Channels & push devices for your account',
+      builder: (_) => const NotificationSettingsScreen()),
 ];
 
 class AdminDashboard extends StatelessWidget {
@@ -489,6 +521,10 @@ final _contentEditorModules = [
   Module(Icons.library_books, 'Resources', NavSection.teaching,
       subtitle: 'Video, worksheet & PDF library',
       builder: (_) => const ResourcesScreen()),
+  Module(Icons.notifications_active_outlined, 'Notification Settings',
+      NavSection.comms,
+      subtitle: 'Channels & push devices for your account',
+      builder: (_) => const NotificationSettingsScreen()),
 ];
 
 class ContentEditorDashboard extends StatelessWidget {
@@ -521,6 +557,10 @@ final _accountantModules = [
   Module(Icons.query_stats, 'Fee Analytics', NavSection.finance,
       subtitle: 'Collected, outstanding & payment trends',
       builder: (_) => const FeeAnalyticsScreen()),
+  Module(Icons.notifications_active_outlined, 'Notification Settings',
+      NavSection.comms,
+      subtitle: 'Channels & push devices for your account',
+      builder: (_) => const NotificationSettingsScreen()),
 ];
 
 class AccountantDashboard extends StatelessWidget {
