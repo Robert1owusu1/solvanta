@@ -22,6 +22,8 @@ import '../assessment/bulk_assessments_screen.dart';
 import '../assessment/question_bank_screen.dart';
 import '../assignments/assignments_screen.dart';
 import '../attendance/attendance_correction_screen.dart';
+import '../canteen/canteen_analytics_screen.dart';
+import '../canteen/canteen_screen.dart';
 import '../attendance/attendance_screen.dart';
 import '../attendance/student_check_in_screen.dart';
 import '../analytics/activity_feed_screen.dart';
@@ -207,6 +209,12 @@ final _adminModules = [
   Module(Icons.dynamic_feed, 'Activity Feed', NavSection.records,
       subtitle: 'Who changed what, across the school',
       builder: (_) => const ActivityFeedScreen()),
+  Module(Icons.lunch_dining, 'Canteen', NavSection.finance,
+      subtitle: 'Purses, top-ups & term fees',
+      builder: (_) => const CanteenScreen()),
+  Module(Icons.pie_chart_outline, 'Canteen Analytics', NavSection.finance,
+      subtitle: 'Collected, owing & payment mix',
+      builder: (_) => const CanteenAnalyticsScreen()),
   Module(Icons.notifications_active_outlined, 'Notification Settings',
       NavSection.comms,
       subtitle: 'Channels & push devices for your account',
@@ -343,6 +351,9 @@ final _parentModules = [
   Module(Icons.receipt_long, FeesModule.portalLabel, NavSection.finance,
       subtitle: 'Balances, charges & receipts',
       builder: FeesModule.parentBuilder),
+  Module(Icons.lunch_dining, 'Canteen', NavSection.finance,
+      subtitle: "My children's purses & top-ups",
+      builder: (_) => const CanteenScreen()),
   Module(Icons.notifications_active_outlined, 'Notification Settings',
       NavSection.comms,
       subtitle: 'Channels & push devices for your account',
@@ -379,6 +390,9 @@ final _studentModules = [
   Module(Icons.account_balance_wallet, 'My Fees', NavSection.finance,
       subtitle: 'Charges, balances & receipts',
       builder: FeesModule.studentBuilder),
+  Module(Icons.lunch_dining, 'Canteen', NavSection.finance,
+      subtitle: 'My purse & lunch money',
+      builder: (_) => const CanteenScreen()),
   Module(Icons.qr_code, 'My ID', NavSection.people,
       subtitle: 'Digital student ID card',
       builder: StudentQr.qrBuilder),
@@ -416,6 +430,9 @@ final _staffModules = [
   Module(Icons.upload_file, 'CSV Report Cards', NavSection.records,
       subtitle: 'Turn a marks sheet into PDFs',
       builder: (_) => const IndependentReportScreen()),
+  Module(Icons.lunch_dining, 'Canteen', NavSection.finance,
+      subtitle: 'Purses, top-ups & purchases',
+      builder: (_) => const CanteenScreen()),
   Module(Icons.campaign, 'Announcements', NavSection.comms,
       subtitle: 'School, class & emergency notices',
       builder: (_) => const AnnouncementsScreen()),
@@ -557,6 +574,12 @@ final _accountantModules = [
   Module(Icons.query_stats, 'Fee Analytics', NavSection.finance,
       subtitle: 'Collected, outstanding & payment trends',
       builder: (_) => const FeeAnalyticsScreen()),
+  Module(Icons.lunch_dining, 'Canteen', NavSection.finance,
+      subtitle: 'Purses, top-ups & term fees',
+      builder: (_) => const CanteenScreen()),
+  Module(Icons.pie_chart_outline, 'Canteen Analytics', NavSection.finance,
+      subtitle: 'Collected, owing & payment mix',
+      builder: (_) => const CanteenAnalyticsScreen()),
   Module(Icons.notifications_active_outlined, 'Notification Settings',
       NavSection.comms,
       subtitle: 'Channels & push devices for your account',
@@ -618,6 +641,8 @@ const _moduleFeature = <String, String>{
   'Fee Types & Structures': Feature.fees,
   'Bulk Invoices': Feature.fees,
   'Fee Analytics': Feature.fees,
+  'Canteen': Feature.fees,
+  'Canteen Analytics': Feature.fees,
   // Phase 4 analytics read school-wide server projections, so an independent
   // workspace (a single teacher on a device) cannot use them.
   'Class Analysis': Feature.analyticsSchool,

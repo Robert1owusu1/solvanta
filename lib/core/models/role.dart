@@ -141,6 +141,14 @@ enum AppRole {
   /// and support staff may take money at the office).
   bool get canRecordPayments => isFinanceStaff;
 
+  /// Open a class's canteen purses, set term fees and read the arrears view
+  /// (backend `canteenManagers`: leaders + bursar).
+  bool get canManageCanteen => isFinanceManager;
+
+  /// Move canteen money — a top-up at the desk or a purchase (backend
+  /// `canteenWriters`: leaders, bursar and support staff; not teachers).
+  bool get canWriteCanteen => isFinanceManager || this == AppRole.staff;
+
   // ---- Records, report cards & transcripts (Phase 3) ----
 
   /// Read transcripts and published report cards: leaders, teachers and

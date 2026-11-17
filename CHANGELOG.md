@@ -8,6 +8,28 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Canteen (EduMetrics parity, Phase 6a). Every pupil gets one prepaid purse
+  per term (`/api/canteen/accounts`, idempotent per pupil + term) and an
+  append-only ledger (`/api/canteen/transactions`): a term fee is posted once
+  as a debit, top-ups and refunds credit, purchases and adjustments debit, and
+  the balance is always `SUM(signed amount)` — never a stored figure a second
+  write could disagree with. A class can be opened in one step
+  (`POST /api/canteen/accounts/initialize`) with its term fee
+  (`/api/canteen/term-fees`, one row per class + term), a top-up or purchase
+  replayed with the client's id is the same row rather than the family's money
+  twice, and bulk posting reports each row separately so one unknown purse
+  cannot lose a good one. Reads follow the fee per-pupil scope (staff see all,
+  a family sees its own and gets 403 for another purse); moving money also
+  admits support staff at the canteen desk, while term fees, initialisation
+  and the school-wide arrears view stay with leaders and the bursar. Thirteen
+  read-only projections (`/api/canteen-analytics/*`) cover the overview,
+  class and payment-method mix, owing pupils by group/report/summary, top
+  funded pupils, daily trends, term summaries, one pupil's term report, a
+  batch report and status counts — all from the same ledger. Purse and
+  transaction exports are CSV. Schema in `022_canteen.sql`; the register,
+  purse ledger and analytics screens are registered for every role the server
+  admits, and both RBAC matrices cover the new routes.
+
 - Notifications & platform (EduMetrics parity, Phase 5). Notification
   preferences are now per account and server-stored
   (`GET/PUT /api/notifications/preferences`): four channel switches — in-app,

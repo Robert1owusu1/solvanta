@@ -217,6 +217,25 @@ type Store interface {
 	SaveFeeStructure(f domain.FeeStructure) error
 	DeleteFeeStructure(id string) error
 
+	// Canteen (parity Phase 6a): one prepaid purse per pupil per term and its
+	// append-only ledger. The store persists movements, never a balance — the
+	// handler derives it with domain.SummariseCanteen, so a replay can only
+	// ever add one ledger row and no two readers can disagree.
+	CanteenAccounts() []domain.CanteenAccount
+	CanteenAccountByID(id string) (domain.CanteenAccount, bool)
+	CanteenAccountFor(studentID, term string) (domain.CanteenAccount, bool)
+	SaveCanteenAccount(a domain.CanteenAccount) error
+
+	CanteenTransactions() []domain.CanteenTransaction
+	CanteenTransactionsForAccount(accountID string) []domain.CanteenTransaction
+	SaveCanteenTransaction(t domain.CanteenTransaction) error
+
+	CanteenTermFees() []domain.CanteenTermFee
+	CanteenTermFeeByID(id string) (domain.CanteenTermFee, bool)
+	CanteenTermFeeFor(classID, term string) (domain.CanteenTermFee, bool)
+	SaveCanteenTermFee(f domain.CanteenTermFee) error
+	DeleteCanteenTermFee(id string) error
+
 	// Records, report cards & transcripts (parity Phase 3). Official documents
 	// and shared configuration: transcripts (revocable, never edited),
 	// transcript batches, published report-card versions, server-managed
@@ -320,6 +339,9 @@ type Memory struct {
 	assignments       []domain.Assignment
 	feeTypes          []domain.FeeType
 	feeStructures     []domain.FeeStructure
+	canteenAccounts   []domain.CanteenAccount
+	canteenTxns       []domain.CanteenTransaction
+	canteenTermFees   []domain.CanteenTermFee
 	invoices          []domain.Invoice
 	payments          []domain.Payment
 	transcripts       []domain.Transcript
@@ -1374,6 +1396,132 @@ func (m *Memory) DeleteFeeStructure(id string) error {
 		}
 	}
 	m.feeStructures = kept
+	return nil
+}
+
+// --- Canteen (parity Phase 6a) --------------------------------------------
+
+func (m *Memory) CanteenAccounts() []domain.CanteenAccount {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.canteenAccounts)
+}
+
+func (m *Memory) CanteenAccountByID(id string) (domain.CanteenAccount, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, a := range m.canteenAccounts {
+		if a.ID == id {
+			return a, true
+		}
+	}
+	return domain.CanteenAccount{}, false
+}
+
+func (m *Memory) CanteenAccountFor(studentID, term string) (domain.CanteenAccount, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, a := range m.canteenAccounts {
+		if a.StudentID == studentID && a.Term == term {
+			return a, true
+		}
+	}
+	return domain.CanteenAccount{}, false
+}
+
+func (m *Memory) SaveCanteenAccount(a domain.CanteenAccount) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.canteenAccounts = upsert(m.canteenAccounts, a.ID, a)
+	return nil
+}
+
+func (m *Memory) CanteenTransactions() []domain.CanteenTransaction {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.canteenTxns)
+}
+
+func (m *Memory) CanteenTransactionsForAccount(accountID string) []domain.CanteenTransaction {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.CanteenTransaction, 0)
+	for _, t := range m.canteenTxns {
+		if t.AccountID == accountID {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// SaveCanteenTransaction is idempotent on the client-chosen id: the ledger is
+// append-only and a replayed top-up must not charge the family twice.
+func (m *Memory) SaveCanteenTransaction(t domain.CanteenTransaction) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.canteenTxns {
+		if existing.ID == t.ID {
+			return nil
+		}
+	}
+	m.canteenTxns = append(m.canteenTxns, t)
+	return nil
+}
+
+func (m *Memory) CanteenTermFees() []domain.CanteenTermFee {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.canteenTermFees)
+}
+
+func (m *Memory) CanteenTermFeeByID(id string) (domain.CanteenTermFee, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, f := range m.canteenTermFees {
+		if f.ID == id {
+			return f, true
+		}
+	}
+	return domain.CanteenTermFee{}, false
+}
+
+func (m *Memory) CanteenTermFeeFor(classID, term string) (domain.CanteenTermFee, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, f := range m.canteenTermFees {
+		if f.Applies(classID) && f.Term == term {
+			return f, true
+		}
+	}
+	return domain.CanteenTermFee{}, false
+}
+
+func (m *Memory) SaveCanteenTermFee(f domain.CanteenTermFee) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// One fee per class + term: a second save updates the first rather than
+	// leaving two competing charges for the same purse.
+	for i, existing := range m.canteenTermFees {
+		if existing.ClassID == f.ClassID && existing.Term == f.Term {
+			f.ID = existing.ID
+			m.canteenTermFees[i] = f
+			return nil
+		}
+	}
+	m.canteenTermFees = upsert(m.canteenTermFees, f.ID, f)
+	return nil
+}
+
+func (m *Memory) DeleteCanteenTermFee(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.canteenTermFees[:0]
+	for _, f := range m.canteenTermFees {
+		if f.ID != id {
+			kept = append(kept, f)
+		}
+	}
+	m.canteenTermFees = kept
 	return nil
 }
 

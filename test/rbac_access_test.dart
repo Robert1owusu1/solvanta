@@ -61,6 +61,8 @@ void main() {
         'Fee Types & Structures',
         'Bulk Invoices',
         'Fee Analytics',
+        'Canteen',
+        'Canteen Analytics',
         'Class Analysis',
         'Student Analysis',
         'Assessment Reports',
@@ -124,7 +126,7 @@ void main() {
       final parent = labels(AppRole.parent);
       expect(parent, ['Arrival / Departure', 'Results & Reports',
         'Attendance', 'Link a Child', 'Teacher Feedback', 'Announcements',
-        'My Fees', 'Notification Settings']);
+        'My Fees', 'Canteen', 'Notification Settings']);
       expect(parent, isNot(contains('Audit Log')));
       expect(parent, isNot(contains('Question Bank')));
       expect(parent, isNot(contains('Assignments')));
@@ -136,7 +138,7 @@ void main() {
       expect(student, ['My Profile', 'My Results', 'Announcements',
         'Academic Calendar', 'Assignments', 'Study Hub',
         if (kBecePrepEnabled) 'BECE / WASSCE',
-        'My Fees', 'My ID', 'Notification Settings']);
+        'My Fees', 'Canteen', 'My ID', 'Notification Settings']);
       expect(student, isNot(contains('Audit Log')));
       expect(student, isNot(contains('Question Bank')));
       expect(student, isNot(contains('Fees & Payments')));
@@ -149,7 +151,8 @@ void main() {
         'Attendance', 'Check-in', 'Safety Gate', 'Assessments',
         'Question Bank', 'Announcements', 'Transcripts', 'Remarks Bank',
         'CSV Report Cards', 'Class Analysis', 'Student Analysis',
-        'Assessment Reports', 'Activity Feed', 'Notification Settings',
+        'Assessment Reports', 'Activity Feed', 'Canteen',
+        'Notification Settings',
       ]));
       expect(staff, isNot(contains('Mark Work')));
       expect(staff, isNot(contains('Audit Log')));
@@ -188,6 +191,8 @@ void main() {
         'Fee Types & Structures',
         'Bulk Invoices',
         'Fee Analytics',
+        'Canteen',
+        'Canteen Analytics',
         'Notification Settings',
       ]);
       for (final academic in <String>[

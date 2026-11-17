@@ -491,6 +491,52 @@ func TestRoleEndpointMatrix(t *testing.T) {
 			denied:  []string{"schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
 		},
 
+		// Canteen parity (Phase 6a). The ledger is money: opening a class's
+		// purses, moving a balance and the arrears view belong to the leaders
+		// and the bursar (support staff may take a top-up at the desk). Reads
+		// are per-pupil scoped for every signed-in role, like fees.
+		{
+			name: "canteen account reads are scoped for every role", method: "GET",
+			path: "/api/canteen/accounts", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant"},
+			denied:  []string{"contentEditor"},
+		},
+		{
+			name: "canteen initialisation is finance-only", method: "POST",
+			path: "/api/canteen/accounts/initialize", body: `{"classId":"JHS2A","termFee":10}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "canteen top-ups include canteen staff", method: "POST",
+			path: "/api/canteen/top-ups", body: `{"accountId":"CAN-NOPE","amount":5}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "canteen transaction posting is for money writers", method: "POST",
+			path: "/api/canteen/transactions", body: `{"accountId":"CAN-NOPE","kind":"purchase","amount":5}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "canteen term fees are finance-only", method: "POST",
+			path: "/api/canteen/term-fees", body: `{"classId":"JHS2A","amount":10}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "canteen analytics are finance-only", method: "GET",
+			path: "/api/canteen-analytics/overview", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "canteen account export is finance-only", method: "GET",
+			path: "/api/canteen/accounts/export", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
 		{
 			name: "account bans are leaders only", method: "POST",
 			path: "/api/user/USR-TCH-001/ban", body: `{"reason":"matrix"}`,

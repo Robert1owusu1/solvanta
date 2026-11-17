@@ -875,6 +875,232 @@ func (p *Postgres) DeleteFeeStructure(id string) error {
 	return nil
 }
 
+// --- Canteen (parity Phase 6a) --------------------------------------------
+
+func (p *Postgres) CanteenAccounts() []domain.CanteenAccount {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, student_id, class_id, term, term_fee, status,
+		       created_at::text, updated_at::text
+		FROM canteen_accounts ORDER BY term DESC, class_id, student_id, id`)
+	if err != nil {
+		p.errLog("CanteenAccounts", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.CanteenAccount
+	for rows.Next() {
+		var a domain.CanteenAccount
+		if err := rows.Scan(&a.ID, &a.StudentID, &a.ClassID, &a.Term, &a.TermFee,
+			&a.Status, &a.CreatedAt, &a.UpdatedAt); err != nil {
+			p.errLog("CanteenAccounts scan", err)
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func (p *Postgres) CanteenAccountByID(id string) (domain.CanteenAccount, bool) {
+	var a domain.CanteenAccount
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, student_id, class_id, term, term_fee, status,
+		       created_at::text, updated_at::text
+		FROM canteen_accounts WHERE id = $1`, id).
+		Scan(&a.ID, &a.StudentID, &a.ClassID, &a.Term, &a.TermFee, &a.Status,
+			&a.CreatedAt, &a.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("CanteenAccountByID", err)
+		}
+		return domain.CanteenAccount{}, false
+	}
+	return a, true
+}
+
+func (p *Postgres) CanteenAccountFor(studentID, term string) (domain.CanteenAccount, bool) {
+	var a domain.CanteenAccount
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, student_id, class_id, term, term_fee, status,
+		       created_at::text, updated_at::text
+		FROM canteen_accounts WHERE student_id = $1 AND term = $2`, studentID, term).
+		Scan(&a.ID, &a.StudentID, &a.ClassID, &a.Term, &a.TermFee, &a.Status,
+			&a.CreatedAt, &a.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("CanteenAccountFor", err)
+		}
+		return domain.CanteenAccount{}, false
+	}
+	return a, true
+}
+
+func (p *Postgres) SaveCanteenAccount(a domain.CanteenAccount) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO canteen_accounts (id, student_id, class_id, term, term_fee, status)
+		VALUES ($1,$2,$3,$4,$5,$6)
+		ON CONFLICT (id) DO UPDATE SET
+			student_id = EXCLUDED.student_id, class_id = EXCLUDED.class_id,
+			term = EXCLUDED.term, term_fee = EXCLUDED.term_fee,
+			status = EXCLUDED.status, updated_at = now()`,
+		a.ID, a.StudentID, a.ClassID, a.Term, a.TermFee,
+		firstNonEmpty(a.Status, domain.CanteenStatusActive))
+	if err != nil {
+		// The unique (student_id, term) index is the last line of defence
+		// against a second purse for the same pupil and term.
+		p.errLog("SaveCanteenAccount", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) CanteenTransactions() []domain.CanteenTransaction {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, account_id, student_id, term, kind, direction, amount,
+		       COALESCE(method,''), COALESCE(reference,''), COALESCE(note,''),
+		       COALESCE(recorded_by,''), at
+		FROM canteen_transactions ORDER BY at DESC, id DESC`)
+	if err != nil {
+		p.errLog("CanteenTransactions", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.CanteenTransaction
+	for rows.Next() {
+		var t domain.CanteenTransaction
+		if err := rows.Scan(&t.ID, &t.AccountID, &t.StudentID, &t.Term, &t.Kind,
+			&t.Direction, &t.Amount, &t.Method, &t.Reference, &t.Note,
+			&t.RecordedBy, &t.At); err != nil {
+			p.errLog("CanteenTransactions scan", err)
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+func (p *Postgres) CanteenTransactionsForAccount(accountID string) []domain.CanteenTransaction {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, account_id, student_id, term, kind, direction, amount,
+		       COALESCE(method,''), COALESCE(reference,''), COALESCE(note,''),
+		       COALESCE(recorded_by,''), at
+		FROM canteen_transactions WHERE account_id = $1 ORDER BY at DESC, id DESC`,
+		accountID)
+	if err != nil {
+		p.errLog("CanteenTransactionsForAccount", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.CanteenTransaction
+	for rows.Next() {
+		var t domain.CanteenTransaction
+		if err := rows.Scan(&t.ID, &t.AccountID, &t.StudentID, &t.Term, &t.Kind,
+			&t.Direction, &t.Amount, &t.Method, &t.Reference, &t.Note,
+			&t.RecordedBy, &t.At); err != nil {
+			p.errLog("CanteenTransactionsForAccount scan", err)
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+func (p *Postgres) SaveCanteenTransaction(t domain.CanteenTransaction) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO canteen_transactions (id, account_id, student_id, term, kind,
+		                                  direction, amount, method, reference,
+		                                  note, recorded_by, at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		ON CONFLICT (id) DO NOTHING`,
+		t.ID, t.AccountID, t.StudentID, t.Term, t.Kind, t.Direction, t.Amount,
+		nullStr(t.Method), nullStr(t.Reference), nullStr(t.Note),
+		nullStr(t.RecordedBy), t.At)
+	if err != nil {
+		p.errLog("SaveCanteenTransaction", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) CanteenTermFees() []domain.CanteenTermFee {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, class_id, term, amount, created_at::text, updated_at::text
+		FROM canteen_term_fees ORDER BY term DESC, class_id, id`)
+	if err != nil {
+		p.errLog("CanteenTermFees", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.CanteenTermFee
+	for rows.Next() {
+		var f domain.CanteenTermFee
+		if err := rows.Scan(&f.ID, &f.ClassID, &f.Term, &f.Amount,
+			&f.CreatedAt, &f.UpdatedAt); err != nil {
+			p.errLog("CanteenTermFees scan", err)
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func (p *Postgres) CanteenTermFeeByID(id string) (domain.CanteenTermFee, bool) {
+	var f domain.CanteenTermFee
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, class_id, term, amount, created_at::text, updated_at::text
+		FROM canteen_term_fees WHERE id = $1`, id).
+		Scan(&f.ID, &f.ClassID, &f.Term, &f.Amount, &f.CreatedAt, &f.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("CanteenTermFeeByID", err)
+		}
+		return domain.CanteenTermFee{}, false
+	}
+	return f, true
+}
+
+func (p *Postgres) CanteenTermFeeFor(classID, term string) (domain.CanteenTermFee, bool) {
+	var f domain.CanteenTermFee
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, class_id, term, amount, created_at::text, updated_at::text
+		FROM canteen_term_fees
+		WHERE term = $2 AND class_id IN ($1, '*')
+		ORDER BY CASE WHEN class_id = $1 THEN 0 ELSE 1 END
+		LIMIT 1`, classID, term).
+		Scan(&f.ID, &f.ClassID, &f.Term, &f.Amount, &f.CreatedAt, &f.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("CanteenTermFeeFor", err)
+		}
+		return domain.CanteenTermFee{}, false
+	}
+	return f, true
+}
+
+func (p *Postgres) SaveCanteenTermFee(f domain.CanteenTermFee) error {
+	// One fee per class+term: the conflict target is the natural key, so the
+	// existing id and row are updated instead of a second charge appearing.
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO canteen_term_fees (id, class_id, term, amount)
+		VALUES ($1,$2,$3,$4)
+		ON CONFLICT (class_id, term) DO UPDATE SET
+			amount = EXCLUDED.amount, updated_at = now()`,
+		f.ID, f.ClassID, f.Term, f.Amount)
+	if err != nil {
+		p.errLog("SaveCanteenTermFee", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteCanteenTermFee(id string) error {
+	_, err := p.db.ExecContext(contextTODO(), `DELETE FROM canteen_term_fees WHERE id = $1`, id)
+	if err != nil {
+		p.errLog("DeleteCanteenTermFee", err)
+		return err
+	}
+	return nil
+}
+
 // --- Records, report cards & transcripts (parity Phase 3) -----------------
 
 func (p *Postgres) Transcripts() []domain.Transcript {

@@ -422,6 +422,7 @@ func (s *Server) contentEditorScope() gin.HandlerFunc {
 	denied := []string{
 		"/api/students", "/api/attendance", "/api/gate", "/api/assessments",
 		"/api/invoices", "/api/payments", "/api/fees", "/api/fees-analytics",
+		"/api/canteen", "/api/canteen-analytics",
 		"/api/audit", "/api/interventions", "/api/reports", "/api/sync",
 	}
 	return func(c *gin.Context) {
@@ -450,6 +451,7 @@ func (s *Server) contentEditorScope() gin.HandlerFunc {
 func (s *Server) accountantScope() gin.HandlerFunc {
 	allowed := []string{
 		"/api/fees", "/api/fees-analytics", "/api/invoices", "/api/payments",
+		"/api/canteen", "/api/canteen-analytics",
 		"/api/subjects", "/api/school", "/api/notifications",
 		"/api/push/register", "/api/billing/me", "/api/me", "/api/me/export",
 	}
@@ -1112,6 +1114,53 @@ func (s *Server) Router() *gin.Engine {
 		feeAnalytics.GET("/by-fee-type", requireRole(financeManagers...), s.feesByType)
 		feeAnalytics.GET("/outstanding-balances", requireRole(financeManagers...), s.feesOutstandingBalances)
 		feeAnalytics.GET("/payment-trends", requireRole(financeManagers...), s.feesPaymentTrends)
+	}
+
+	// Canteen (parity Phase 6a). A prepaid purse per pupil per term with an
+	// append-only ledger; balance is always derived. Reads follow the fees
+	// per-pupil scope (staff see all, a family sees its own), while moving
+	// money and the school-wide arrears view are finance actions. Static
+	// routes are registered before /:id so /exports and /initialize are not
+	// read as an account id.
+	canteen := api.Group("/canteen", s.schoolScope(), s.requireFeature(domain.FeatFees))
+	{
+		canteen.GET("/accounts", s.listCanteenAccounts)
+		canteen.GET("/accounts/export", requireRole(canteenManagers...), s.exportCanteenAccounts)
+		canteen.POST("/accounts", requireRole(canteenWriters...), s.saveCanteenAccount)
+		canteen.POST("/accounts/initialize", requireRole(canteenManagers...), s.initializeCanteenAccounts)
+		canteen.GET("/accounts/:id", s.canteenAccountDetail)
+
+		canteen.GET("/term-fees", requireRole(canteenManagers...), s.listCanteenTermFees)
+		canteen.POST("/term-fees", requireRole(canteenManagers...), s.saveCanteenTermFee)
+		canteen.DELETE("/term-fees/:id", requireRole(canteenManagers...), s.deleteCanteenTermFee)
+
+		canteen.POST("/top-ups", requireRole(canteenWriters...), s.canteenTopUp)
+
+		canteen.GET("/transactions", s.listCanteenTransactions)
+		canteen.GET("/transactions/export", requireRole(canteenManagers...), s.exportCanteenTransactions)
+		canteen.POST("/transactions", requireRole(canteenWriters...), s.createCanteenTransaction)
+		canteen.POST("/transactions/bulk", requireRole(canteenWriters...), s.bulkCanteenTransactions)
+	}
+
+	// Canteen analytics (parity Phase 6a): thirteen read-only projections of
+	// the same ledger. Leaders and the bursar only — arrears across classes
+	// is a school-wide money view.
+	canteenAnalytics := api.Group("/canteen-analytics", s.schoolScope(),
+		s.requireFeature(domain.FeatFees), requireRole(canteenManagers...))
+	{
+		canteenAnalytics.GET("/overview", s.canteenOverview)
+		canteenAnalytics.GET("/by-class", s.canteenByClass)
+		canteenAnalytics.GET("/by-payment-method", s.canteenByPaymentMethod)
+		canteenAnalytics.GET("/owing-by-group", s.canteenOwingByGroup)
+		canteenAnalytics.GET("/owing-report", s.canteenOwingReport)
+		canteenAnalytics.GET("/owing-students", s.canteenOwingStudents)
+		canteenAnalytics.GET("/owing-summary", s.canteenOwingSummary)
+		canteenAnalytics.GET("/top-funded-students", s.canteenTopFundedStudents)
+		canteenAnalytics.GET("/transaction-trends", s.canteenTransactionTrends)
+		canteenAnalytics.GET("/summary-by-term", s.canteenSummaryByTerm)
+		canteenAnalytics.GET("/student-term-report", s.canteenStudentTermReport)
+		canteenAnalytics.GET("/batch-student-report", s.canteenBatchStudentReport)
+		canteenAnalytics.GET("/by-status", s.canteenByStatus)
 	}
 
 	reports := api.Group("/reports", s.schoolScope())
