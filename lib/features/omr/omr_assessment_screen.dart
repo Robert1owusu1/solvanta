@@ -10,6 +10,7 @@ import '../../core/models/subjects.dart';
 import '../../core/platform/file_share.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/ui_kit.dart';
+import '../auth/auth_repository.dart';
 import 'omr_repository.dart';
 import 'omr_review_screen.dart';
 
@@ -29,6 +30,8 @@ class OmrAssessmentScreen extends StatefulWidget {
 
   final OmrAssessment assessment;
   final ApiClient? client;
+
+  /// Null means "use the signed-in account's role"; tests pass one.
   final AppRole? role;
 
   @override
@@ -36,6 +39,8 @@ class OmrAssessmentScreen extends StatefulWidget {
 }
 
 class _OmrAssessmentScreenState extends State<OmrAssessmentScreen> {
+  AppRole _sessionRole = AppRole.staff;
+
   late final OmrRepository _repo = OmrRepository(client: widget.client);
   final _picker = ImagePicker();
 
@@ -51,7 +56,7 @@ class _OmrAssessmentScreenState extends State<OmrAssessmentScreen> {
   bool _working = false;
   Object? _error;
 
-  AppRole get _role => widget.role ?? AppRole.teacher;
+  AppRole get _role => widget.role ?? _sessionRole;
   bool get _online => widget.client != null || ApiClient.isConfigured;
   bool get _canWrite => _role.canWriteOmr;
 
@@ -68,7 +73,14 @@ class _OmrAssessmentScreenState extends State<OmrAssessmentScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.role == null) _initSession();
     if (_online) _load();
+  }
+
+  Future<void> _initSession() async {
+    final user = await AuthRepository().currentUser();
+    if (!mounted || user == null) return;
+    setState(() => _sessionRole = user.role);
   }
 
   Future<void> _load() async {

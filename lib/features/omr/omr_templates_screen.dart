@@ -5,6 +5,7 @@ import '../../core/models/omr.dart';
 import '../../core/models/role.dart';
 import '../../core/platform/file_share.dart';
 import '../../core/ui/ui_kit.dart';
+import '../auth/auth_repository.dart';
 import 'omr_repository.dart';
 
 /// The shared bubble-sheet layouts (EduMetrics parity, Phase 6d).
@@ -17,6 +18,8 @@ class OmrTemplatesScreen extends StatefulWidget {
   const OmrTemplatesScreen({super.key, this.client, this.role});
 
   final ApiClient? client;
+
+  /// Null means "use the signed-in account's role"; tests pass one.
   final AppRole? role;
 
   @override
@@ -24,20 +27,29 @@ class OmrTemplatesScreen extends StatefulWidget {
 }
 
 class _OmrTemplatesScreenState extends State<OmrTemplatesScreen> {
+  AppRole _sessionRole = AppRole.staff;
+
   late final OmrRepository _repo = OmrRepository(client: widget.client);
 
   List<OmrTemplate> _templates = const [];
   bool _loading = true;
   Object? _error;
 
-  AppRole get _role => widget.role ?? AppRole.headteacher;
+  AppRole get _role => widget.role ?? _sessionRole;
   bool get _online => widget.client != null || ApiClient.isConfigured;
   bool get _canManage => _role.canManageOmrTemplates;
 
   @override
   void initState() {
     super.initState();
+    if (widget.role == null) _initSession();
     if (_online) _load();
+  }
+
+  Future<void> _initSession() async {
+    final user = await AuthRepository().currentUser();
+    if (!mounted || user == null) return;
+    setState(() => _sessionRole = user.role);
   }
 
   Future<void> _load() async {

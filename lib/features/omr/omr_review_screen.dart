@@ -5,6 +5,7 @@ import '../../core/models/omr.dart';
 import '../../core/models/role.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/ui_kit.dart';
+import '../auth/auth_repository.dart';
 import 'omr_repository.dart';
 
 /// Reviews one scanned sheet (EduMetrics parity, Phase 6d).
@@ -25,6 +26,8 @@ class OmrReviewScreen extends StatefulWidget {
   final OmrJob job;
   final List<OmrRosterRow> roster;
   final ApiClient? client;
+
+  /// Null means "use the signed-in account's role"; tests pass one.
   final AppRole? role;
 
   @override
@@ -32,6 +35,8 @@ class OmrReviewScreen extends StatefulWidget {
 }
 
 class _OmrReviewScreenState extends State<OmrReviewScreen> {
+  AppRole _sessionRole = AppRole.staff;
+
   late final OmrRepository _repo = OmrRepository(client: widget.client);
   late final Map<String, String> _choices = {
     for (final q in _questions) '$q': _current('$q'),
@@ -54,12 +59,19 @@ class _OmrReviewScreenState extends State<OmrReviewScreen> {
   String _current(String q) =>
       widget.job.corrections[q] ?? widget.job.reading.answers[q] ?? '';
 
-  AppRole get _role => widget.role ?? AppRole.teacher;
+  AppRole get _role => widget.role ?? _sessionRole;
 
   @override
   void initState() {
     super.initState();
+    if (widget.role == null) _initSession();
     _loadTemplate();
+  }
+
+  Future<void> _initSession() async {
+    final user = await AuthRepository().currentUser();
+    if (!mounted || user == null) return;
+    setState(() => _sessionRole = user.role);
   }
 
   Future<void> _loadTemplate() async {
