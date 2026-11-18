@@ -27,6 +27,11 @@ deploy + CI/CD.
 
 ## 🔨 Deferred — build later
 
+Planned, in handoff order: **independent teacher workspaces with a teaching
+team** (classes/streams, owner-created teacher accounts, multi-class scoping,
+freely editable assessments). The phase-by-phase plan, decisions and acceptance
+criteria live in [`INDEPENDENT_TEACHER_WORKSPACES.md`](INDEPENDENT_TEACHER_WORKSPACES.md).
+
 Ordered cheapest / highest-value first. None of these have code yet.
 
 | # | Feature | Scope / approach notes |
