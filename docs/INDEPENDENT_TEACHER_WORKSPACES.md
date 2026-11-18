@@ -1,6 +1,7 @@
 # Independent teacher workspaces — multi-teacher plan
 
-Status: planned, not implemented.
+Status: **IT-1 shipped 2026-11-18**; IT-2…IT-5 planned. See each phase for the
+current state and the decision log in §2 for what the product owner confirmed.
 Scope: an independent teacher's workspace (`school.kind = independent`) grows from
 "one teacher, one tenant" to a small teaching team led by the teacher who paid,
 with classes, streams, subjects, teacher accounts and freely editable assessments.
@@ -84,40 +85,80 @@ Read these first; the plan builds on them rather than replacing them.
 
 ## 2. Decisions
 
-1. **The payer is the boss.** Only the workspace owner (`school.ownerUserId`,
-   role `schoolAdmin`) creates classes/streams, allocates subjects and creates
-   teacher accounts. Other teachers consume what the owner set up. This keeps a
-   single accountable administrator and matches how a school admin works.
-2. **No second workspace for teachers.** A teacher joins the owner's tenant by
+Confirmed by the product owner on 2026-11-18. Superseded decisions are marked
+**changed** so a later reader can see what moved and why.
+
+1. **The payer is the boss; only the owner builds structure.** The workspace
+   owner (`school.ownerUserId`, role `schoolAdmin`) creates classes/streams,
+   allocates subjects and creates teacher accounts. A teammate never creates a
+   class. This keeps one accountable administrator.
+2. **The owner may appoint one co-admin.** The owner can promote at most one
+   teammate to co-admin (role `schoolAdmin` inside the tenant) with the same
+   class/team powers, so the workspace is never locked out in an emergency
+   (owner ill, travelling, unreachable). Only the owner appoints or removes the
+   co-admin, the owner cannot be demoted, and there is never more than one
+   co-admin. Everything this document says "owner" also applies to the co-admin
+   except ownership transfer and erasure.
+3. **No second workspace for teachers.** A teacher joins the owner's tenant by
    signing in with an account the owner created. Registration stays solo-only;
    `POST /auth/register` must never let a teacher create their own tenant by
    accident.
-3. **New features, not a broader `staff.manage`.** Add narrow feature keys so
+4. **New features, not a broader `staff.manage`.** Add narrow feature keys so
    independent workspaces get team and structure management without unlocking
    parent/student accounts, guardian links or school-wide staff administration:
-   - `team.manage` — owner creates/lists/edits/reset/ban teacher accounts.
+   - `team.manage` — owner/co-admin creates/lists/edits/reset/ban teacher
+     accounts and appoints the co-admin.
    - `structure.manage` — academic years, class↔subject allocation, staff
      allocations, departments.
    `staff.manage` stays denied to independent workspaces.
-4. **Seats are a plan limit.** `max_teachers` counts additional teacher
-   accounts (the owner does not count). Exceeding it returns the usual
-   `403 {"upgrade": true}`.
-5. **One main class per teacher in IT-2, many classes in IT-3.** IT-2 reuses
+5. **Seats include the owner — changed.** `max_teachers` counts every teacher
+   account in the workspace, the owner included: a 5-seat workspace is the owner
+   plus four teammates. The owner is created by registration and is therefore
+   the first seat; there is no off-by-one. Exceeding the limit returns the usual
+   `403 {"upgrade": true}`. The plan editor and My Plan must say "teachers,
+   including you".
+6. **One main class per teacher in IT-2, many classes in IT-3.** IT-2 reuses
    `users.class_id` (which every existing role check already understands) so a
    small team ships without touching scope-sensitive code. IT-3 generalises the
    scope to staff allocations.
-6. **Assessments are always editable.** No lock after marks or submissions.
-   Editing a paper keeps its id and its scores; the builder warns when questions
-   changed on a paper that already has marks, but never blocks.
-7. **No `assessment.update` audit row.** Per the product requirement, editing a
+7. **Assessments are always editable, but only by their uploader — changed.**
+   Every workspace member sees every paper (the requirement is that all
+   uploaded assessments stay available). Only the account that uploaded a paper
+   may edit it; nobody else, not even the owner or co-admin, silently rewrites
+   another teacher's paper. Editing keeps the id and the recorded scores; the
+   builder warns when questions changed on a paper that already has marks but
+   never blocks.
+   - Enforcement needs a stable actor id. `Assessment.CreatedBy` is currently
+     the uploader's **name** (`u.Name`), which is not safe for authorisation.
+     IT-4 adds `createdById` (the `USR-…` id) on create, returns it, and
+     accepts a legacy paper only when `createdById` is empty and `CreatedBy`
+     matches the caller's name.
+   - Leaders in a normal school keep their existing behaviour: a schoolAdmin or
+     headteacher may edit any paper for exam-integrity reasons.
+8. **A teacher may only upload for a subject they teach — new.** Creating or
+   editing an assessment checks that the paper's `subjectId` belongs to the
+   caller: a mathematics teacher cannot upload a science paper. "Teaches" means
+   a staff allocation for that subject (IT-3) or, before allocations are wired
+   into scope, the subject allocations of the teacher's main class plus the
+   subject of any paper they already own. Owner, co-admin and school leaders are
+   exempt. This is enforced in `createAssessment`, `bulkCreateAssessments`,
+   `updateAssessment` and the marking-scheme writes, with one shared helper and
+   one test table.
+9. **No `assessment.update` audit row.** Per the product requirement, editing a
    paper is not audited. Creation (`assessment.create`) and marking remain
    audited for schools. This is a deliberate trade-off: assessment edits lose
    their provenance. If a school later needs exam integrity back, gate the row
    on `!school.IsIndependent()` instead of re-enabling it everywhere.
-8. **Owner-set temporary passwords, not email invites.** The platform already
-   sends password-reset mail, but there is no general invitation flow. The owner
-   creates the account with a temporary password and shares it; the teacher
-   changes it from Account. An invite-link flow is a later backlog item.
+10. **Owner-set temporary passwords, not email invites.** The platform already
+    sends password-reset mail, but there is no general invitation flow. The
+    owner creates the account with a temporary password and shares it; the
+    teacher changes it from Account. An invite-link flow is a later backlog
+    item.
+11. **Transfer moves the whole team — confirmed.** When the owner transfers the
+    workspace into a real school, every teacher account moves, keeping its
+    class/allocation and being downgraded to the normal `teacher` role. An
+    email clash is reported per teacher and that teacher is skipped; it never
+    fails the whole move. See IT-5.
 
 ---
 
@@ -126,51 +167,64 @@ Read these first; the plan builds on them rather than replacing them.
 Each phase is independently shippable. Do them in order; later phases assume the
 earlier ones.
 
-### IT-1 — Solo workspace: first-class classes and streams
+### IT-1 — Solo workspace: first-class classes and streams — **shipped 2026-11-18**
 
 Goal: the single independent teacher can set up their teaching structure without
 seeing school-only language or dead ends.
 
-Backend
+Backend (done)
 
-- `saveClass` (`sync.go`): enforce `max_classes` with `requirePlanLimit` (or an
-  inline count) for the tenant; keep the current behaviour in testing mode.
-  Exclude nothing else.
-- `saveClass`: reject a duplicate `NAME+STREAM` id for the same workspace with a
-  clear 409 (today the client silently overwrites). Also reject a blank stream
-  if the workspace is independent? No — blank streams stay legal (a single
-  unstreamed class).
-- Tests in `backend/internal/httpapi/independent_test.go`:
-  owner creates JHS1A/JHS1B/JHS1C; duplicate id refused; over-limit refused in
-  live billing mode; teacher role still refused.
+- `saveClass` (`backend/internal/httpapi/sync.go`) enforces `max_classes` with
+  an inline count, not `requirePlanLimit`, because the same `PUT` creates and
+  updates: a workspace already at its limit must still be able to edit an
+  existing class. `planAllowsMore` / `refusePlanLimit` in `billing.go` expose
+  the check and the shared `403 {"upgrade": true, "limit": "max_classes"}`
+  response; `requirePlanLimit` now delegates to them, so behaviour is unchanged
+  elsewhere.
+- `saveClass` trims name/stream and refuses a **new** row whose name+stream
+  (case-insensitive) already exists under a different id with `409`. Re-saving
+  an existing id is an update and stays allowed. Class ids differ per stream, so
+  a workspace can have JHS1A/JHS1B/JHS1C.
+- Tests: `TestIndependentTeacherCreatesClassStreams`,
+  `TestClassLimitCountsOnlyNewClasses` in
+  `backend/internal/httpapi/independent_test.go` (three streams, duplicate 409,
+  update at the limit 200, over-limit 403 with `upgrade: true`).
 
-Client
+Client (done)
 
-- Add an independent-only module **My Classes**
-  (`lib/features/independent/my_classes_screen.dart`) registered ahead of
-  `School & Classes` in `dashboards.dart` when
-  `Capabilities.currentKind == SchoolKind.independent` and the role is the
-  owner. It lists classes grouped by name with their streams, student counts
-  and the main teacher.
-- "Add class" dialog: class name + **streams** (comma/space separated: `A, B,
-  C` creates three rows in one save), plus an optional main teacher (only the
-  owner exists in IT-1). "Edit" changes name/stream/teacher; "Delete" keeps the
-  existing "no students" rule.
-- Rename the "School & Classes" module label to "My Classes" in the
-  independent workspace, or hide it there in favour of the new screen. Keep
-  `SchoolAdminScreen` for normal schools.
-- Class pickers across the app (`My Students`, Attendance, Assessments, Score
-  sheet) must list every class in the workspace; the owner already sees all
-  because `canViewAllStudents` is true for `schoolAdmin`.
-- Tests: `test/independent_classes_test.dart` (add multiple streams, duplicate
-  refused, delete with students refused, lists after pull).
+- `lib/features/independent/my_classes_screen.dart` — **My Classes** module for
+  the independent owner. Groups rows by class name, shows stream and active
+  student counts, adds `JHS2` + streams `A, B` in one save, adds more streams
+  to an existing class, edits a stream (the class code/id stays stable so
+  rosters and assessments keep pointing at it), deletes only empty classes, and
+  edits the workspace name/motto. It also keeps the **Grading & scoring** route
+  that used to live on the school screen.
+- `modulesFor` (`lib/features/home/dashboards.dart`) inserts My Classes ahead of
+  the module grid and hides **School & Classes** in an independent workspace.
+  A teammate (`teacher`) never sees My Classes — decision 1/2. Plan gating uses
+  `Feature.classesManage` via `_moduleFeature`.
+- Pure helpers moved to `lib/core/models/class_room.dart`
+  (`classCodeFor`, `classStreamKey`, `parseStreams`) so the limits, duplicate
+  rule and id convention are tested without a widget.
+- Tests: `test/independent_classes_test.dart` (helpers; multi-stream add;
+  duplicate refused atomically; stream edit keeps the code; no Delete with
+  students; module grid).
 
-Acceptance
+Acceptance (met)
 
 - A solo teacher creates JHS1 A/B/C in one action, edits a stream, and cannot
   delete a class that still has students.
-- The same classes appear after signing in on another device.
+- The same classes appear after signing in on another device (rows are
+  server-authoritative and already mirrored by `ServerSync`).
 - No school-only module appears in the independent workspace.
+
+Follow-ups deliberately left to later phases:
+
+- Assigning a **main teacher** to a class in the add/edit dialog needs team
+  accounts, so it lands with IT-2.
+- "Add class" currently shows duplicate errors in a snackbar behind the dialog;
+  if that proves awkward on a phone, switch the dialog to inline field errors.
+
 
 ---
 
@@ -192,52 +246,69 @@ Backend
 
   ```
   team := api.Group("/team", s.schoolScope(), s.requireIndependent(),
+                      s.requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin),
                       s.requirePlanFeature(domain.FeatTeamManage))
   team.GET("",            s.listTeam)
   team.POST("",           s.createTeamTeacher,
-                          s.requirePlanLimit(domain.LimitMaxTeachers, teacherCount))
+                          s.requirePlanLimit(domain.LimitMaxTeachers, seatCount))
   team.PATCH("/:id",      s.updateTeamTeacher)
   team.POST("/:id/reset-password", s.resetTeamTeacherPassword)
   team.POST("/:id/ban",   s.banTeamTeacher)
   team.POST("/:id/unban", s.unbanTeamTeacher)
+  team.POST("/:id/co-admin",   s.appointCoAdmin)   // owner only
+  team.DELETE("/:id/co-admin", s.removeCoAdmin)    // owner only
   ```
 
   `requireIndependent` is a small new middleware (kind must be `independent`)
-  so these routes cannot be reached from a normal school; the owner check is
-  `school.ownerUserId == currentUser.ID` (a helper `requireWorkspaceOwner`).
+  so these routes cannot be reached from a normal school. In an independent
+  tenant the only `schoolAdmin` accounts are the owner and the one co-admin, so
+  the role gate covers normal team work; `appointCoAdmin` / `removeCoAdmin`
+  additionally check `school.ownerUserId == currentUser.ID`. `listTeam` and
+  every write refuse to target the owner for demotion/ban.
 - Handlers in a new `backend/internal/httpapi/team.go`:
-  - `listTeam`: the owner plus accounts whose role is `teacher`, never password
-    hashes.
+  - `listTeam`: every teacher plus the owner and co-admin, never password
+    hashes, with `isOwner` / `isCoAdmin` flags so the client does not infer from
+    the role.
   - `createTeamTeacher`: name, email, phone, temporary password, optional
     `classId`. Force `role = teacher`, force `schoolId = tenant`, reuse
     `provisionUser` validation (email shape, password policy, duplicate email
     through `tenants`). Audit `team.create`.
   - `updateTeamTeacher`: name/phone/`classId` only; role cannot change; the
-    account must belong to this tenant and be a teacher.
-  - reset password / ban / unban: same rules; cannot target the owner.
-  - `teacherCount` counts `role == teacher` in the tenant (owner excluded).
+    account must belong to this tenant and be a teacher. The owner may edit the
+    co-admin's details; the co-admin may edit teachers but not the owner.
+  - reset password / ban / unban: same rules; the owner cannot be targeted.
+  - `appointCoAdmin`: promotes exactly one teacher to `schoolAdmin`, refuses if
+    a co-admin already exists, audits `team.co_admin`. `removeCoAdmin`
+    demotes back to `teacher`, audits `team.co_admin_removed`; the co-admin may
+    also step down.
+  - `seatCount` counts **every** teaching account in the tenant — owner,
+    co-admin and teachers — because decision 5 makes the owner the first seat.
+    A 5-seat plan is 1 owner + 4 teammates. The owner is not a new seat, so
+    registration itself is never blocked by the limit.
 - Tenant safety: every handler goes through `s.db(c)` (the caller's tenant), so
   one workspace can never touch another's accounts. Add a test that a teacher
   from workspace B cannot see or edit workspace A's team even with a guessed id.
 - Keep `POST /api/users` exactly as it is (still 403 for independent), so
   parent/student/guardian provisioning stays school-only.
 - Tests: `backend/internal/httpapi/independent_team_test.go` — owner succeeds;
-  teammate gets 403; other workspace gets 404/403; duplicate email 409; over
-  `max_teachers` 403 with `upgrade: true`; banned teacher cannot sign in; reset
-  password works; audit row `team.create` exists.
+  teammate gets 403; other workspace gets 404/403; duplicate email 409; seats
+  count the owner (a 2-seat plan allows the owner + 1 teacher, not 2 teachers);
+  over-limit 403 with `upgrade: true`; banned teacher cannot sign in; reset
+  password works; owner appoints one co-admin; a second appointment refused; the
+  co-admin can create a teacher and cannot appoint another co-admin or ban the
+  owner; audit rows `team.create` / `team.co_admin` exist.
 
 Client
 
 - New module **My Team** (`lib/features/independent/team_screen.dart`) in the
-  independent owner's dashboard only (`_moduleFeature['My Team'] =
-  Feature.teamManage`, and hide when role is not the owner).
-- Screen: owner card ("You — owner"), teacher cards (name, email, main class,
-  status), actions Create teacher / Edit / Reset password / Ban / Unban.
-  Create dialog: name, email, phone, temporary password, main class (from
-  `AdminRepository.classes()`), with a clear note that the teacher signs in with
-  that email and password.
-- Show seat usage (`1 owner + N of max_teachers`) and an upgrade link when the
-  limit is reached (`MyPlanScreen`).
+  independent owner's and co-admin's dashboard (`_moduleFeature['My Team'] =
+  Feature.teamManage`), hidden from plain teachers.
+- Screen: owner card ("You — owner"), co-admin card (badge, "Remove co-admin"),
+  teacher cards (name, email, main class, status), actions Create teacher /
+  Edit / Reset password / Ban / Unban / **Make co-admin** (owner only, and only
+  when no co-admin exists).
+- Show seat usage (`N of max_teachers, including you`) and an upgrade link when
+  the limit is reached (`MyPlanScreen`).
 - Class assignment: the owner picks a main class in the create/edit dialog and
   the client saves it to the teacher's `classId`
   (`PATCH /api/team/:id`). The class list and teacher list then agree.
@@ -247,8 +318,8 @@ Client
   the notice.
 - Teacher dashboard: unchanged `_teacherModules`; make sure none of the new
   owner-only modules leak into `modulesFor(AppRole.teacher)`.
-- Tests: `test/team_screen_test.dart` (owner sees/adds/resets, teacher role
-  cannot open it), extend `test/rbac_access_test.dart` and
+- Tests: `test/team_screen_test.dart` (owner sees/adds/resets, co-admin badge,
+  teacher role cannot open it), extend `test/rbac_access_test.dart` and
   `test/features/auth/capabilities_test.dart` for `team.manage`.
 
 Acceptance
@@ -258,7 +329,11 @@ Acceptance
 - Each teacher sees their own class roster, attendance and assessments; neither
   can create a teacher, edit the team, or see the other's class roster.
 - The owner sees both teachers and every class.
-- Adding a teacher beyond the plan limit is refused with an upgrade prompt.
+- The owner can appoint one co-admin who can run the team while the owner is
+  away; the co-admin cannot remove the owner or appoint a second co-admin.
+- Adding a teacher beyond the plan limit is refused with an upgrade prompt, and
+  the owner is counted in the limit.
+
 
 ---
 
@@ -334,29 +409,54 @@ Acceptance
 
 ---
 
-### IT-4 — Assessments: always listed, freely editable, no edit audit
+### IT-4 — Assessments: visible to all, editable by their uploader, subject-scoped
 
-Goal: every uploaded paper is available and can be edited at any time, without
-an audit entry for the change.
+Goal: every uploaded paper stays available to the whole workspace, but only the
+teacher who uploaded it can change it, and a teacher can only upload papers for
+subjects they teach. Editing is never audited.
 
 Backend
 
-- Delete the `s.audit(c, "assessment.update", …)` call in `updateAssessment`
-  (`backend/internal/httpapi/sync.go`). Do not remove `assessment.create`,
-  `submission.submit`, `marking.verdicts` or score audit rows.
-- `updateAssessment` keeps the existing role/type checks (`canCreateAssessmentType`
-  for both the old and new type) and keeps the assessment id, so scores keyed by
-  student stay attached.
-- No new lock: a paper with submissions or marks remains editable. If changing
+- **Author identity.** `assessments.created_by` currently stores the uploader's
+  display name (`u.Name`), which cannot authorise anything. Add
+  `created_by_id TEXT` in migration `028_assessment_author.sql`, map it in
+  `store/postgres.go`, and add `CreatedByID` to `domain.Assessment`
+  (`json:"createdById"`). `createAssessment` (and the bulk path) set it to
+  `u.ID`; the client persists it. Legacy rows with an empty id fall back to a
+  case-insensitive `createdBy == u.Name` match so existing papers remain
+  editable by their author.
+- **Uploader-only edit.** In `updateAssessment` (`sync.go`) refuse when the
+  caller is a plain `teacher` and `CreatedByID` (or the legacy `CreatedBy`
+  fallback) is not the caller. `schoolAdmin` / `headteacher` in a normal school
+  keep their existing edit rights for exam integrity; the independent owner may
+  not silently rewrite a teammate's paper either — the rule is uploader-only
+  inside an independent workspace. Return `403` with a clear message.
+- **Subject scope.** One helper, e.g. `teacherTeachesSubject(c, u, subjectID)`,
+  used by `createAssessment`, `bulkCreateAssessmentsWithMarks`,
+  `updateAssessment` and the marking-scheme writes: a teacher may only upload
+  or edit a paper for a subject they are allocated to (staff allocation, else
+  the subject allocations of their main class, else the subject of a paper they
+  already own). Owner, co-admin and normal-school leaders are exempt. This is
+  what stops a mathematics teacher uploading a science paper.
+- **No edit audit.** Delete the `s.audit(c, "assessment.update", …)` call in
+  `updateAssessment`. Do not remove `assessment.create`, `submission.submit`,
+  `marking.verdicts` or score audit rows.
+- Keep the assessment id on update so scores keyed by student stay attached,
+  and keep the existing role/type rules (`canCreateAssessmentType` for both the
+  old and new type).
+- No lock after submissions or marks: a paper remains editable. If changing
   `questions` would orphan score components, return the current scores unchanged
   and let the client warn; do not reject the save.
-- `listAssessments`: leave the staff branch returning all papers. Add an explicit
-  test that a teacher-role member sees papers created by the owner (all
-  assessments are there).
-- Tests: `backend/internal/httpapi/assessments_edit_test.go` — update as owner
-  and as teammate (allowed types), id preserved, scores preserved, no
-  `assessment.update` audit entry, list returns all papers; update
-  `audit_fixes_test.go` expectations if they assert that row.
+- `listAssessments`: keep the staff branch returning every paper. Add an explicit
+  test that a teacher-role member sees papers created by the owner, and that the
+  same teacher is refused when editing one.
+- Tests: `backend/internal/httpapi/assessments_edit_test.go` — uploader can
+  edit; another teacher cannot (403); owner/co-admin in an independent workspace
+  cannot edit a teammate's paper; a leader in a normal school still can; a
+  mathematics teacher is refused a science paper on create/update/bulk; subject
+  allocation allows it; id and scores preserved; no `assessment.update` audit
+  entry; list returns all papers. Update `audit_fixes_test.go` if it asserts the
+  removed row.
 
 Client
 
@@ -365,24 +465,30 @@ Client
   the existing `AssessmentRepository.saveAssessment`, which already PUTs when
   the id exists.
 - `AssessmentsScreen`: add **Edit** to the phone list (long-press/menu), grid
-  card menu, and desktop row actions. Tapping a row still opens capture/results.
+  card menu, and desktop row actions — shown only when
+  `canEditAssessment(user, paper)` is true (uploader, or a normal-school
+  leader). Tapping a row still opens capture/results.
+- Filter the subject picker to subjects the signed-in teacher may upload for
+  (owner/co-admin see all). Show "You can add papers for the subjects you
+  teach" when the list is short.
 - Editing is available regardless of marks; if `submissions` exist and the
   question set changed, show a non-blocking confirmation ("Marks already
   recorded will not be deleted; check the score sheet").
-- Keep the per-role type rules: the owner (schoolAdmin) may edit exams; a
-  teammate may edit the types their role may create.
-- Tests: `test/assessment_edit_test.dart` — open an existing paper, fields
-  prefill, save sends PUT with the same id, the list still shows every paper,
-  no audit call is made (repository-level assertion), teacher type restrictions
-  still apply.
+- Tests: `test/assessment_edit_test.dart` — the uploader sees Edit and saves a
+  PUT with the same id; another teacher does not see Edit and the repository
+  surfaces the 403; fields prefill; the list still shows every paper; no audit
+  call is made (repository-level assertion); subject restrictions apply.
 
 Acceptance
 
-- Any paper in the list can be opened, changed and saved at any time, including
-  after marks were entered.
+- Every member sees every paper, including after marks exist.
+- Only the uploader can change a paper; another teacher's edit is refused with
+  a clear message, in the UI and on the API.
+- A mathematics teacher cannot create or edit a science paper.
 - No paper disappears from the list after an edit or after marks exist.
 - The audit log no longer records `assessment.update`; creation and marking
   still appear.
+
 
 ---
 
@@ -444,56 +550,69 @@ Acceptance
 
 ## 4. Permission matrix (target state)
 
-| Action | Owner (`schoolAdmin`, owner) | Teammate (`teacher`) | Normal school |
-|---|---|---|---|
-| Create/edit/delete classes & streams | yes | no | admin/headteacher |
-| Allocate class↔subject, staff assignments | yes | read own | admin/headteacher |
-| Create teacher accounts / reset / ban | yes | no | via `staff.manage` |
-| See all students in workspace | yes | only allocated classes | staff see all |
-| Take attendance / enter marks | any class | allocated classes | existing rules |
-| Create assessments | any type | types their role may create | existing rules |
-| Edit any assessment | yes | types their role may create | existing rules |
-| See all assessments | yes | yes | all staff |
-| Audit log | no (independent) | no | leaders |
-| Parent/student/guardian accounts | no | no | admin + `staff.manage` |
+| Action | Owner (`schoolAdmin`, owner) | Co-admin (`schoolAdmin`, appointed) | Teammate (`teacher`) | Normal school |
+|---|---|---|---|---|
+| Create/edit/delete classes & streams | yes | yes | no | admin/headteacher |
+| Allocate class↔subject, staff assignments | yes | yes | read own | admin/headteacher |
+| Create teacher accounts / reset / ban | yes | yes | no | via `staff.manage` |
+| Appoint/remove the co-admin | yes (the only one) | no (may step down) | no | n/a |
+| See all students in workspace | yes | yes | only allocated classes | staff see all |
+| Take attendance / enter marks | any class | any class | allocated classes | existing rules |
+| Create assessments | any subject | any subject | **only subjects they teach** | existing rules |
+| Edit an assessment | **only one they uploaded** | only one they uploaded | only one they uploaded | leaders any; teachers own |
+| See all assessments | yes | yes | yes | all staff |
+| Audit log | no (independent) | no | no | leaders |
+| Parent/student/guardian accounts | no | no | no | admin + `staff.manage` |
 
 Notes:
 
 - "Allocated classes" in IT-2 is `users.class_id`; in IT-3 it is the main class
   plus `staff_assignments`.
-- The owner is always a `schoolAdmin`; a workspace never contains a second
-  `schoolAdmin` unless ownership is transferred.
+- The owner is always a `schoolAdmin` and is the only account allowed to appoint
+  the single co-admin. A teammate is always a `teacher` until promoted.
+- In a normal school a schoolAdmin/headteacher keeps the existing "edit any
+  paper" power for exam integrity; the uploader-only rule is the independent
+  workspace's rule.
 
 ## 5. Data and schema
 
-- **No schema change is required for IT-1, IT-2, IT-3 or IT-4.**
-  - classes/streams are existing `classes` rows;
+- **No schema change is required for IT-1, IT-2 or IT-3.**
+  - classes/streams are existing `class_rooms` rows;
   - class↔subject rows and staff allocations already exist
     (`017_people_structure.sql`);
-  - teacher accounts are existing `users` rows;
+  - teacher accounts are existing `users` rows (the co-admin is the same row
+    with role `schoolAdmin`);
   - `max_teachers` is a plan JSON limit, not a column.
+- **IT-4 needs one migration**: `028_assessment_author.sql` adds
+  `assessments.created_by_id TEXT` (the uploader's `USR-…` id). `created_by`
+  keeps the display name, so reports and legacy papers are unaffected. No
+  backfill is possible for old rows; they fall back to the name match.
 - If invitations (email/link) are added later, that needs a table
-  (`workspace_invites`, migration `028_*.sql`). Owner-set passwords avoid it.
+  (`workspace_invites`, migration `029_*.sql`). Owner-set passwords avoid it.
 - The local store mirrors users, classes, staff allocations and assessments, so
   teammates get the workspace on first pull. Any new collection must be added
   to `ServerSync._pull` and to the repository that reads it.
 
-## 6. Open decisions (resolve before the phase that needs them)
+## 6. Decisions resolved (2026-11-18)
 
-1. Should a teammate see **all** papers or only their classes' papers? This plan
-   keeps all papers visible (the requirement says all uploaded assessments are
-   there). If it changes, adjust `listAssessments` and the assessment list
-   filter together.
-2. Should `max_teachers` count the owner? This plan excludes the owner (seats are
-   additional teachers). The plan editor must say so.
-3. Should a teammate be able to create a class? This plan says no; the owner
-   creates, the teacher manages their assigned classes. If teachers need to
-   create their own, gate it on the owner's approval or a `classes.manage`
-   grant per teacher.
-4. Assessment audit: removed for every workspace per the requirement. If a
-   school needs exam integrity, change the row to
-   `if !s.db(c).School().IsIndependent() { s.audit(...) }`.
-5. Ownership transfer: recommended in IT-5, but not required to ship IT-1…IT-4.
+1. **A teammate sees all papers** — resolved: yes, every paper is visible; only
+   the uploader may edit one.
+2. **Does `max_teachers` count the owner?** — resolved: yes. A 5-seat workspace
+   is the owner + 4 teachers. Copy must say "including you".
+3. **Can a teammate create a class?** — resolved: no. The owner (and the one
+   co-admin) creates structure; teammates manage teaching inside it.
+4. **Assessment audit** — resolved: removed for every workspace. If a school
+   later needs exam integrity back, gate the row on
+   `!s.db(c).School().IsIndependent()` and keep the independent path quiet.
+5. **Subject scope** — resolved: a teacher may only upload papers for subjects
+   they teach; leaders are exempt.
+6. **Co-admin** — resolved: exactly one, appointed by the owner, same powers
+   except ownership transfer/erasure and appointing another co-admin.
+7. **Transfer** — resolved: the whole team moves into the destination school.
+8. **Ownership transfer** (optional, IT-5) remains open: should the owner be able
+   to hand the workspace to the co-admin? Recommended yes; not needed for
+   IT-1…IT-4.
+
 
 ## 7. How to continue (handoff checklist)
 

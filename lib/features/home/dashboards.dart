@@ -43,6 +43,7 @@ import '../fees/fees_module.dart';
 import '../fees/fee_analytics_screen.dart';
 import '../fees/fee_types_screen.dart';
 import '../fees/bulk_invoices_screen.dart';
+import '../independent/my_classes_screen.dart';
 import '../interventions/interventions_screen.dart';
 import '../inventory/inventory_analytics_screen.dart';
 import '../inventory/inventory_screen.dart';
@@ -266,6 +267,15 @@ final _myPlanModule = Module(Icons.workspace_premium_outlined, 'My Plan',
     NavSection.records,
     subtitle: 'Your plan, usage & upgrade options',
     builder: (_) => const MyPlanScreen());
+
+/// The independent owner's class structure. Replaces "School & Classes" in an
+/// independent workspace (that screen talks about a school, a headteacher and
+/// one stream per save) and keeps a route to grading. Teammates never see it:
+/// only the owner/co-admin sets up classes (decision 1/2).
+final _myClassesModule = Module(Icons.class_outlined, 'My Classes',
+    NavSection.people,
+    subtitle: 'Your classes, streams & grading',
+    builder: (_) => const MyClassesScreen());
 
 final _teacherModules = [
   Module(Icons.people, 'My Students', NavSection.people,
@@ -674,9 +684,15 @@ List<Module> modulesFor(AppRole role) {
     AppRole.contentEditor => _contentEditorModules,
     AppRole.accountant => _accountantModules,
   };
+  final independent = Capabilities.currentKind == SchoolKind.independent;
+  // The workspace owner (and later the co-admin) is the only role that sets up
+  // classes. A teammate is a plain teacher and keeps the teacher module set.
+  final workspaceAdmin = independent && role == AppRole.schoolAdmin;
   final modules = [
-    ...base,
-    if (Capabilities.currentKind == SchoolKind.independent) _myPlanModule,
+    if (workspaceAdmin) _myClassesModule,
+    ...base.where(
+        (m) => !(workspaceAdmin && m.label == 'School & Classes')),
+    if (independent) _myPlanModule,
   ];
   // The platform operator is administering tenants, not using one: a tenant
   // plan must never hide the tools they need (mirrors the API bypass).
@@ -690,6 +706,7 @@ List<Module> modulesFor(AppRole role) {
 const _moduleFeature = <String, String>{
   'Students': Feature.studentsRegister,
   'My Students': Feature.studentsRegister,
+  'My Classes': Feature.classesManage,
   'School & Classes': Feature.classesManage,
   'Assessments': Feature.assessmentsCreate,
   'Question Bank': Feature.questionBank,

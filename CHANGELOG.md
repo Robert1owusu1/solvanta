@@ -8,6 +8,23 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Independent-teacher classes and streams (workflow IT-1). An independent
+  workspace now has a **My Classes** module that lists classes grouped with
+  their streams and active student counts, adds a class with several streams in
+  one save (`JHS2` + `A, B`), adds streams to an existing class, edits a stream
+  without changing the class code, deletes only empty classes, renames the
+  workspace, and keeps the grading route that used to live on the school
+  screen. `School & Classes` is hidden in this workspace and a teammate never
+  sees My Classes. On the API, `PUT /api/school/classes/:id` now enforces the
+  plan's `max_classes` for **new** rows only (an update at the limit still
+  works) and refuses a second row with the same name and stream under a
+  different id with `409`. Two streams on one class are two rows (`JHS1A`,
+  `JHS1B`), so attendance, marks and reports keep their existing class
+  semantics. The phased plan for the rest of the workflow (team accounts,
+  co-admin, seats, multi-class scope, uploader-only assessment edits and
+  subject scoping, transfer) is in
+  `docs/INDEPENDENT_TEACHER_WORKSPACES.md`.
+
 - Firebase Hosting for the web app. `firebase.json` / `.firebaserc` publish
   `build/web` to project `solvedu-36af6` (`https://solvedu-36af6.web.app`) with
   a `no-cache` shell so a new release is picked up immediately. The CI

@@ -96,20 +96,31 @@ func (s *Server) requirePlanFeature(feature string) gin.HandlerFunc {
 	}
 }
 
+// planAllowsMore reports whether the tenant may add one more item under a
+// plan limit. Unlike [requirePlanLimit], the caller passes the current usage it
+// has already counted, so a write that updates an existing row is not blocked
+// just because the workspace is at its limit.
+func (s *Server) planAllowsMore(c *gin.Context, limitKey string, currentUsage int) bool {
+	if currentUser(c).Role == domain.RoleSuperAdmin {
+		return true
+	}
+	_, plan := s.subFor(s.db(c).School().ID)
+	return domain.LimitAllowed(s.platform.Settings(), plan, limitKey, currentUsage, today())
+}
+
+// refusePlanLimit writes the shared "upgrade" response a blocked write gets.
+func refusePlanLimit(c *gin.Context, limitKey string) {
+	c.JSON(http.StatusForbidden, gin.H{
+		"error": "You have reached your plan's limit.", "upgrade": true, "limit": limitKey})
+}
+
 // requirePlanLimit blocks a new action that would exceed a plan limit (live
 // mode only; NULL limits and testing mode always pass). count returns the
 // current usage before this action.
 func (s *Server) requirePlanLimit(limitKey string, count func(c *gin.Context) int) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if currentUser(c).Role == domain.RoleSuperAdmin {
-			c.Next()
-			return
-		}
-		id := s.db(c).School().ID
-		_, plan := s.subFor(id)
-		if !domain.LimitAllowed(s.platform.Settings(), plan, limitKey, count(c), today()) {
-			c.JSON(http.StatusForbidden, gin.H{
-				"error": "You have reached your plan's limit.", "upgrade": true, "limit": limitKey})
+		if !s.planAllowsMore(c, limitKey, count(c)) {
+			refusePlanLimit(c, limitKey)
 			c.Abort()
 			return
 		}

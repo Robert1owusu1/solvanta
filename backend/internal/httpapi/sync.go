@@ -148,9 +148,29 @@ func (s *Server) saveClass(c *gin.Context) {
 		return
 	}
 	body.ID = c.Param("id")
-	if strings.TrimSpace(body.Name) == "" {
+	body.Name = strings.TrimSpace(body.Name)
+	body.Stream = strings.TrimSpace(body.Stream)
+	if body.Name == "" {
 		fail(c, http.StatusBadRequest, "name is required")
 		return
+	}
+	// A new class may exceed the plan's seat, an update may not: editing a
+	// class in a workspace that is already at its class limit stays possible.
+	if _, exists := s.db(c).ClassByID(body.ID); !exists {
+		if !s.planAllowsMore(c, domain.LimitMaxClasses, len(s.db(c).Classes())) {
+			refusePlanLimit(c, domain.LimitMaxClasses)
+			return
+		}
+		// The id is the class code (NAME+STREAM), so a second class with the
+		// same name and stream under a different id would show the same class
+		// twice. The client checks too; this is the authority.
+		for _, existing := range s.db(c).Classes() {
+			if strings.EqualFold(existing.Name, body.Name) &&
+				strings.EqualFold(existing.Stream, body.Stream) {
+				fail(c, http.StatusConflict, "A class with that name and stream already exists")
+				return
+			}
+		}
 	}
 	if body.TeacherID != "" {
 		if t, ok := s.db(c).UserByID(body.TeacherID); !ok || t.Role != domain.RoleTeacher {
