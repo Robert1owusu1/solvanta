@@ -480,6 +480,14 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- PostgreSQL: the seed wrote `fee_structures.academic_year_id` as `NULL` into a
+  `NOT NULL` column, so the demo fee structures were logged and dropped on a
+  real database. The empty id is now written as `''`, matching the schema's
+  default and the memory store.
+- PostgreSQL: migration 017 recreated `users_role_check` without `accountant`,
+  so an upgrade over a database that already had a bursar failed to boot. The
+  check now lists every role in `domain`, including `contentEditor` and
+  `accountant`.
 - Accessibility: menu section labels and the menu filter's placeholder
   were below 4.5:1 against the sidebar; both now pass in light and dark.
   Main lists and the dashboard show content-shaped placeholders while

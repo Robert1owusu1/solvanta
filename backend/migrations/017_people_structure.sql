@@ -12,11 +12,13 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_expires DATE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at TEXT;
 
 -- contentEditor writes curriculum content (question bank, resources) and
--- nothing else. Recreate the check so existing databases accept the role.
+-- nothing else; accountant is the finance-only seat added in Phase 2.
+-- Recreate the check so existing databases (which may already hold rows with
+-- either role) accept them.
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
 ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN
     ('superAdmin','schoolAdmin','headteacher','teacher','parent','student','staff',
-     'educationAuthority','contentEditor'));
+     'educationAuthority','contentEditor','accountant'));
 
 -- Academic years. `terms` is the year's SchoolTerm list, kept in one column
 -- because a term is only meaningful inside its year. Only one row is current.

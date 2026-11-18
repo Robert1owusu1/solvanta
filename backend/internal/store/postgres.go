@@ -858,7 +858,7 @@ func (p *Postgres) SaveFeeStructure(f domain.FeeStructure) error {
 			academic_year_id = EXCLUDED.academic_year_id, active = EXCLUDED.active,
 			updated_at = now()`,
 		f.ID, f.Name, f.ClassID, f.Amount, f.Term, nullStr(f.DueDate),
-		nullStr(f.FeeTypeID), nullStr(f.AcademicYearID), f.Active)
+		nullStr(f.FeeTypeID), f.AcademicYearID, f.Active)
 	if err != nil {
 		p.errLog("SaveFeeStructure", err)
 		return err
