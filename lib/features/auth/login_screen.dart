@@ -5,6 +5,7 @@ import '../../core/api/api_client.dart';
 import '../../core/responsive.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/ui_kit.dart';
+import '../legal/legal_screen.dart';
 import 'auth_repository.dart';
 import 'forgot_password_screen.dart';
 
@@ -314,6 +315,18 @@ class _LoginScreenState extends State<LoginScreen> {
                                   Navigator.of(context).pushNamed('/register'),
                               child: const Text('Create an account',
                                   style: TextStyle(color: Colors.white)),
+                            ),
+                            // A teacher an owner added signs in here with the
+                            // temporary password they were given. The notice
+                            // they are accepting covers the children's data in
+                            // the workspace, so it is readable before sign-in.
+                            TextButton(
+                              onPressed: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                      builder: (_) => const LegalScreen(
+                                          doc: LegalDoc.privacy))),
+                              child: const Text('Privacy & data protection',
+                                  style: TextStyle(color: Colors.white70)),
                             ),
                             const SizedBox(height: 12),
                             Text('Try a demo account',

@@ -829,6 +829,24 @@ func (s *Server) Router() *gin.Engine {
 		user.POST("/:id/unban", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.unbanUser)
 	}
 
+	// An independent workspace's teaching team: the owner (plus the one
+	// co-admin they appoint) adds and manages teachers here. Reads stay open
+	// to the leaders even when a plan omits the feature; only writes are gated.
+	// Normal schools keep using /users behind staff.manage.
+	team := api.Group("/team", s.schoolScope(), s.requireIndependent(),
+		requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin))
+	{
+		team.GET("", s.listTeam)
+		team.POST("", s.requirePlanFeature(domain.FeatTeamManage),
+			s.requirePlanLimit(domain.LimitMaxTeachers, s.seatCount), s.createTeamTeacher)
+		team.PATCH("/:id", s.requirePlanFeature(domain.FeatTeamManage), s.updateTeamTeacher)
+		team.POST("/:id/reset-password", s.requirePlanFeature(domain.FeatTeamManage), s.resetTeamTeacherPassword)
+		team.POST("/:id/ban", s.requirePlanFeature(domain.FeatTeamManage), s.banTeamTeacher)
+		team.POST("/:id/unban", s.requirePlanFeature(domain.FeatTeamManage), s.unbanTeamTeacher)
+		team.POST("/:id/co-admin", s.requirePlanFeature(domain.FeatTeamManage), s.appointCoAdmin)
+		team.DELETE("/:id/co-admin", s.requirePlanFeature(domain.FeatTeamManage), s.removeCoAdmin)
+	}
+
 	students := api.Group("/students", s.schoolScope())
 	{
 		students.GET("", s.listStudents)

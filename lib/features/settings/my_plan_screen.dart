@@ -39,11 +39,13 @@ const _featureLabels = <String, String>{
   Feature.aiQuestionGen: 'AI question generator',
   Feature.analyticsClass: 'Class analytics',
   Feature.transferToSchool: 'Transfer to a school',
+  Feature.teamManage: 'Manage your teaching team',
 };
 
 const _limitLabels = <String, String>{
   'max_students': 'Students',
   'max_classes': 'Classes',
+  'max_teachers': 'Teachers (including you)',
   'ai_pages_per_month': 'AI-marked pages / month',
   'exports_per_month': 'Exports / month',
 };

@@ -22,6 +22,10 @@ abstract final class Feature {
   static const analyticsClass = 'analytics.class';
   static const transferToSchool = 'transfer.toSchool';
 
+  // Narrow management features an independent workspace may use without
+  // unlocking the school-only staff module.
+  static const teamManage = 'team.manage';
+
   // Features an independent workspace does NOT get.
   static const fees = 'fees';
   static const gate = 'gate';

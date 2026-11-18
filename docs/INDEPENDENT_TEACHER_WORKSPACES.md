@@ -1,7 +1,8 @@
 # Independent teacher workspaces — multi-teacher plan
 
-Status: **IT-1 shipped 2026-11-18**; IT-2…IT-5 planned. See each phase for the
-current state and the decision log in §2 for what the product owner confirmed.
+Status: **IT-1 and IT-2 shipped 2026-11-18**; IT-3…IT-5 planned. See each
+phase for the current state and the decision log in §2 for what the product
+owner confirmed.
 Scope: an independent teacher's workspace (`school.kind = independent`) grows from
 "one teacher, one tenant" to a small teaching team led by the teacher who paid,
 with classes, streams, subjects, teacher accounts and freely editable assessments.
@@ -228,7 +229,7 @@ Follow-ups deliberately left to later phases:
 
 ---
 
-### IT-2 — Team workspace: owner creates teachers
+### IT-2 — Team workspace: owner creates teachers — **shipped 2026-11-18**
 
 Goal: teachers who want to share the platform form one workspace owned by the
 teacher who paid; the owner registers them and assigns their main class.
@@ -321,6 +322,45 @@ Client
 - Tests: `test/team_screen_test.dart` (owner sees/adds/resets, co-admin badge,
   teacher role cannot open it), extend `test/rbac_access_test.dart` and
   `test/features/auth/capabilities_test.dart` for `team.manage`.
+
+Implementation notes (2026-11-18, as shipped)
+
+- `team.manage` is a narrow feature separate from the school-only
+  `staff.manage`; the seed plan includes it and it is not in
+  `independentDenied`, so an independent workspace may use it in every mode.
+- Routes live in `backend/internal/httpapi/team.go` under
+  `/api/team` (independent tenants only): `GET`, `POST`, `PATCH /:id`,
+  `POST /:id/reset-password`, `POST /:id/ban`, `POST /:id/unban`,
+  `POST /:id/co-admin`, `DELETE /:id/co-admin`. Reads stay available to
+  `schoolAdmin` even when a plan omits `team.manage`; writes are gated by
+  `requirePlanFeature(domain.FeatTeamManage)` and `POST` additionally by
+  `requirePlanLimit(domain.LimitMaxTeachers, s.seatCount)`.
+- `seatCount` counts every teaching account in the tenant — owner, co-admin
+  and teachers — enforcing decision 5 (a 5-seat plan is the owner + 4).
+  Registration itself is never blocked by the limit.
+- The owner is `school.ownerUserId`. No team route can target the owner:
+  `teamMember` refuses that id, so the owner cannot be reset, suspended or
+  demoted from this screen. The co-admin is the one non-owner `schoolAdmin`;
+  only the owner may edit, reset, suspend, appoint or remove them (the co-admin
+  may edit themselves and step down).
+- `POST /api/users` is untouched and still school-only; `/api/team` never
+  provisions parents, students or guardians.
+- Client: `lib/features/independent/team_screen.dart` is the **My Team**
+  module for the independent owner/co-admin, wired as
+  `_moduleFeature['My Team'] = Feature.teamManage`. It shows seat usage
+  ("N of limit seats used … Seats include you, the owner"), the owner and
+  co-admin badges, main class, suspended state, and create/edit/reset/ban/
+  unban/co-admin actions. A teammate who deep-links to it sees an owner-only
+  message, and `modulesFor(AppRole.teacher)` never contains it.
+- The sign-in screen now links to the privacy/data-protection notice, the
+  minimum the plan asked for a teammate's first sign-in.
+- Tests: `backend/internal/httpapi/independent_team_test.go` (owner creates a
+  teacher who then signs in; teammate 403; cross-workspace 404; duplicate email
+  409; seats include the owner; read at the limit; one co-admin; co-admin runs
+  the team but cannot appoint or suspend the owner; ban/unban/reset; routes
+  refused in a normal school) and `test/team_screen_test.dart` (owner sees the
+  team and the seat copy, adds with a main class, resets, appoints a co-admin,
+  teammate never manages, module grid).
 
 Acceptance
 

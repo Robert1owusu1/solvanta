@@ -36,6 +36,7 @@ const (
 const (
 	LimitMaxStudents     = "max_students"
 	LimitMaxClasses      = "max_classes"
+	LimitMaxTeachers     = "max_teachers"
 	LimitAIPagesPerMonth = "ai_pages_per_month"
 	LimitExportsPerMonth = "exports_per_month"
 )
@@ -148,7 +149,7 @@ func allFeaturesOn() map[string]bool {
 
 func unlimited() map[string]*int {
 	return map[string]*int{
-		LimitMaxStudents: nil, LimitMaxClasses: nil,
+		LimitMaxStudents: nil, LimitMaxClasses: nil, LimitMaxTeachers: nil,
 		LimitAIPagesPerMonth: nil, LimitExportsPerMonth: nil,
 	}
 }

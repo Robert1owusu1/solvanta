@@ -8,6 +8,21 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Independent-workspace teaching team (workflow IT-2). The teacher who owns an
+  independent workspace now has a **My Team** module: they add a teacher with
+  name, email, phone, a temporary password and a main class; edit the name,
+  phone or main class; reset a password (which signs the teacher out
+  everywhere); suspend and reinstate an account; and appoint exactly one
+  co-admin who can run the team while the owner is away. Seats count the owner,
+  so a 5-seat plan is the owner plus four teachers, and the screen says
+  "Seats include you, the owner"; going over the plan's `max_teachers` returns
+  the shared `403 {"upgrade": true}` prompt. New API routes live under
+  `/api/team` and are available only in an independent workspace (a normal
+  school keeps `staff.manage` and `POST /api/users`); a teammate cannot reach
+  them, and no team action can target or demote the owner. The sign-in screen
+  now links to the privacy/data-protection notice for a teacher's first
+  sign-in.
+
 - Independent-teacher classes and streams (workflow IT-1). An independent
   workspace now has a **My Classes** module that lists classes grouped with
   their streams and active student counts, adds a class with several streams in

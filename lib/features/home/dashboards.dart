@@ -44,6 +44,7 @@ import '../fees/fee_analytics_screen.dart';
 import '../fees/fee_types_screen.dart';
 import '../fees/bulk_invoices_screen.dart';
 import '../independent/my_classes_screen.dart';
+import '../independent/team_screen.dart';
 import '../interventions/interventions_screen.dart';
 import '../inventory/inventory_analytics_screen.dart';
 import '../inventory/inventory_screen.dart';
@@ -276,6 +277,13 @@ final _myClassesModule = Module(Icons.class_outlined, 'My Classes',
     NavSection.people,
     subtitle: 'Your classes, streams & grading',
     builder: (_) => const MyClassesScreen());
+
+/// The independent owner's (and co-admin's) teaching team. The owner is the
+/// first seat; teammates never see this module, so they cannot add accounts.
+final _myTeamModule = Module(Icons.groups_2_outlined, 'My Team',
+    NavSection.people,
+    subtitle: 'Teachers, seats & co-admin',
+    builder: (_) => const TeamScreen());
 
 final _teacherModules = [
   Module(Icons.people, 'My Students', NavSection.people,
@@ -690,6 +698,7 @@ List<Module> modulesFor(AppRole role) {
   final workspaceAdmin = independent && role == AppRole.schoolAdmin;
   final modules = [
     if (workspaceAdmin) _myClassesModule,
+    if (workspaceAdmin) _myTeamModule,
     ...base.where(
         (m) => !(workspaceAdmin && m.label == 'School & Classes')),
     if (independent) _myPlanModule,
@@ -707,6 +716,7 @@ const _moduleFeature = <String, String>{
   'Students': Feature.studentsRegister,
   'My Students': Feature.studentsRegister,
   'My Classes': Feature.classesManage,
+  'My Team': Feature.teamManage,
   'School & Classes': Feature.classesManage,
   'Assessments': Feature.assessmentsCreate,
   'Question Bank': Feature.questionBank,

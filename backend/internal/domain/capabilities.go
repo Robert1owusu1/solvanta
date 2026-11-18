@@ -20,6 +20,10 @@ const (
 	FeatAnalyticsClass     = "analytics.class"
 	FeatTransferToSchool   = "transfer.toSchool"
 
+	// Narrow management features an independent workspace may use without
+	// unlocking the school-only staff module.
+	FeatTeamManage = "team.manage"
+
 	// Features an independent workspace does NOT get.
 	FeatFees            = "fees"
 	FeatGate            = "gate"
@@ -38,6 +42,7 @@ var AllFeatures = []string{
 	FeatAssessmentsCreate, FeatMarkingAI, FeatScoresManual, FeatScoresBulkUpload,
 	FeatScoreSheet, FeatExportXlsx, FeatExportPdf, FeatQuestionBank,
 	FeatAIQuestionGen, FeatAnalyticsClass, FeatTransferToSchool,
+	FeatTeamManage,
 	FeatFees, FeatGate, FeatSMS, FeatStaffManage, FeatAnnouncements,
 	FeatReportApproval, FeatAnalyticsSchool, FeatAudit, FeatParentStudent,
 }

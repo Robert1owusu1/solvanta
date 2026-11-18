@@ -309,6 +309,62 @@ class RemoteDataSource {
       .map((e) => User.fromJson(e as JsonMap))
       .toList();
 
+  // --- Independent workspace team ------------------------------------------
+
+  /// The owner and every teaching account in an independent workspace.
+  Future<List<User>> team() async => ((await client.get('/api/team')) as List)
+      .map((e) => User.fromJson(e as JsonMap))
+      .toList();
+
+  Future<User> createTeamTeacher({
+    required String name,
+    required String email,
+    required String phone,
+    required String password,
+    String classId = '',
+  }) async =>
+      User.fromJson(await client.post('/api/team', {
+        'name': name,
+        'email': email,
+        'phone': phone,
+        'password': password,
+        'classId': classId,
+      }) as JsonMap);
+
+  Future<User> updateTeamTeacher(
+    String id, {
+    String? name,
+    String? phone,
+    String? classId,
+  }) async =>
+      User.fromJson(await client.patch('/api/team/$id', {
+        'name': ?name,
+        'phone': ?phone,
+        'classId': ?classId,
+      }) as JsonMap);
+
+  Future<void> resetTeamTeacherPassword(String id, String password) =>
+      client.post('/api/team/$id/reset-password', {'new': password});
+
+  Future<User> banTeamTeacher(
+    String id, {
+    required String reason,
+    String expires = '',
+  }) async =>
+      User.fromJson(await client.post('/api/team/$id/ban', {
+        'reason': reason,
+        'expires': expires,
+      }) as JsonMap);
+
+  Future<User> unbanTeamTeacher(String id) async =>
+      User.fromJson(await client.post('/api/team/$id/unban', {}) as JsonMap);
+
+  Future<User> appointCoAdmin(String id) async =>
+      User.fromJson(await client.post('/api/team/$id/co-admin', {}) as JsonMap);
+
+  Future<User> removeCoAdmin(String id) async =>
+      User.fromJson(await client.delete('/api/team/$id/co-admin') as JsonMap);
+
   Future<List<Student>> students() async =>
       ((await client.get('/api/students')) as List)
           .map((e) => Student.fromJson(e as JsonMap))
