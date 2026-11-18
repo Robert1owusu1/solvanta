@@ -8,6 +8,14 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Firebase Hosting for the web app. `firebase.json` / `.firebaserc` publish
+  `build/web` to project `solvedu-36af6` (`https://solvedu-36af6.web.app`) with
+  a `no-cache` shell so a new release is picked up immediately. The CI
+  `build-web` job on `main` now deploys the bundle it already builds, once the
+  `FIREBASE_SERVICE_ACCOUNT_SOLVEDU_36AF6` secret exists; without it the job
+  stays green and only skips the deploy. `docs/DEPLOYMENT.md` documents the
+  one-command deploy and Firebase App Distribution for Android testers.
+
 - Compliance reports (EduMetrics parity, Phase 6e). `compliance/reports` stores
   a snapshot of what the school already holds: enrolment per class by gender
   and age band, attendance compliance over a window (the last 90 days by
