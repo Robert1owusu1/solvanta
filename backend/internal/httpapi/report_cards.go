@@ -30,7 +30,7 @@ func (s *Server) reportCardScopeOK(c *gin.Context, studentID string) bool {
 		fail(c, http.StatusNotFound, "Student not found")
 		return false
 	}
-	if !teacherCoversClass(u, st.ClassID) {
+	if !s.teacherCoversClass(c, u, st.ClassID) {
 		fail(c, http.StatusForbidden, "You may only view your own class's report cards")
 		return false
 	}
@@ -171,7 +171,7 @@ func (s *Server) listPublishedReportCards(c *gin.Context) {
 		}
 		if u.Role == domain.RoleTeacher {
 			student, ok := s.db(c).StudentByID(r.StudentID)
-			if !ok || !teacherCoversClass(u, student.ClassID) {
+			if !ok || !s.teacherCoversClass(c, u, student.ClassID) {
 				continue
 			}
 		}

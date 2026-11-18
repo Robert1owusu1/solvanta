@@ -25,6 +25,7 @@ abstract final class Feature {
   // Narrow management features an independent workspace may use without
   // unlocking the school-only staff module.
   static const teamManage = 'team.manage';
+  static const structureManage = 'structure.manage';
 
   // Features an independent workspace does NOT get.
   static const fees = 'fees';

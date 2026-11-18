@@ -75,7 +75,7 @@ func (s *Server) createDraftPreviewLink(c *gin.Context) {
 		return
 	}
 	u := currentUser(c)
-	if !teacherCoversClass(u, a.ClassID) {
+	if !s.teacherCoversClass(c, u, a.ClassID) {
 		fail(c, http.StatusForbidden, "You may only share your own class's papers")
 		return
 	}

@@ -771,16 +771,19 @@ func (s *Server) Router() *gin.Engine {
 	}
 
 	// Structure & people (parity Phase 1). Reads are open to every signed-in
-	// user; configuration writes are leadership-only.
+	// user; configuration writes are leadership-only and gated by
+	// structure.manage (an independent workspace buys it separately from the
+	// school-only staff module).
+	structurePlan := s.requirePlanFeature(domain.FeatStructureManage)
 	years := api.Group("/academic/years", s.schoolScope())
 	{
 		years.GET("", s.listAcademicYears)
-		years.POST("", requireRole(structureWriters...), s.createAcademicYear)
-		years.PUT("/:id", requireRole(structureWriters...), s.updateAcademicYear)
-		years.DELETE("/:id", requireRole(structureWriters...), s.deleteAcademicYear)
-		years.POST("/:id/activate", requireRole(structureWriters...), s.activateAcademicYear)
+		years.POST("", requireRole(structureWriters...), structurePlan, s.createAcademicYear)
+		years.PUT("/:id", requireRole(structureWriters...), structurePlan, s.updateAcademicYear)
+		years.DELETE("/:id", requireRole(structureWriters...), structurePlan, s.deleteAcademicYear)
+		years.POST("/:id/activate", requireRole(structureWriters...), structurePlan, s.activateAcademicYear)
 		years.GET("/:id/current", s.academicYearCurrent)
-		years.POST("/:id/rollover", requireRole(structureWriters...), s.rolloverAcademicYear)
+		years.POST("/:id/rollover", requireRole(structureWriters...), structurePlan, s.rolloverAcademicYear)
 		years.GET("/:id/terms", s.academicYearTerms)
 	}
 
@@ -788,22 +791,22 @@ func (s *Server) Router() *gin.Engine {
 	{
 		structure.GET("/classes-subjects", s.listClassSubjects)
 		structure.GET("/classes/:id/subjects/:subjectId", s.getClassSubject)
-		structure.PUT("/classes/:id/subjects/:subjectId", requireRole(structureWriters...), s.putClassSubject)
-		structure.DELETE("/classes/:id/subjects/:subjectId", requireRole(structureWriters...), s.deleteClassSubject)
+		structure.PUT("/classes/:id/subjects/:subjectId", requireRole(structureWriters...), structurePlan, s.putClassSubject)
+		structure.DELETE("/classes/:id/subjects/:subjectId", requireRole(structureWriters...), structurePlan, s.deleteClassSubject)
 		structure.GET("/departments", s.listDepartments)
-		structure.POST("/departments", requireRole(structureWriters...), s.saveDepartment)
-		structure.PUT("/departments/:id", requireRole(structureWriters...), s.saveDepartment)
-		structure.DELETE("/departments/:id", requireRole(structureWriters...), s.deleteDepartment)
+		structure.POST("/departments", requireRole(structureWriters...), structurePlan, s.saveDepartment)
+		structure.PUT("/departments/:id", requireRole(structureWriters...), structurePlan, s.saveDepartment)
+		structure.DELETE("/departments/:id", requireRole(structureWriters...), structurePlan, s.deleteDepartment)
 	}
 
 	staff := api.Group("/staff", s.schoolScope())
 	{
 		staff.GET("/assignments", s.listStaffAssignments)
-		staff.POST("/assignments", requireRole(structureWriters...), s.createStaffAssignment)
-		staff.POST("/assignments/bulk", requireRole(structureWriters...), s.bulkStaffAssignments)
-		staff.POST("/assignments/bulk-delete", requireRole(structureWriters...), s.bulkDeleteStaffAssignments)
-		staff.PUT("/assignments/:id", requireRole(structureWriters...), s.updateStaffAssignment)
-		staff.DELETE("/assignments/:id", requireRole(structureWriters...), s.deleteStaffAssignment)
+		staff.POST("/assignments", requireRole(structureWriters...), structurePlan, s.createStaffAssignment)
+		staff.POST("/assignments/bulk", requireRole(structureWriters...), structurePlan, s.bulkStaffAssignments)
+		staff.POST("/assignments/bulk-delete", requireRole(structureWriters...), structurePlan, s.bulkDeleteStaffAssignments)
+		staff.PUT("/assignments/:id", requireRole(structureWriters...), structurePlan, s.updateStaffAssignment)
+		staff.DELETE("/assignments/:id", requireRole(structureWriters...), structurePlan, s.deleteStaffAssignment)
 	}
 
 	users := api.Group("/users", s.schoolScope())

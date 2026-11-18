@@ -8,6 +8,20 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Multi-class teaching scope (workflow IT-3). A teacher now follows their main
+  class **plus every class they are allocated to in Staff Allocations**, so a
+  teacher timetabled for JHS1A and JHS2B sees both rosters, marks attendance
+  and enters marks for both, and is refused JHS1C. The student list, attendance
+  picker, bulk assessments, assessment builder and dashboard panels all use the
+  same scope; a teacher with no allocation behaves exactly as before. Leaders
+  and the workspace owner are never narrowed. On the API the rule is one helper
+  (`teacherClassIDs` / `teacherCoversClass`) reused by marks, analytics,
+  reports, score sheets, transcripts, marking schemes and assignment/question
+  writes. Structure and staff-allocation **writes** are now gated by the new
+  `structure.manage` feature (separate from the school-only `staff.manage`),
+  while reads stay open; the independent owner keeps the Academic Years, School
+  Structure and Staff Allocations screens.
+
 - Independent-workspace teaching team (workflow IT-2). The teacher who owns an
   independent workspace now has a **My Team** module: they add a teacher with
   name, email, phone, a temporary password and a main class; edit the name,

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/models/attendance.dart';
 import '../../core/models/class_room.dart';
 import '../../core/models/student.dart';
+import '../../core/scope/teacher_scope.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/ui_kit.dart';
 import '../auth/auth_repository.dart';
@@ -44,13 +45,18 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   Future<(List<ClassRoom>, List<Student>, String?)> _load() async {
     final repo = StudentsRepository();
-    final classes = await repo.classes();
+    final user = await AuthRepository().currentUser();
+    final allClasses = await repo.classes();
+    final classes = user == null
+        ? allClasses
+        : await TeacherScope.classesFor(user, allClasses);
     final students = await repo.all();
     String? defaultClass;
-    final user = await AuthRepository().currentUser();
     if (user != null && user.isSchoolStaff) {
-      defaultClass =
-          user.classId ?? (classes.isNotEmpty ? classes.first.id : null);
+      final main = user.classId;
+      defaultClass = main != null && classes.any((c) => c.id == main)
+          ? main
+          : (classes.isNotEmpty ? classes.first.id : null);
     }
     return (classes, students, defaultClass);
   }

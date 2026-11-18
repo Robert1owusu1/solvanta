@@ -6,6 +6,7 @@ import '../../core/models/bulk_assessment.dart';
 import '../../core/models/class_room.dart';
 import '../../core/models/student.dart';
 import '../../core/models/subjects.dart';
+import '../../core/scope/teacher_scope.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/ui_kit.dart';
 import '../auth/auth_repository.dart';
@@ -74,10 +75,10 @@ class _BulkAssessmentsScreenState extends State<BulkAssessmentsScreen> {
   Future<_BulkData> _load() async {
     final user = await AuthRepository().currentUser();
     final students = await StudentsRepository().visibleToUser(user);
-    final classes = await StudentsRepository().classes();
-    final visible = user == null || user.role.canViewAllStudents
-        ? classes
-        : classes.where((c) => c.id == user.classId).toList();
+    final allClasses = await StudentsRepository().classes();
+    final visible = user == null
+        ? allClasses
+        : await TeacherScope.classesFor(user, allClasses);
     if (_classId.isEmpty && visible.isNotEmpty) {
       _classId = visible.first.id;
     }

@@ -48,7 +48,7 @@ func (s *Server) transcriptScopeOK(c *gin.Context, studentID string) bool {
 		fail(c, http.StatusNotFound, "Student not found")
 		return false
 	}
-	if !teacherCoversClass(u, st.ClassID) {
+	if !s.teacherCoversClass(c, u, st.ClassID) {
 		fail(c, http.StatusForbidden, "You may only view your own class's records")
 		return false
 	}
@@ -72,7 +72,7 @@ func (s *Server) listTranscripts(c *gin.Context) {
 		}
 		if u.Role == domain.RoleTeacher {
 			st, ok := s.db(c).StudentByID(t.StudentID)
-			if !ok || !teacherCoversClass(u, st.ClassID) {
+			if !ok || !s.teacherCoversClass(c, u, st.ClassID) {
 				continue
 			}
 		}
@@ -100,7 +100,7 @@ func (s *Server) generateTranscript(c *gin.Context) {
 		return
 	}
 	u := currentUser(c)
-	if !teacherCoversClass(u, st.ClassID) {
+	if !s.teacherCoversClass(c, u, st.ClassID) {
 		fail(c, http.StatusForbidden, "You may only generate records for your own class")
 		return
 	}
@@ -175,7 +175,7 @@ func (s *Server) transcriptPreview(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Student not found")
 		return
 	}
-	if !teacherCoversClass(currentUser(c), st.ClassID) {
+	if !s.teacherCoversClass(c, currentUser(c), st.ClassID) {
 		fail(c, http.StatusForbidden, "You may only preview records for your own class")
 		return
 	}

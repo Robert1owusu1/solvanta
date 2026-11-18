@@ -20,9 +20,10 @@ func (s *Server) listStudents(c *gin.Context) {
 	}
 	switch u.Role {
 	case domain.RoleTeacher:
+		classes := s.teacherClassIDs(c, u)
 		var out []domain.Student
 		for _, st := range all {
-			if st.ClassID == u.ClassID {
+			if classes[st.ClassID] {
 				out = append(out, st)
 			}
 		}

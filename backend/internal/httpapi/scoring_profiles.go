@@ -294,7 +294,7 @@ func (s *Server) computeScoringProfile(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Student not found")
 		return
 	}
-	if !s.canViewStudent(currentUser(c), student) || !teacherCoversClass(currentUser(c), student.ClassID) {
+	if !s.canViewStudent(currentUser(c), student) || !s.teacherCoversClass(c, currentUser(c), student.ClassID) {
 		fail(c, http.StatusForbidden, "You may only compute scores for your own class")
 		return
 	}

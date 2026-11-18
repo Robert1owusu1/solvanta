@@ -42,7 +42,7 @@ func (s *Server) notifyGuardians(c *gin.Context) {
 		return
 	}
 	u := currentUser(c)
-	if !teacherCoversClass(u, a.ClassID) {
+	if !s.teacherCoversClass(c, u, a.ClassID) {
 		fail(c, http.StatusForbidden, "You may only notify your own class")
 		return
 	}

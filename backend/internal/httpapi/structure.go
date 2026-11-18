@@ -25,6 +25,40 @@ var teacherRoles = []string{
 	domain.RoleTeacher, domain.RoleStaff, domain.RoleHeadteacher,
 }
 
+// teacherClassIDs is the set of classes a teacher follows: their explicit main
+// class plus every class they hold a staff allocation for (any subject). The
+// owner/co-admin and other leaders are not narrowed here — callers keep their
+// existing role checks. A teacher with no allocation falls back to the main
+// class, which is the pre-IT-3 behaviour.
+func (s *Server) teacherClassIDs(c *gin.Context, u domain.User) map[string]bool {
+	ids := map[string]bool{}
+	if u.ClassID != "" {
+		ids[u.ClassID] = true
+	}
+	if u.Role != domain.RoleTeacher {
+		return ids
+	}
+	for _, a := range s.db(c).StaffAssignments() {
+		if a.UserID == u.ID && a.ClassID != "" {
+			ids[a.ClassID] = true
+		}
+	}
+	return ids
+}
+
+// teacherCoversClass applies the classroom rule to teaching writes and reads:
+// a teacher works on the classes they are allocated to, leaders on any. Other
+// roles are decided by the caller and the route's own gates.
+func (s *Server) teacherCoversClass(c *gin.Context, u domain.User, classID string) bool {
+	if u.Role != domain.RoleTeacher {
+		return true
+	}
+	if classID == "" {
+		return false
+	}
+	return s.teacherClassIDs(c, u)[classID]
+}
+
 func (s *Server) academicYearExists(c *gin.Context, id string) (domain.AcademicYear, bool) {
 	if id == "" {
 		return domain.AcademicYear{}, true

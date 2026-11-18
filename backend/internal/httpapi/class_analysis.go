@@ -307,7 +307,7 @@ func (s *Server) mockAnalysisClass(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Class not found")
 		return
 	}
-	if !teacherCoversClass(currentUser(c), cl.ID) {
+	if !s.teacherCoversClass(c, currentUser(c), cl.ID) {
 		fail(c, http.StatusForbidden, "You may only analyse your own class")
 		return
 	}
@@ -337,7 +337,7 @@ func (s *Server) mockAnalysisStudent(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Student not found")
 		return
 	}
-	if !s.canViewStudent(currentUser(c), student) || !teacherCoversClass(currentUser(c), student.ClassID) {
+	if !s.canViewStudent(currentUser(c), student) || !s.teacherCoversClass(c, currentUser(c), student.ClassID) {
 		fail(c, http.StatusForbidden, "You may only analyse your own class")
 		return
 	}

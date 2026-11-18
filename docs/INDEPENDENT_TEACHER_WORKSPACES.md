@@ -1,6 +1,6 @@
 # Independent teacher workspaces — multi-teacher plan
 
-Status: **IT-1 and IT-2 shipped 2026-11-18**; IT-3…IT-5 planned. See each
+Status: **IT-1, IT-2 and IT-3 shipped 2026-11-18**; IT-4…IT-5 planned. See each
 phase for the current state and the decision log in §2 for what the product
 owner confirmed.
 Scope: an independent teacher's workspace (`school.kind = independent`) grows from
@@ -377,7 +377,7 @@ Acceptance
 
 ---
 
-### IT-3 — Multiple classes and streams per teacher
+### IT-3 — Multiple classes and streams per teacher — **shipped 2026-11-18**
 
 Goal: a teammate can teach more than one class (e.g. JHS1A and JHS2B), switch
 between them, and use the subject/stream structure the owner configured.
@@ -437,6 +437,41 @@ Client
   knows its classes.
 - Tests: `test/teacher_scope_test.dart` (two assigned classes visible, third
   not; switcher persists; owner sees all; offline fallback to main class).
+
+Implementation notes (2026-11-18, as shipped)
+
+- `structure.manage` is a new feature separate from the school-only
+  `staff.manage`. Structure and staff-allocation **writes** now require it;
+  reads stay open so every teacher can discover their classes. An independent
+  workspace may buy it, and the owner/co-admin therefore keeps Academic Years,
+  School Structure and Staff Allocations in the module grid.
+- One server helper decides classroom scope: `teacherClassIDs` returns the
+  teacher's main class (`users.class_id`) plus every `staff_assignments` row
+  for that user; `teacherCoversClass` is its boolean form. Leaders (owner,
+  co-admin, headteacher) are never narrowed. This replaced the old
+  `teacherCoversClass(u, classID)` helper and is used by every marking,
+  analytics, report-card, transcript, score-sheet, marking-scheme, assignment
+  and question-bank path that used to compare with `u.ClassID`.
+- Student reads (`listStudents`, `visibleStudents`) and attendance read/write
+  use the same set, so a teacher allocated to JHS1A and JHS2B sees and marks
+  both and is refused JHS1C with `403`. Assignment and question writes refuse
+  a class outside the teacher's set. A teacher with no allocation keeps exactly
+  the old single-main-class behaviour.
+- Client: `TeacherScope` (`lib/core/scope/teacher_scope.dart`) caches the
+  server's allocation answer per account in local preferences, falls back to
+  the main class offline, and is used by `StudentsRepository.visibleToUser`,
+  the attendance class picker, bulk assessments and the assessment builder.
+  The builder no longer silently saves to a hard-coded `JHS2A`; it defaults to
+  the first class the teacher may use and asks for a class if there is none.
+- The dashboard home panels and the student list use the same scope, so a
+  multi-class teacher's numbers cover both classes.
+- Tests: `backend/internal/httpapi/teacher_scope_test.go` (main class only
+  before an allocation, main + allocation after, JHS1C refused for attendance,
+  owner unaffected, allocation read stays open, no-allocation fallback);
+  `test/teacher_scope_test.dart` (cached multi-class scope, allocation-only,
+  fallback, class list narrowed for a teacher and full for the owner, no class
+  means no classes). `rbac_access_test.dart` now expects the independent owner
+  to keep the structure modules.
 
 Acceptance
 

@@ -54,6 +54,7 @@ void main() {
         Feature.aiQuestionGen,
         Feature.analyticsClass,
         Feature.teamManage,
+        Feature.structureManage,
       ];
       for (final f in allowed) {
         expect(Capabilities.schoolAllows(SchoolKind.independent, f), isTrue,

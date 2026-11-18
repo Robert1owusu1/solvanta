@@ -322,7 +322,7 @@ func (s *Server) submitAssessment(c *gin.Context) {
 		fail(c, http.StatusForbidden, "You may only submit your own class assessments")
 		return
 	}
-	if !teacherCoversClass(u, st.ClassID) {
+	if !s.teacherCoversClass(c, u, st.ClassID) {
 		fail(c, http.StatusForbidden, "You may only capture work for your own class")
 		return
 	}
@@ -392,7 +392,7 @@ func (s *Server) markVerdicts(c *gin.Context) {
 		fail(c, http.StatusNotFound, "No submission for this assessment/student")
 		return
 	}
-	if !teacherCoversClass(currentUser(c), sub.ClassID) {
+	if !s.teacherCoversClass(c, currentUser(c), sub.ClassID) {
 		fail(c, http.StatusForbidden, "You may only mark work for your own class")
 		return
 	}
@@ -493,13 +493,6 @@ func (s *Server) assessmentResults(c *gin.Context) {
 }
 
 // --- helpers ---
-
-// teacherCoversClass applies the classroom rule to capturing and marking: a
-// teacher works on their own class only, school leaders on any. Other roles
-// are decided by the caller and the route's own gates.
-func teacherCoversClass(u domain.User, classID string) bool {
-	return u.Role != domain.RoleTeacher || (classID != "" && classID == u.ClassID)
-}
 
 // formatMarks prints a mark without dropping a half: 7.5 stays 7.5 rather
 // than truncating to 7, and whole marks print without a trailing ".0".

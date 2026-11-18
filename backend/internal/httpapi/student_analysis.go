@@ -28,7 +28,7 @@ func (s *Server) studentAnalysis(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Student not found")
 		return
 	}
-	if !s.canViewStudent(currentUser(c), student) || !teacherCoversClass(currentUser(c), student.ClassID) {
+	if !s.canViewStudent(currentUser(c), student) || !s.teacherCoversClass(c, currentUser(c), student.ClassID) {
 		fail(c, http.StatusForbidden, "You may only analyse your own class")
 		return
 	}

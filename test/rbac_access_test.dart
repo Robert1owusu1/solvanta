@@ -241,10 +241,11 @@ void main() {
       expect(grid, isNot(contains('Fee Types & Structures')));
       expect(grid, isNot(contains('Bulk Invoices')));
       expect(grid, isNot(contains('Fee Analytics')));
-      // Phase 1 shared configuration is school-only too.
-      expect(grid, isNot(contains('Academic Years')));
-      expect(grid, isNot(contains('School Structure')));
-      expect(grid, isNot(contains('Staff Allocations')));
+      // Structure/people configuration is bought with structure.manage (IT-3),
+      // not the school-only staff module, so the owner keeps it.
+      expect(grid, contains('Academic Years'));
+      expect(grid, contains('School Structure'));
+      expect(grid, contains('Staff Allocations'));
       expect(grid, isNot(contains('Guardian Registry')));
       expect(grid, isNot(contains('Accounts & Access')));
       // Official records are school-scoped too; the CSV sheet generator is

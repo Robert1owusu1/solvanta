@@ -23,6 +23,10 @@ const (
 	// Narrow management features an independent workspace may use without
 	// unlocking the school-only staff module.
 	FeatTeamManage = "team.manage"
+	// Academic structure and staff allocation writes (years, class↔subject,
+	// departments, staff assignments). Independent workspaces use this
+	// instead of the school-only staff.manage module.
+	FeatStructureManage = "structure.manage"
 
 	// Features an independent workspace does NOT get.
 	FeatFees            = "fees"
@@ -42,7 +46,7 @@ var AllFeatures = []string{
 	FeatAssessmentsCreate, FeatMarkingAI, FeatScoresManual, FeatScoresBulkUpload,
 	FeatScoreSheet, FeatExportXlsx, FeatExportPdf, FeatQuestionBank,
 	FeatAIQuestionGen, FeatAnalyticsClass, FeatTransferToSchool,
-	FeatTeamManage,
+	FeatTeamManage, FeatStructureManage,
 	FeatFees, FeatGate, FeatSMS, FeatStaffManage, FeatAnnouncements,
 	FeatReportApproval, FeatAnalyticsSchool, FeatAudit, FeatParentStudent,
 }

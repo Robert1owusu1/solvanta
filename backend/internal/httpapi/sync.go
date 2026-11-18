@@ -18,9 +18,10 @@ import (
 func (s *Server) visibleStudents(c *gin.Context, u domain.User) map[string]bool {
 	switch u.Role {
 	case domain.RoleTeacher:
+		classes := s.teacherClassIDs(c, u)
 		ids := map[string]bool{}
 		for _, st := range s.db(c).Students() {
-			if st.ClassID == u.ClassID {
+			if classes[st.ClassID] {
 				ids[st.ID] = true
 			}
 		}

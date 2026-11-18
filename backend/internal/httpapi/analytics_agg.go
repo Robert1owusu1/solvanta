@@ -56,7 +56,7 @@ func (s *Server) analyticsClass(c *gin.Context) (domain.ClassRoom, bool) {
 		fail(c, 404, "Class not found")
 		return domain.ClassRoom{}, false
 	}
-	if !teacherCoversClass(u, cl.ID) {
+	if !s.teacherCoversClass(c, u, cl.ID) {
 		fail(c, 403, "You may only analyse your own class")
 		return domain.ClassRoom{}, false
 	}

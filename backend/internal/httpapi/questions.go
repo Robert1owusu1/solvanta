@@ -87,6 +87,11 @@ func (s *Server) createQuestion(c *gin.Context) {
 	if q.ClassID == "" {
 		q.ClassID = u.ClassID
 	}
+	if u.Role == domain.RoleTeacher && q.ClassID != "" &&
+		!s.teacherCoversClass(c, u, q.ClassID) {
+		fail(c, http.StatusForbidden, "You may only bank questions for your classes")
+		return
+	}
 	if writeFailed(c, s.db(c).SaveQuestion(q)) {
 		return
 	}

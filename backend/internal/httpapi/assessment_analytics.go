@@ -30,7 +30,7 @@ func (s *Server) analyticPapers(c *gin.Context) ([]domain.Assessment, domain.Sch
 			fail(c, http.StatusNotFound, "Class not found")
 			return nil, domain.SchoolTerm{}, "", false
 		}
-		if !teacherCoversClass(u, classID) {
+		if !s.teacherCoversClass(c, u, classID) {
 			fail(c, http.StatusForbidden, "You may only analyse your own class")
 			return nil, domain.SchoolTerm{}, "", false
 		}
@@ -207,7 +207,7 @@ func (s *Server) assessmentTermAnalysis(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Assessment not found")
 		return
 	}
-	if !teacherCoversClass(currentUser(c), a.ClassID) {
+	if !s.teacherCoversClass(c, currentUser(c), a.ClassID) {
 		fail(c, http.StatusForbidden, "You may only analyse your own class")
 		return
 	}
@@ -269,7 +269,7 @@ func (s *Server) assessmentStudentAnalysis(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Student not found")
 		return
 	}
-	if student.ClassID != a.ClassID || !teacherCoversClass(currentUser(c), a.ClassID) {
+	if student.ClassID != a.ClassID || !s.teacherCoversClass(c, currentUser(c), a.ClassID) {
 		fail(c, http.StatusForbidden, "That student did not sit this paper")
 		return
 	}
