@@ -144,3 +144,144 @@ func TestLiveStartDateDefersEnforcement(t *testing.T) {
 		t.Errorf("before the live start date student creation should pass: got %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// TestLivePlanGatesEveryCatalogueFeature is the regression test for the bug
+// where only AI marking honoured the plan: a workspace on a plan with no
+// features could still create classes, students, assessments and questions,
+// record scores, open the score sheet and read analytics.
+func TestLivePlanGatesEveryCatalogueFeature(t *testing.T) {
+	r, _ := newTestServerWithStore(t, Config{})
+	super := bearer(login(t, r, "super@solvanta.app", "super123"))
+	tok, reg := registerIndependent(t, r, "gated@teach.gh")
+
+	do(r, "POST", "/api/plans",
+		`{"id":"plan-locked","name":"Locked","kind":"independent","features":{},"limits":{}}`, super)
+	do(r, "POST", "/api/subscriptions",
+		`{"tenantId":"`+reg.SchoolID+`","planId":"plan-locked","status":"active"}`, super)
+	if rec := do(r, "PUT", "/api/platform/billing", `{"billingMode":"live","graceDays":7}`, super); rec.Code != http.StatusOK {
+		t.Fatalf("go live: %d %s", rec.Code, rec.Body.String())
+	}
+
+	cases := []struct{ method, path string }{
+		{"PUT", "/api/school/classes/JHS1A"},
+		{"DELETE", "/api/school/classes/JHS1A"},
+		{"POST", "/api/students"},
+		{"POST", "/api/assessments"},
+		{"POST", "/api/questions"},
+		{"POST", "/api/questions/ai/requests"},
+		{"POST", "/api/questions/ai/requests/REQ-X/generate"},
+		{"POST", "/api/questions/ai/requests/REQ-X/publish"},
+		{"PUT", "/api/assessments/ASM-X/scores/STU-X"},
+		{"POST", "/api/assessments/ASM-X/scores/bulk"},
+		{"GET", "/api/reports/score-sheet?classId=C1&subjectId=MATH&term=Term%201"},
+		{"GET", "/api/analytics/classes/C1/gaps"},
+		{"GET", "/api/analytics/at-risk"},
+		{"POST", "/api/marking-drafts"},
+	}
+	for _, tc := range cases {
+		rec := do(r, tc.method, tc.path, `{}`, tok)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s: got %d want 403 (%s)", tc.method, tc.path, rec.Code, rec.Body.String())
+			continue
+		}
+		var body map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if body["upgrade"] != true {
+			t.Errorf("%s %s: expected upgrade:true, got %s", tc.method, tc.path, rec.Body.String())
+		}
+	}
+
+	// Reads are never blocked by a plan (the data the teacher already has
+	// stays readable), and the billing screen still works. Existing marking
+	// drafts are data too, so a downgrade must not hide them.
+	for _, path := range []string{
+		"/api/students", "/api/assessments", "/api/questions",
+		"/api/marking-drafts?status=draft", "/api/billing/me",
+	} {
+		if rec := do(r, "GET", path, "", tok); rec.Code != http.StatusOK {
+			t.Errorf("GET %s: got %d want 200 (%s)", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestIndependentOwnerCanSeeAndChangeTheirPlan(t *testing.T) {
+	r, _ := newTestServerWithStore(t, Config{})
+	tok, _ := registerIndependent(t, r, "upgrade@teach.gh")
+
+	rec := do(r, "GET", "/api/billing/me", "", tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("billing/me: %d %s", rec.Code, rec.Body.String())
+	}
+	var before struct {
+		CanManagePlan bool `json:"canManagePlan"`
+		Plan          struct {
+			ID string `json:"id"`
+		} `json:"plan"`
+		AvailablePlans []map[string]any `json:"availablePlans"`
+		Subscription   struct {
+			PlanID string `json:"planId"`
+		} `json:"subscription"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &before)
+	if !before.CanManagePlan {
+		t.Error("the owner of an independent workspace must be able to manage their plan")
+	}
+	if before.Plan.ID != "plan-independent-testing" {
+		t.Errorf("new workspace plan = %q, want the free independent plan", before.Plan.ID)
+	}
+	if len(before.AvailablePlans) < 2 {
+		t.Errorf("available plans = %d, want the free and paid independent plans", len(before.AvailablePlans))
+	}
+	if before.Subscription.PlanID != "plan-independent-testing" {
+		t.Errorf("registration did not record the free subscription: %+v", before.Subscription)
+	}
+
+	// In testing mode the owner may switch to the paid plan for free; the
+	// change is recorded and visible immediately.
+	rec = do(r, "POST", "/api/billing/subscribe",
+		`{"planId":"plan-independent-pro","billingCycle":"term"}`, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("subscribe: %d %s", rec.Code, rec.Body.String())
+	}
+	var after struct {
+		Plan struct {
+			ID string `json:"id"`
+		} `json:"plan"`
+		Subscription struct {
+			PlanID       string `json:"planId"`
+			BillingCycle string `json:"billingCycle"`
+			Status       string `json:"status"`
+		} `json:"subscription"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &after)
+	if after.Plan.ID != "plan-independent-pro" || after.Subscription.PlanID != "plan-independent-pro" {
+		t.Errorf("after upgrade: plan=%q sub=%q, want the pro plan", after.Plan.ID, after.Subscription.PlanID)
+	}
+	if after.Subscription.BillingCycle != "term" || after.Subscription.Status != "testing" {
+		t.Errorf("subscription = %+v, want term/testing", after.Subscription)
+	}
+
+	// A normal school's admin (and a teacher) cannot change the school's plan
+	// from inside the app — that stays a sales arrangement.
+	for _, email := range []string{"admin@solvanta.app", "efua.mensah@school.gh"} {
+		password := "admin123"
+		if email == "efua.mensah@school.gh" {
+			password = "teacher123"
+		}
+		hdr := bearer(login(t, r, email, password))
+		rec := do(r, "POST", "/api/billing/subscribe",
+			`{"planId":"plan-independent-pro"}`, hdr)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s subscribe: got %d want 403", email, rec.Code)
+		}
+	}
+}
+
+func TestSchoolPlanCannotBeSelfSelected(t *testing.T) {
+	r, _ := newTestServerWithStore(t, Config{})
+	tok, _ := registerIndependent(t, r, "wrongkind@teach.gh")
+	rec := do(r, "POST", "/api/billing/subscribe", `{"planId":"plan-school-pro"}`, tok)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("independent workspace choosing a school plan: got %d want 400", rec.Code)
+	}
+}

@@ -1,3 +1,6 @@
+import 'package:flutter/foundation.dart';
+
+import 'billing.dart';
 import 'school.dart';
 
 /// Feature catalogue — mirrors `backend/internal/domain/capabilities.go`. Every
@@ -48,6 +51,10 @@ const _independentDenied = {
 /// The single capability check the client goes through, instead of scattered
 /// `if independent` tests. A normal school allows everything (role gates still
 /// apply); an independent workspace is denied the school-only modules.
+///
+/// Phase 4 layers the workspace's plan on top: in live billing mode a feature
+/// the plan does not include is denied too. Testing mode (and any time the
+/// plan has not loaded yet) keeps every feature open, matching the API.
 abstract final class Capabilities {
   static bool schoolAllows(SchoolKind kind, String feature) {
     if (kind == SchoolKind.independent) {
@@ -64,5 +71,34 @@ abstract final class Capabilities {
   /// cannot use. Defaults to a normal school.
   static SchoolKind currentKind = SchoolKind.school;
 
-  static bool current(String feature) => schoolAllows(currentKind, feature);
+  /// The signed-in workspace's billing status, loaded from `/api/billing/me`
+  /// on every pull. Null means "not loaded yet" — treated as testing so an
+  /// offline or slow start never locks a teacher out of their own data.
+  static MyBilling? currentBilling;
+
+  /// Bumped whenever the plan/billing state changes, so dashboards rebuild
+  /// their module grid after an upgrade without a restart.
+  static final ValueNotifier<int> planRevision = ValueNotifier<int>(0);
+
+  /// Applies a fresh billing document (or clears it on sign-out).
+  static void applyBilling(MyBilling? billing) {
+    currentBilling = billing;
+    planRevision.value++;
+  }
+
+  /// The plan includes [feature] right now. Kind first (independent vs school),
+  /// then the plan — but only once billing is live. Reads are never blocked by
+  /// a plan, which is why this only governs actions/modules.
+  static bool featureAllowed(String feature) {
+    if (!schoolAllows(currentKind, feature)) return false;
+    final billing = currentBilling;
+    if (billing == null || !billing.liveOn) return true;
+    return billing.plan.includes(feature);
+  }
+
+  static bool current(String feature) => featureAllowed(feature);
+
+  /// The current plan's name, for the Account tab, or null when unknown.
+  static String? get currentPlanName => currentBilling?.plan.name;
 }
+

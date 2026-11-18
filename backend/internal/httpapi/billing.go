@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"solvanta/backend/internal/domain"
+	"solvanta/backend/internal/payments"
 )
 
 // Billing, plans and subscriptions (Phase 4). Shipped switched off: the
@@ -15,6 +16,45 @@ import (
 // (pure, unit-tested); this file is the API and the store wiring.
 
 func billingMonth() string { return time.Now().Format("2006-01") }
+
+// addBillingPeriod returns the end date for a cycle starting on start
+// (yyyy-MM-dd): one month for monthly, one school term (three months) for
+// termly. Terms are not calendar-aligned here; the subscription screen shows
+// the exact period so the super admin can adjust it later.
+func addBillingPeriod(start, cycle string) string {
+	d, err := time.Parse("2006-01-02", start)
+	if err != nil {
+		return start
+	}
+	if cycle == domain.CycleTerm {
+		return d.AddDate(0, 3, 0).Format("2006-01-02")
+	}
+	return d.AddDate(0, 1, 0).Format("2006-01-02")
+}
+
+// plansForKind lists the active plans a workspace of this kind may choose.
+func (s *Server) plansForKind(kind string) []domain.Plan {
+	out := []domain.Plan{}
+	for _, p := range s.platform.Plans() {
+		if p.Active && p.Kind == kind {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// canManagePlan reports whether the signed-in user may change this workspace's
+// plan. Only the owner of an independent workspace (the self-registered
+// teacher) may do so; school plans are arranged with sales, and a teacher who
+// merely works in a school cannot change that school's plan.
+func (s *Server) canManagePlan(c *gin.Context) bool {
+	u := currentUser(c)
+	if u.Role == domain.RoleSuperAdmin {
+		return true
+	}
+	sc := s.db(c).School()
+	return sc.IsIndependent() && sc.OwnerUserID != "" && sc.OwnerUserID == u.ID
+}
 
 // subFor resolves a tenant's subscription and plan, defaulting an un-assigned
 // tenant to the seeded free testing plan.
@@ -38,6 +78,12 @@ func (s *Server) subFor(tenantID string) (domain.Subscription, domain.Plan) {
 // response carries upgrade: true so the client can show the upgrade sheet.
 func (s *Server) requirePlanFeature(feature string) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// The platform operator is never blocked by a tenant's plan; they are
+		// administering the platform, not using a school's subscription.
+		if currentUser(c).Role == domain.RoleSuperAdmin {
+			c.Next()
+			return
+		}
 		id := s.db(c).School().ID
 		sub, plan := s.subFor(id)
 		if !domain.FeatureAllowed(s.platform.Settings(), plan, sub, feature, today()) {
@@ -55,6 +101,10 @@ func (s *Server) requirePlanFeature(feature string) gin.HandlerFunc {
 // current usage before this action.
 func (s *Server) requirePlanLimit(limitKey string, count func(c *gin.Context) int) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if currentUser(c).Role == domain.RoleSuperAdmin {
+			c.Next()
+			return
+		}
 		id := s.db(c).School().ID
 		_, plan := s.subFor(id)
 		if !domain.LimitAllowed(s.platform.Settings(), plan, limitKey, count(c), today()) {
@@ -314,22 +364,120 @@ func (s *Server) platformUsage(c *gin.Context) {
 
 // --- Any signed-in user: my billing (Account tab badge + banner) ---
 
-func (s *Server) myBilling(c *gin.Context) {
-	id := s.db(c).School().ID
+// billingPayload is the single shape used by GET /api/billing/me and the
+// self-service upgrade response, so the client never has to reconcile two
+// slightly different billing documents.
+func (s *Server) billingPayload(c *gin.Context) gin.H {
+	sc := s.db(c).School()
+	id := sc.ID
 	settings := s.platform.Settings()
 	sub, plan := s.subFor(id)
 	u, _ := s.platform.Usage(id, billingMonth())
+	// Reflect the live student count so a teacher sees the real billable
+	// figure even before this month's write counter has caught up.
+	if n := len(s.db(c).Students()); n > u.PeakStudents {
+		u.PeakStudents = n
+	}
+	if n := len(s.db(c).Classes()); n > u.Classes {
+		u.Classes = n
+	}
 	billable := u.PeakStudents
-	sendJSON(c, gin.H{
-		"billingMode":   settings.BillingMode,
-		"liveOn":        settings.LiveOn(today()),
-		"liveStartDate": settings.LiveStartDate,
-		"plan":          plan,
-		"subscription":  sub,
-		"usage":         u,
+	return gin.H{
+		"billingMode":     settings.BillingMode,
+		"liveOn":          settings.LiveOn(today()),
+		"liveStartDate":   settings.LiveStartDate,
+		"graceDays":       settings.GraceDays,
+		"schoolKind":      sc.EffectiveKind(),
+		"canManagePlan":   s.canManagePlan(c),
+		"paymentProvider": s.payments.Name(),
+		"plan":            plan,
+		"subscription":    sub,
+		"usage":           u,
+		"availablePlans":  s.plansForKind(sc.EffectiveKind()),
 		"preview": gin.H{
 			"month": domain.InvoiceAmount(plan, domain.CycleMonth, billable),
 			"term":  domain.InvoiceAmount(plan, domain.CycleTerm, billable),
 		},
-	})
+	}
 }
+
+func (s *Server) myBilling(c *gin.Context) { sendJSON(c, s.billingPayload(c)) }
+
+// subscribePlan lets the owner of an independent workspace choose their own
+// plan — the "upgrade myself" path. School plans stay a sales arrangement, so
+// only an independent workspace owner (or the platform operator) may call it.
+//
+// In testing mode no money moves: the switch is recorded so the teacher can
+// preview plans. Once live, a paid plan is charged through the PaymentProvider
+// seam (the mock today; a mobile-money gateway later). The reference is
+// idempotent per tenant/plan/date so a retried request cannot charge twice.
+func (s *Server) subscribePlan(c *gin.Context) {
+	if !s.canManagePlan(c) {
+		fail(c, http.StatusForbidden, "Only the owner of an independent workspace can change its plan")
+		return
+	}
+	var body struct {
+		PlanID       string `json:"planId"`
+		BillingCycle string `json:"billingCycle"`
+		PayerPhone   string `json:"payerPhone"`
+	}
+	if !bind(c, &body) {
+		return
+	}
+	plan, ok := s.platform.PlanByID(body.PlanID)
+	if !ok || !plan.Active || plan.Kind != domain.PlanKindIndependent {
+		fail(c, http.StatusBadRequest, "Choose an active independent plan")
+		return
+	}
+	cycle := body.BillingCycle
+	if cycle != domain.CycleMonth && cycle != domain.CycleTerm {
+		cycle = domain.CycleMonth
+	}
+	sc := s.db(c).School()
+	u, _ := s.platform.Usage(sc.ID, billingMonth())
+	if n := len(s.db(c).Students()); n > u.PeakStudents {
+		u.PeakStudents = n
+	}
+	billable := u.PeakStudents
+	amount := domain.InvoiceAmount(plan, cycle, billable)
+
+	status := domain.SubTesting
+	settings := s.platform.Settings()
+	if settings.LiveOn(today()) {
+		if plan.IsFreeTier || amount <= 0 {
+			status = domain.SubFree
+		} else {
+			res, err := s.payments.Charge(c.Request.Context(), payments.ChargeRequest{
+				TenantID:      sc.ID,
+				AmountPesewas: amount,
+				Currency:      firstNonEmpty(plan.Currency, "GHS"),
+				Reference:     "sub-" + sc.ID + "-" + plan.ID + "-" + today(),
+				PayerPhone:    body.PayerPhone,
+				Description:   plan.Name + " plan (" + cycle + ")",
+			})
+			if err != nil || res.Status != "succeeded" {
+				fail(c, http.StatusPaymentRequired,
+					"Payment could not be completed. Please try again or contact "+salesContactEmail())
+				return
+			}
+			status = domain.SubActive
+		}
+	}
+	sub := domain.Subscription{
+		TenantID:     sc.ID,
+		PlanID:       plan.ID,
+		BillingCycle: cycle,
+		PeriodStart:  today(),
+		PeriodEnd:    addBillingPeriod(today(), cycle),
+		Status:       status,
+	}
+	if err := s.platform.SaveSubscription(sub); err != nil {
+		fail(c, http.StatusInternalServerError, "Could not save the plan change")
+		return
+	}
+	s.audit(c, "subscription.self", sc.ID,
+		"Workspace owner chose plan "+plan.ID+" ("+cycle+", "+status+", "+itoa(amount)+" pesewas)", "")
+	sendJSON(c, s.billingPayload(c))
+}
+
+func salesContactEmail() string { return "sales@solvanta.app" }

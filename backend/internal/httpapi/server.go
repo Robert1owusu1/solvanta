@@ -23,6 +23,7 @@ import (
 	"solvanta/backend/internal/email"
 	"solvanta/backend/internal/metrics"
 	"solvanta/backend/internal/ocr"
+	"solvanta/backend/internal/payments"
 	"solvanta/backend/internal/push"
 	"solvanta/backend/internal/sms"
 	"solvanta/backend/internal/store"
@@ -62,6 +63,10 @@ type Server struct {
 	// platform holds the platform-wide billing data (mode switch, plans,
 	// subscriptions, usage) that lives in `public`, shared by every tenant.
 	platform store.Platform
+
+	// payments collects plan upgrades. The mock provider is the default until
+	// a real mobile-money gateway is wired in; the seam is already here.
+	payments payments.Provider
 
 	// metrics collects request counts/latency for the /metrics endpoint.
 	metrics *metrics.Registry
@@ -107,6 +112,14 @@ func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
 	if pusher == nil {
 		pusher = push.FromEnv()
 	}
+	platform := cfg.Platform
+	if platform == nil {
+		platform = store.NewMemoryPlatform(time.Now().Format("2006-01-02 15:04"))
+	}
+	payer := cfg.Payments
+	if payer == nil {
+		payer = payments.NewMock()
+	}
 	srv := &Server{
 		tenants:  t,
 		sms:      sender,
@@ -116,7 +129,8 @@ func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
 		cfg:      cfg,
 		secret:   []byte(cfg.Secret),
 		ocrs:     ocr.NewRouter(ocr.FromEnv()),
-		platform: store.NewMemoryPlatform(time.Now().Format("2006-01-02 15:04")),
+		platform: platform,
+		payments: payer,
 		metrics:  metrics.New(),
 		revoked:  map[string]time.Time{},
 	}
@@ -701,6 +715,8 @@ func (s *Server) Router() *gin.Engine {
 	api.POST("/subscriptions", requireRole(domain.RoleSuperAdmin), s.assignPlan)
 	// Any signed-in user can read their own billing status (Account badge/banner).
 	api.GET("/billing/me", s.myBilling)
+	// The owner of an independent workspace can choose their own plan.
+	api.POST("/billing/subscribe", s.subscribePlan)
 
 	// Data-subject rights: export a copy of your own data, or erase your account.
 	api.GET("/me/export", s.meExport)
@@ -748,8 +764,10 @@ func (s *Server) Router() *gin.Engine {
 		school.GET("/term", func(c *gin.Context) { sendJSON(c, s.db(c).Term()) })
 		school.PUT("/term", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.updateTerm)
 		school.GET("/classes", func(c *gin.Context) { sendJSON(c, s.db(c).Classes()) })
-		school.PUT("/classes/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.saveClass)
-		school.DELETE("/classes/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.deleteClass)
+		school.PUT("/classes/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+			s.requirePlanFeature(domain.FeatClassesManage), s.saveClass)
+		school.DELETE("/classes/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+			s.requirePlanFeature(domain.FeatClassesManage), s.deleteClass)
 	}
 
 	// Structure & people (parity Phase 1). Reads are open to every signed-in
@@ -818,6 +836,7 @@ func (s *Server) Router() *gin.Engine {
 		// registered before the :id wildcard.
 		students.GET("/guardians", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.listGuardians)
 		students.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+			s.requirePlanFeature(domain.FeatStudentsRegister),
 			s.requirePlanLimit(domain.LimitMaxStudents, func(c *gin.Context) int { return len(s.db(c).Students()) }),
 			s.afterSuccess(s.recordTenantUsage), s.createStudent)
 		students.GET("/:id", s.studentDetail)
@@ -868,26 +887,33 @@ func (s *Server) Router() *gin.Engine {
 	{
 		questions.GET("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff, domain.RoleContentEditor),
 			func(c *gin.Context) { sendJSON(c, s.db(c).Questions()) })
-		questions.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleContentEditor), s.createQuestion)
-		questions.PATCH("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleContentEditor), s.updateQuestion)
-		questions.DELETE("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.deleteQuestion)
+		questions.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleContentEditor),
+			s.requirePlanFeature(domain.FeatQuestionBank), s.createQuestion)
+		questions.PATCH("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleContentEditor),
+			s.requirePlanFeature(domain.FeatQuestionBank), s.updateQuestion)
+		questions.DELETE("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+			s.requirePlanFeature(domain.FeatQuestionBank), s.deleteQuestion)
 		// AI capture/generation: closed on the API for a school in `manual`
 		// marking mode (requireAIMarkingAllowed), the same way the UI hides it.
 		ai := questions.Group("/ai", s.requireAIMarkingAllowed())
 		ai.GET("/requests", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.aiRequests)
-		ai.POST("/requests", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.aiRequest)
+		ai.POST("/requests", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
+			s.requirePlanFeature(domain.FeatAIQuestionGen), s.aiRequest)
 		ai.POST("/requests/:id/generate", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
 			s.requirePlanFeature(domain.FeatMarkingAI),
 			s.afterSuccess(func(c *gin.Context) { s.recordAIUsage(c, 1, 0) }), s.aiGenerate)
 		ai.GET("/requests/:id/ocr", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.aiRequestOCR)
-		ai.POST("/requests/:id/publish", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.aiPublish)
-		ai.POST("/requests/:id/reject", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.aiReject)
+		ai.POST("/requests/:id/publish", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
+			s.requirePlanFeature(domain.FeatAIQuestionGen), s.aiPublish)
+		ai.POST("/requests/:id/reject", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
+			s.requirePlanFeature(domain.FeatAIQuestionGen), s.aiReject)
 	}
 
 	assessments := api.Group("/assessments", s.schoolScope())
 	{
 		assessments.GET("", s.listAssessments)
-		assessments.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createAssessment)
+		assessments.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
+			s.requirePlanFeature(domain.FeatAssessmentsCreate), s.createAssessment)
 		// Bulk create with marks (parity Phase 5): many papers, each with its
 		// class's marks, one transaction per row and a per-row report.
 		assessments.POST("/bulk-create-with-marks", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.requireManualScoresAllowed(), s.bulkCreateAssessmentsWithMarks)
@@ -902,8 +928,10 @@ func (s *Server) Router() *gin.Engine {
 		// Manual score entry (schools that mark on paper). Same RBAC as marking;
 		// closed on the API for a school whose markingMode is `ai`.
 		scoreWriters := requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher)
-		assessments.PUT("/:id/scores/:studentId", scoreWriters, s.requireManualScoresAllowed(), s.putScore)
-		assessments.POST("/:id/scores/bulk", scoreWriters, s.requireManualScoresAllowed(), s.bulkScores)
+		assessments.PUT("/:id/scores/:studentId", scoreWriters, s.requireManualScoresAllowed(),
+			s.requirePlanFeature(domain.FeatScoresManual), s.putScore)
+		assessments.POST("/:id/scores/bulk", scoreWriters, s.requireManualScoresAllowed(),
+			s.requirePlanFeature(domain.FeatScoresBulkUpload), s.bulkScores)
 		assessments.GET("/:id/results", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.assessmentResults)
 
 		// Marking schemes for this assessment
@@ -934,10 +962,12 @@ func (s *Server) Router() *gin.Engine {
 		requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
 		s.requireAIMarkingAllowed())
 	{
-		drafts.POST("", s.createMarkingDraft)
+		// The plan gates new marking work, but never the drafts a teacher
+		// already has: reads stay open so a downgrade cannot hide their data.
+		drafts.POST("", s.requirePlanFeature(domain.FeatMarkingAI), s.createMarkingDraft)
 		drafts.GET("", s.listMarkingDrafts)
 		drafts.GET("/:id", s.getMarkingDraft)
-		drafts.POST("/:id/finalize", s.finalizeMarkingDraft)
+		drafts.POST("/:id/finalize", s.requirePlanFeature(domain.FeatMarkingAI), s.finalizeMarkingDraft)
 	}
 
 	api.GET("/submissions", s.schoolScope(), s.listSubmissions)
@@ -946,8 +976,10 @@ func (s *Server) Router() *gin.Engine {
 	{
 		analytics.GET("/students/:studentId/results", s.studentResults)
 		analytics.GET("/students/:studentId/weak-topics", s.studentWeakTopics)
-		analytics.GET("/classes/:classId/gaps", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.classGaps)
-		analytics.GET("/at-risk", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.atRisk)
+		analytics.GET("/classes/:classId/gaps", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff),
+			s.requirePlanFeature(domain.FeatAnalyticsClass), s.classGaps)
+		analytics.GET("/at-risk", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff),
+			s.requirePlanFeature(domain.FeatAnalyticsClass), s.atRisk)
 	}
 
 	// Analytics parity (Phase 4). Everything below is a read-only projection
@@ -1307,7 +1339,8 @@ func (s *Server) Router() *gin.Engine {
 		reports.GET("/students/:studentId/report-card", s.studentReportCard)
 		reports.GET("/assessments/:id/class-results", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.classResultsReport)
 		// Score sheet (gradebook) for a class + subject in a term; same RBAC.
-		reports.GET("/score-sheet", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.scoreSheetReport)
+		reports.GET("/score-sheet", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff),
+			s.requirePlanFeature(domain.FeatScoreSheet), s.scoreSheetReport)
 		// Feedback from finalized AI-assisted marking (marking_reports.go):
 		// a student's own report follows the report card's visibility, a
 		// class aggregate the class-results roles; a teacher sees only their

@@ -108,6 +108,17 @@ func (s *Server) register(c *gin.Context) {
 	if writeFailed(c, st.SaveUser(nu)) {
 		return
 	}
+	// Give the new workspace an explicit subscription to the free independent
+	// plan. Without this, billing/me fell back to the seed plan implicitly and
+	// the teacher's Account tab had nothing real to show.
+	_ = s.platform.SaveSubscription(domain.Subscription{
+		TenantID:     workspaceID,
+		PlanID:       domain.PlanIndependentFree,
+		BillingCycle: domain.CycleMonth,
+		PeriodStart:  today(),
+		PeriodEnd:    addBillingPeriod(today(), domain.CycleMonth),
+		Status:       domain.SubTesting,
+	})
 
 	c.Set(ctxStoreKey, st)
 	s.audit(c, "auth.register", nu.ID,

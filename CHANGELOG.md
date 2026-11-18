@@ -369,7 +369,12 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   "Testing — free access" badge (and a pre-live warning) in Settings. A
   `PaymentProvider` interface with a mock implementation stands in for the real
   mobile-money gateway. New endpoints under `/api/platform/*`, `/api/plans`,
-  `/api/subscriptions` and `/api/billing/me`.
+  `/api/subscriptions` and `/api/billing/me`. Platform billing data — the mode
+  switch, plans, price history, subscriptions and usage counters — lives in
+  `public` (`027_platform_billing.sql`) instead of server memory, so a restart
+  no longer reverts live billing or plan assignments; a self-registered
+  independent teacher gets an explicit subscription to the free plan, and the
+  independent workspace's **My Plan** screen lets them see and change it.
 
 - Independent teacher workspaces (Phase 3). A teacher whose school is not on
   SOLVANTA can self-register an **independent workspace** — a tenant of their

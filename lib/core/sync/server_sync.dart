@@ -8,6 +8,7 @@ import '../../features/marking/marking_drafts_repository.dart';
 import '../../features/ocr/ocr_repository.dart';
 import '../api/api_client.dart';
 import '../api/remote_data_source.dart';
+import '../models/capabilities.dart';
 import '../models/parent_meeting.dart';
 import '../models/promotion.dart';
 import '../models/term_report.dart';
@@ -138,6 +139,8 @@ class ServerSync extends ChangeNotifier {
 
     await Future.wait([
       mirror('school', remote.school, _store.saveSchool),
+      mirror('billing', remote.myBilling,
+          (b) async => Capabilities.applyBilling(b)),
       mirror('term', remote.term, _store.saveTerm),
       mirror('grading', remote.grading, _store.saveGradingConfig),
       mirror('finished terms', remote.finishedTerms, _store.saveTermHistory),

@@ -65,6 +65,7 @@ import '../reports/reports_screen.dart';
 import '../resources/resources_screen.dart';
 import '../safety/safety_gate_screen.dart';
 import '../safety/safety_training_screen.dart';
+import '../settings/my_plan_screen.dart';
 import '../students/guardian_link_screen.dart';
 import '../students/student_qr_screen.dart';
 import '../students/students_screen.dart';
@@ -257,6 +258,14 @@ final _superAdminModules = [
       builder: (_) => const SmsCreditsScreen()),
   ..._adminModules,
 ];
+
+/// The independent teacher's own plan: what they are on, what it includes,
+/// and the plans they can move to themselves. Not shown in a normal school
+/// (there the plan belongs to the school and is arranged with sales).
+final _myPlanModule = Module(Icons.workspace_premium_outlined, 'My Plan',
+    NavSection.records,
+    subtitle: 'Your plan, usage & upgrade options',
+    builder: (_) => const MyPlanScreen());
 
 final _teacherModules = [
   Module(Icons.people, 'My Students', NavSection.people,
@@ -496,11 +505,11 @@ class AdminDashboard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DashboardScaffold(
-      user: user,
-      listTitle: 'School Management',
-      modules: modulesFor(user.role),
-    );
+    return _planAware(() => DashboardScaffold(
+          user: user,
+          listTitle: 'School Management',
+          modules: modulesFor(user.role),
+        ));
   }
 }
 
@@ -511,11 +520,11 @@ class TeacherDashboard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DashboardScaffold(
-      user: user,
-      listTitle: 'My teaching day',
-      modules: _teacherModules,
-    );
+    return _planAware(() => DashboardScaffold(
+          user: user,
+          listTitle: 'My teaching day',
+          modules: modulesFor(user.role),
+        ));
   }
 }
 
@@ -526,11 +535,11 @@ class ParentDashboard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DashboardScaffold(
-      user: user,
-      listTitle: 'My children',
-      modules: _parentModules,
-    );
+    return _planAware(() => DashboardScaffold(
+          user: user,
+          listTitle: 'My children',
+          modules: modulesFor(user.role),
+        ));
   }
 }
 
@@ -541,11 +550,11 @@ class StudentDashboard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DashboardScaffold(
-      user: user,
-      listTitle: 'My learning',
-      modules: _studentModules,
-    );
+    return _planAware(() => DashboardScaffold(
+          user: user,
+          listTitle: 'My learning',
+          modules: modulesFor(user.role),
+        ));
   }
 }
 
@@ -556,11 +565,11 @@ class StaffDashboard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DashboardScaffold(
-      user: user,
-      listTitle: 'My duties',
-      modules: _staffModules,
-    );
+    return _planAware(() => DashboardScaffold(
+          user: user,
+          listTitle: 'My duties',
+          modules: modulesFor(user.role),
+        ));
   }
 }
 
@@ -645,23 +654,53 @@ class AccountantDashboard extends StatelessWidget {
   }
 }
 
+/// Rebuilds a dashboard when the plan changes (an upgrade from My Plan), so
+/// the module grid reflects the new features without a restart.
+Widget _planAware(Widget Function() build) => ValueListenableBuilder<int>(
+      valueListenable: Capabilities.planRevision,
+      builder: (_, _, _) => build(),
+    );
+
 /// The module set a role may reach — the single source of truth that
 /// [`dashboardFor`] uses. Mirrors the backend's per-route role gates.
-List<Module> modulesFor(AppRole role) => _capabilityFiltered(switch (role) {
-      AppRole.superAdmin => _superAdminModules,
-      AppRole.schoolAdmin || AppRole.headteacher => _adminModules,
-      AppRole.teacher => _teacherModules,
-      AppRole.parent => _parentModules,
-      AppRole.student => _studentModules,
-      AppRole.staff || AppRole.educationAuthority => _staffModules,
-      AppRole.contentEditor => _contentEditorModules,
-      AppRole.accountant => _accountantModules,
-    });
+List<Module> modulesFor(AppRole role) {
+  final base = switch (role) {
+    AppRole.superAdmin => _superAdminModules,
+    AppRole.schoolAdmin || AppRole.headteacher => _adminModules,
+    AppRole.teacher => _teacherModules,
+    AppRole.parent => _parentModules,
+    AppRole.student => _studentModules,
+    AppRole.staff || AppRole.educationAuthority => _staffModules,
+    AppRole.contentEditor => _contentEditorModules,
+    AppRole.accountant => _accountantModules,
+  };
+  final modules = [
+    ...base,
+    if (Capabilities.currentKind == SchoolKind.independent) _myPlanModule,
+  ];
+  // The platform operator is administering tenants, not using one: a tenant
+  // plan must never hide the tools they need (mirrors the API bypass).
+  if (role == AppRole.superAdmin) return modules;
+  return _capabilityFiltered(modules);
+}
 
 /// Module labels that belong to a school-only feature — hidden in an
 /// independent teacher's workspace (the API refuses them too). Keyed by the
 /// module's display label so no new field is needed on [Module].
 const _moduleFeature = <String, String>{
+  'Students': Feature.studentsRegister,
+  'My Students': Feature.studentsRegister,
+  'School & Classes': Feature.classesManage,
+  'Assessments': Feature.assessmentsCreate,
+  'Question Bank': Feature.questionBank,
+  'AI Question Generator': Feature.aiQuestionGen,
+  'Mark Work': Feature.markingAi,
+  'OCR Review': Feature.markingAi,
+  'Marking Feedback': Feature.markingAi,
+  'Analytics': Feature.analyticsClass,
+  'Learning Gaps': Feature.analyticsClass,
+  'Learning Profiles': Feature.analyticsClass,
+  'Report Card Designer': Feature.exportPdf,
   'Staff & Teachers': Feature.staffManage,
   'Parent Linking': Feature.parentStudent,
   'Academic Years': Feature.staffManage,
@@ -702,15 +741,26 @@ const _moduleFeature = <String, String>{
   'Compliance': Feature.analyticsSchool,
 };
 
-/// Removes modules the current workspace's kind cannot use (independent
-/// teachers lose the school-only modules). A normal school keeps everything.
-List<Module> _capabilityFiltered(List<Module> modules) {
-  if (Capabilities.currentKind == SchoolKind.school) return modules;
-  return [
-    for (final m in modules)
-      if (Capabilities.current(_moduleFeature[m.label] ?? 'always')) m,
-  ];
+/// Whether a module's feature is available. "Reports & Export" is the one
+/// module with two plan flags (Excel and PDF): it stays visible while either
+/// export format is included.
+bool _moduleAllowed(String label) {
+  if (label == 'Reports & Export') {
+    return Capabilities.current(Feature.exportXlsx) ||
+        Capabilities.current(Feature.exportPdf);
+  }
+  final feature = _moduleFeature[label];
+  return feature == null || Capabilities.current(feature);
 }
+
+/// Removes modules the current workspace's kind or plan cannot use (an
+/// independent teacher loses the school-only modules; in live billing mode a
+/// plan without a feature hides it too). Testing mode keeps everything open.
+List<Module> _capabilityFiltered(List<Module> modules) => [
+      for (final m in modules)
+        if (_moduleAllowed(m.label)) m,
+    ];
+
 
 /// The dashboard widget for a signed-in [user].
 Widget dashboardFor(User user) => switch (user.role) {
