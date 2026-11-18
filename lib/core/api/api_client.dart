@@ -57,6 +57,28 @@ class ApiClient {
   /// so API-mode features work beyond auth without re-authentication.
   static String? sharedToken;
 
+  /// Called when a request that carried a bearer token is answered 401: the
+  /// session is dead (expired, revoked, signed with another secret, or its
+  /// school/user no longer exists), not just this one call. The app wires this
+  /// to a sign-out and return to the sign-in screen, so a stale token cannot
+  /// keep every pull and screen retrying forever.
+  ///
+  /// Credential checks are excluded — a wrong password on `DELETE /api/me` or
+  /// `PATCH /api/users/:id/password`, and every `/auth/*` call — because those
+  /// answer 401 too but the session itself is fine.
+  static Future<void> Function()? onSessionExpired;
+
+  /// Latched once a 401 has expired the session; a successful login clears it.
+  static bool _sessionExpired = false;
+
+  /// Test hook: forget the latch and any wired handler.
+  @visibleForTesting
+  static void resetSessionExpiryForTests() {
+    _sessionExpired = false;
+    onSessionExpired = null;
+    sharedToken = null;
+  }
+
   String? _token;
 
   /// Bearer token attached to every request once `login()` succeeds. Setting
@@ -67,6 +89,7 @@ class ApiClient {
     _token = value;
     if (value != null && value.isNotEmpty) {
       sharedToken = value;
+      _sessionExpired = false;
     } else {
       sharedToken = null;
     }
@@ -183,9 +206,13 @@ class ApiClient {
     bool? offlineQueue,
   }) async {
     final uri = Uri.parse('$baseUrl$path');
+    // The token this request actually carries: after a re-login an older
+    // client may still hold the previous session's token, and its 401 must
+    // not tear down the fresh session (see [_expireSessionIfDead]).
+    final bearer = token;
     final headers = <String, String>{
       if (body != null) 'Content-Type': 'application/json',
-      if (token != null && token!.isNotEmpty) 'Authorization': 'Bearer $token',
+      if (bearer != null && bearer.isNotEmpty) 'Authorization': 'Bearer $bearer',
     };
 
     // --- Offline outbox decision ---------------------------------------
@@ -221,6 +248,7 @@ class ApiClient {
       };
       return _decode(res);
     } on ApiException catch (e) {
+      if (e.statusCode == 401) _expireSessionIfDead(method, path, bearer);
       // A 401/403 on a mutating request means the *session* is wrong, not the
       // payload: the record is valid and only the credential is stale. Capture
       // it in the outbox exactly as an outage would, so it is retried after a
@@ -243,6 +271,35 @@ class ApiClient {
     } on http.ClientException catch (e) {
       throw networkFailure(e.message);
     }
+  }
+
+  /// Whether [path] answers 401 for a *wrong password* while the session is
+  /// still valid, rather than for an expired or revoked token.
+  static bool _isCredentialCheck(String method, String path) {
+    if (path.startsWith('/auth')) return true;
+    if (method == 'DELETE' && path == '/api/me') return true;
+    return method == 'PATCH' &&
+        RegExp(r'^/api/users/[^/]+/password$').hasMatch(path);
+  }
+
+  /// A token-bearing request was answered 401: drop the token and tell the app
+  /// once, so it signs out instead of retrying a session nothing accepts.
+  ///
+  /// [carried] is the token the failed request sent. It must still be the
+  /// live one: a client built before a re-login keeps the old token, and its
+  /// 401 says nothing about the session the app is using now.
+  void _expireSessionIfDead(String method, String path, String? carried) {
+    if (carried == null || carried.isEmpty || _sessionExpired) return;
+    if (_isCredentialCheck(method, path)) return;
+    if (carried != (sharedToken ?? _token)) {
+      if (_token == carried) _token = null;
+      return;
+    }
+    _sessionExpired = true;
+    _token = null;
+    sharedToken = null;
+    final handler = onSessionExpired;
+    if (handler != null) unawaited(handler());
   }
 
   /// Best-effort enqueue — never throws or rejects, because the caller is

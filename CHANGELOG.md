@@ -488,6 +488,16 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A session the server no longer honours (expired, revoked, signed with another
+  secret, or naming a school/user that no longer exists) kept the app
+  "signed in": every background pull and screen retried the dead bearer token,
+  logging 401 forever while the operator saw stale local data with no way back
+  to the sign-in form. A 401 on any request that carried a token now drops the
+  token once, signs out, and returns to sign-in with a notice. Credential
+  checks (`/auth/*`, `DELETE /api/me`, password changes) are excluded, and a
+  client left over from before a re-login cannot end the new session. The
+  Schools screen also shares one in-flight read, so a burst of retries cannot
+  stack `/api/schools` calls.
 - PostgreSQL: the seed wrote `fee_structures.academic_year_id` as `NULL` into a
   `NOT NULL` column, so the demo fee structures were logged and dropped on a
   real database. The empty id is now written as `''`, matching the schema's

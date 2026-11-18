@@ -36,9 +36,21 @@ class _SchoolsScreenState extends State<SchoolsScreen> {
 
   bool get _online => widget.client != null || ApiClient.isConfigured;
 
-final Set<String> _suspended = {};
+  /// In-flight schools read, if any.
+  ///
+  /// The screen can ask for a reload from several places at once (initial
+  /// build, Retry, after onboarding, returning from a transfer). Sharing one
+  /// request keeps a burst of 401s — or a tap-happy Retry — from stacking
+  /// calls against the server.
+  Future<List<School>>? _pending;
 
-  Future<List<School>> _load() async {
+  final Set<String> _suspended = {};
+
+  Future<List<School>> _load() {
+    return _pending ??= _fetch().whenComplete(() => _pending = null);
+  }
+
+  Future<List<School>> _fetch() async {
     final rows =
         (await _api.get('/api/schools') as List).cast<Map<String, dynamic>>();
     _suspended
