@@ -48,7 +48,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
   Color _subjectColor(String id) {
     // Brand rule: decorative category colors come from the navy ramp plus the
     // single gold accent — no off-brand hues (was purple/teal/magenta).
-    const palette = [
+    final palette = [
       AppTheme.navy900,
       AppTheme.navy700,
       AppTheme.navy500,
@@ -56,7 +56,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
       AppTheme.navy300,
       AppTheme.navy200,
       AppTheme.navy700,
-      AppTheme.gold,
+      AppColors.gold,
     ];
     return palette[id.hashCode.abs() % palette.length];
   }

@@ -235,7 +235,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
                       ? Icon(Icons.schedule, color: AppColors.muted)
                       : Icon(Icons.emoji_events,
                           color: pct >= 50
-                              ? AppTheme.gold
+                              ? AppColors.gold
                               : AppColors.notAttempted),
                   onTap: s == null
                       ? null

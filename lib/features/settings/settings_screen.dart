@@ -263,7 +263,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SvSectionTitle('Data & storage'),
               _SwitchRow(
                 icon: Icons.data_saver_on_outlined,
-                color: AppTheme.gold,
+                color: AppColors.gold,
                 title: 'Data saver (offline lite)',
                 subtitle: 'Prefer cached data, skip shimmer and heavy fetches',
                 value: s.dataSaver,

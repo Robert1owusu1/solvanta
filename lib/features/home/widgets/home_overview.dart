@@ -543,7 +543,7 @@ class _AccentBar extends StatelessWidget {
       width: 3,
       height: 16,
       decoration: BoxDecoration(
-        color: AppTheme.gold,
+        color: AppColors.gold,
         borderRadius: BorderRadius.circular(2),
       ),
     );
@@ -559,7 +559,7 @@ class _OverviewCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       margin: const EdgeInsets.fromLTRB(16, 2, 16, 12),
-      color: AppColors.surface,
+      color: AppColors.elevated,
       child: child,
     );
   }

@@ -105,7 +105,7 @@ class _StudentIdScannerScreenState extends State<StudentIdScannerScreen> {
                       width: 240,
                       height: 240,
                       decoration: BoxDecoration(
-                        border: Border.all(color: AppTheme.gold, width: 3),
+                        border: Border.all(color: AppColors.gold, width: 3),
                         borderRadius: BorderRadius.circular(20),
                       ),
                     ),
@@ -187,7 +187,7 @@ class _CameraError extends StatelessWidget {
         children: [
           Icon(
             denied ? Icons.no_photography : Icons.videocam_off,
-            color: AppTheme.gold,
+            color: AppColors.gold,
             size: 44,
           ),
           const SizedBox(height: 14),

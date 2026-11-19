@@ -167,7 +167,7 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
   Color _kindColor(String kind) => switch (kind) {
         'video' => AppTheme.brandLight,
         'worksheet' => AppTheme.navy500,
-        'lessonPlan' => AppTheme.gold,
+        'lessonPlan' => AppColors.gold,
         _ => AppTheme.brand,
       };
 

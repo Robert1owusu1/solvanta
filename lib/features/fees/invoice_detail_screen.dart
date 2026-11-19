@@ -210,7 +210,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                   margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: AppColors.surface,
+                    color: AppColors.elevated,
                     borderRadius: BorderRadius.circular(18),
                     border: Border.all(color: AppColors.border),
                   ),
@@ -251,7 +251,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                   margin: const EdgeInsets.symmetric(horizontal: 16),
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: AppColors.surface,
+                    color: AppColors.elevated,
                     borderRadius: BorderRadius.circular(18),
                     border: Border.all(color: AppColors.border),
                   ),
@@ -499,7 +499,7 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
       child: Container(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
         decoration: BoxDecoration(
-          color: AppColors.surface,
+          color: AppColors.elevated,
           borderRadius: const BorderRadius.vertical(
             top: Radius.circular(24),
           ),
@@ -697,7 +697,7 @@ class _ReceiptSheetState extends State<_ReceiptSheet> {
       child: Container(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
         decoration: BoxDecoration(
-          color: AppColors.surface,
+          color: AppColors.elevated,
           borderRadius: const BorderRadius.vertical(
             top: Radius.circular(24),
           ),

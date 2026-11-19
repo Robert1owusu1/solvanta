@@ -171,7 +171,15 @@ class _MarkingSchemeEditorScreenState extends State<MarkingSchemeEditorScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message),
+        content: Text(
+          message,
+          style: danger
+              ? TextStyle(
+                  color: AppColors.onIncorrect,
+                  fontWeight: FontWeight.w600,
+                )
+              : null,
+        ),
         backgroundColor: danger ? AppColors.dangerSolid : null,
       ),
     );
@@ -993,7 +1001,7 @@ class _AnswerRowCard extends StatelessWidget {
                         answer.isPrimary ? Icons.star : Icons.star_border,
                         size: 20,
                         color: answer.isPrimary
-                            ? AppTheme.gold
+                            ? AppColors.gold
                             : AppColors.muted,
                       ),
                     ),
@@ -1277,7 +1285,7 @@ class _PreviewTile extends StatelessWidget {
                           : Icons.star_border,
                       size: 14,
                       color: question.answers[i].isPrimary
-                          ? AppTheme.gold
+                          ? AppColors.gold
                           : AppColors.muted,
                     ),
                     const SizedBox(width: 6),

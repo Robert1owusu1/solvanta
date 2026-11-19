@@ -89,9 +89,9 @@ class _NotificationsInboxBodyState extends State<NotificationsInboxBody> {
         NotificationKind.intervention => AppTheme.navy200,
         NotificationKind.message => AppTheme.navy700,
         NotificationKind.assignment => AppTheme.navy500,
-        NotificationKind.announcement => AppTheme.gold,
+        NotificationKind.announcement => AppColors.gold,
         NotificationKind.system => AppColors.notAttempted,
-        NotificationKind.reportCard => AppTheme.gold,
+        NotificationKind.reportCard => AppColors.gold,
         NotificationKind.meeting => AppTheme.navy700,
       };
 

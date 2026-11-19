@@ -110,7 +110,7 @@ class _SvDataTableState<T> extends State<SvDataTable<T>> {
     return Padding(
       padding: widget.padding,
       child: Material(
-        color: AppColors.surface,
+        color: AppColors.elevated,
         borderRadius: BorderRadius.circular(14),
         clipBehavior: Clip.antiAlias,
         child: DecoratedBox(
