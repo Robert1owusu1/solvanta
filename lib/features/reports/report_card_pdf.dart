@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -710,6 +711,60 @@ class ReportCardData {
       ? null
       : 100 * subjectsPassed / subjectsMarked;
 
+  // --- Performance insights (strengths vs. things to work on) -------------
+
+  /// The average that counts as a strength: the floor of the scheme's top
+  /// band (`80` on the GES 9-point scale, `75` on the WAEC one).
+  double get strongAt {
+    var top = 0.0;
+    for (final b in scheme.bands) {
+      if (b.min > top) top = b.min;
+    }
+    return top;
+  }
+
+  /// Marked subjects at or above [strongAt] — the pupil's strengths,
+  /// strongest first.
+  List<SubjectResult> get strengthSubjects => [
+        for (final s in _rankedByAverage)
+          if (s.average! >= strongAt) s,
+      ];
+
+  /// Marked subjects that pass but sit below [strongAt] — steady work.
+  List<SubjectResult> get steadySubjects => [
+        for (final s in subjects)
+          if (s.average != null &&
+              s.average! >= scheme.passMark &&
+              s.average! < strongAt)
+            s,
+      ];
+
+  /// Marked subjects below the pass mark, weakest first — the ones that
+  /// need more attention.
+  List<SubjectResult> get focusSubjects {
+    final focus = [
+      for (final s in subjects)
+        if (s.average != null && s.average! < scheme.passMark) s,
+    ];
+    return focus..sort((a, b) => a.average!.compareTo(b.average!));
+  }
+
+  /// Subjects with no mark recorded this term.
+  List<SubjectResult> get unmarkedSubjects => [
+        for (final s in subjects)
+          if (s.average == null) s,
+      ];
+
+  /// [gradeSpread] ordered best band first — the slices of the grade-spread
+  /// pie, so the scheme's own bands pick both the order and the labels.
+  List<(String, int)> get gradeSpreadByBand {
+    final spread = gradeSpread;
+    return [
+      for (final b in scheme.bands)
+        if (spread.containsKey(b.grade)) (b.grade, spread[b.grade]!),
+    ];
+  }
+
   /// Count of each letter grade across marked subjects (`{A: 3, B: 2}`),
   /// for the grade-spread bar.
   Map<String, int> get gradeSpread {
@@ -722,6 +777,32 @@ class ReportCardData {
     }
     return out;
   }
+
+  /// The insights' strengths line: the top-band subjects with their marks,
+  /// or the best so far when nothing reaches [strongAt].
+  String get strengthsLine => strengthSubjects.isNotEmpty
+      ? insightNames(strengthSubjects)
+      : bestSubject == null
+          ? 'no marks yet'
+          : '${bestSubject!.name} ${bestSubject!.averageLabel} · best so far';
+
+  /// The insights' focus line: subjects below the pass mark, weakest
+  /// first — or the all-clear when everything marked has passed.
+  String get focusLine => focusSubjects.isNotEmpty
+      ? insightNames(focusSubjects)
+      : subjectsMarked == 0
+          ? 'no marks yet'
+          : 'none below ${scheme.passMark.round()}% — keep it up';
+}
+
+/// `Mathematics 92.0% · Integrated Science 84.0% · +1 more` — subjects
+/// with their marks, capped at [max] so a long list stays one glanceable
+/// line. Shared by the preview and the printed card so the two can never
+/// disagree on what the insights say.
+String insightNames(List<SubjectResult> list, {int max = 3}) {
+  final out = [for (final s in list.take(max)) '${s.name} ${s.averageLabel}'];
+  if (list.length > max) out.add('+${list.length - max} more');
+  return out.join(' · ');
 }
 
 // ---------------------------------------------------------------------------
@@ -1247,6 +1328,12 @@ final PdfColor _paper = PdfColor.fromInt(AppPalette.light.surface.toARGB32());
 final PdfColor _ink = PdfColor.fromInt(AppPalette.light.ink.toARGB32());
 final PdfColor _muted = PdfColor.fromInt(AppPalette.light.body.toARGB32());
 final PdfColor _hair = PdfColor.fromInt(AppPalette.light.border.toARGB32());
+final PdfColor _correct =
+    PdfColor.fromInt(AppPalette.light.correct.toARGB32());
+final PdfColor _incorrect =
+    PdfColor.fromInt(AppPalette.light.incorrect.toARGB32());
+final PdfColor _notAttempted =
+    PdfColor.fromInt(AppPalette.light.notAttempted.toARGB32());
 
 // Text styles are runtime `final`s rather than `const`: pdf's `TextStyle`
 // const-ctor evaluates its initializer list at compile time, and the analyzer
@@ -1346,6 +1433,20 @@ Future<Uint8List> buildReportCardPdf(
   ReportCardTemplate template,
 ) =>
     buildClassReportPdf([data], template);
+
+/// The body of one printed page for [template] — exported so tests can
+/// measure how much of an A4 sheet a card fills; [buildClassReportPdf]
+/// prints exactly this widget.
+@visibleForTesting
+pw.Widget reportCardPageForTest(
+  ReportCardData data,
+  ReportCardTemplate template,
+) =>
+    switch (template) {
+      ReportCardTemplate.classic => _terminalPage(data),
+      ReportCardTemplate.modern => _modernPage(data),
+      ReportCardTemplate.transcript => _transcriptPage(data),
+    };
 
 /// Every card in [cards] as one A4 PDF, a page each — a whole class printed
 /// in one go.
@@ -1648,7 +1749,7 @@ pw.Widget _ghHeader(ReportCardData d, String title) {
 /// by hand, as on a printed card.
 pw.Widget _ghField(String label, String value, {double labelWidth = 0}) =>
     pw.Padding(
-      padding: const pw.EdgeInsets.only(top: 5),
+      padding: const pw.EdgeInsets.only(top: 4),
       child: pw.Row(
         crossAxisAlignment: pw.CrossAxisAlignment.end,
         children: [
@@ -1709,7 +1810,7 @@ pw.Widget _ghCell(
   PdfColor? fill,
 }) => pw.Container(
   color: fill,
-  padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 4.5),
+  padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3),
   child: pw.Text(text, textAlign: align, style: style ?? _ghTd),
 );
 
@@ -1730,7 +1831,7 @@ pw.Widget _ghGradingKey(GradingScheme scheme) => pw.Column(
           children: [
             for (final (i, b) in scheme.bands.indexed)
               pw.Padding(
-                padding: const pw.EdgeInsets.symmetric(vertical: 2.5),
+                padding: const pw.EdgeInsets.symmetric(vertical: 1.5),
                 child: pw.Column(
                   children: [
                     pw.Text(b.grade, style: _ghKeyGrade),
@@ -1763,7 +1864,7 @@ final pw.BoxDecoration _ghDotted = pw.BoxDecoration(
 /// A bold label over dotted writing lines; [text] (if any) fills the first,
 /// the rest stay blank for the teacher's pen.
 pw.Widget _ghLines(String label, String text, {int lines = 2}) => pw.Padding(
-  padding: const pw.EdgeInsets.only(top: 7),
+  padding: const pw.EdgeInsets.only(top: 5),
   child: pw.Column(
     crossAxisAlignment: pw.CrossAxisAlignment.stretch,
     children: [
@@ -1775,7 +1876,7 @@ pw.Widget _ghLines(String label, String text, {int lines = 2}) => pw.Padding(
           child: pw.Text(text, style: _body),
         ),
       for (var i = text.isEmpty ? 0 : 1; i < lines; i++)
-        pw.Container(height: 15, decoration: _ghDotted),
+        pw.Container(height: 12, decoration: _ghDotted),
     ],
   ),
 );
@@ -2013,7 +2114,7 @@ pw.Widget _terminalPage(ReportCardData d) => _ghFrame(
         d.termNumber == 3 ? 'Promoted to:' : '',
         endOfYearLabel(d),
       ),
-      pw.SizedBox(height: 10),
+      pw.SizedBox(height: 6),
       _terminalTable(d),
       pw.SizedBox(height: 4),
       pw.Container(
@@ -2048,6 +2149,12 @@ pw.Widget _terminalPage(ReportCardData d) => _ghFrame(
           ),
         ),
       if (d.termNumber >= 2 && d.year.average != null) _ghYearBlock(d),
+      _pwInsights(
+        d,
+        title: _ghSectionTitle('PERFORMANCE INSIGHTS'),
+        font: 5.5,
+        pie: 34,
+      ),
       pw.SizedBox(height: 4),
       pw.Row(
         children: [
@@ -2077,7 +2184,7 @@ pw.Widget _terminalPage(ReportCardData d) => _ghFrame(
       ),
       _ghLines("Class teacher's remarks:", d.remark),
       _ghLines("Headteacher's remarks:", d.headRemark),
-      pw.SizedBox(height: 26),
+      pw.SizedBox(height: 18),
       pw.Row(
         crossAxisAlignment: pw.CrossAxisAlignment.end,
         children: [
@@ -2200,6 +2307,11 @@ pw.Widget _modernPage(ReportCardData d) => pw.Container(
       _title('Subjects'),
       for (final s in d.subjects) _modernSubjectRow(s),
       pw.SizedBox(height: 6),
+      _pwInsights(
+        d,
+        title: pw.Text('Performance insights', style: _section),
+      ),
+      pw.SizedBox(height: 6),
       pw.Divider(thickness: 0.6, color: _hair),
       pw.SizedBox(height: 6),
       pw.Row(
@@ -2281,6 +2393,165 @@ pw.Widget _bar(double? average) {
     ),
   );
 }
+
+// ---------------------------------------------------------------------------
+// Performance insights — the printed twin of the preview's `_pvInsights`
+// ---------------------------------------------------------------------------
+
+/// "Performance insights": how the subjects split (strong, on track,
+/// focus, not marked) and how the grades spread, as two pies with
+/// legends, then the strengths and the subjects that need more attention.
+/// The preview prefixes those two lines with ✓ / ✗; print carries the
+/// pairing in the coloured, bold label instead, because the bundled font
+/// is not guaranteed to have the dingbats.
+pw.Widget _pwInsights(
+  ReportCardData d, {
+  required pw.Widget title,
+  double font = 7,
+  double pie = 40,
+}) {
+  final split = <(String, PdfColor, int)>[
+    ('Strong', _correct, d.strengthSubjects.length),
+    ('On track', _navy, d.steadySubjects.length),
+    ('Focus', _incorrect, d.focusSubjects.length),
+    ('Not marked', _notAttempted, d.unmarkedSubjects.length),
+  ];
+  final bands = d.gradeSpreadByBand;
+  final grades = <(String, PdfColor, int)>[
+    for (var i = 0; i < bands.length; i++)
+      (bands[i].$1, _pwBandTint(i, bands.length), bands[i].$2),
+  ];
+  return pw.Column(
+    crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+    children: [
+      title,
+      pw.SizedBox(height: font),
+      pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          _pwPie([for (final (_, c, n) in split) (n, c)], size: pie),
+          pw.SizedBox(width: font / 2),
+          pw.Expanded(child: _pwLegend(split, font: font)),
+          pw.SizedBox(width: font),
+          _pwPie([for (final (_, c, n) in grades) (n, c)], size: pie),
+          pw.SizedBox(width: font / 2),
+          pw.Expanded(
+            child: grades.isEmpty
+                ? pw.Text(
+                    'No grades yet',
+                    style: pw.TextStyle(fontSize: font, color: _muted),
+                  )
+                : _pwLegend(grades, font: font, wrap: true),
+          ),
+        ],
+      ),
+      pw.SizedBox(height: font / 2),
+      _pwInsight(_correct, 'Strengths', d.strengthsLine, font: font),
+      _pwInsight(_incorrect, 'Needs focus', d.focusLine, font: font),
+    ],
+  );
+}
+
+/// One pie of [slices] at [size]. The grid divides by the total, so an
+/// empty share list gets a flat placeholder instead of reaching it.
+pw.Widget _pwPie(List<(num, PdfColor)> slices, {required double size}) {
+  final live = [for (final s in slices) if (s.$1 > 0) s];
+  return pw.SizedBox(
+    width: size,
+    height: size,
+    child: pw.Chart(
+      grid: pw.PieGrid(),
+      datasets: live.isEmpty
+          ? [pw.PieDataSet(value: 1, color: _hair)]
+          : [
+              for (final (value, colour) in live)
+                pw.PieDataSet(value: value, color: colour),
+            ],
+    ),
+  );
+}
+
+/// Navy ramp across the grade bands — darkest for the best grade, the
+/// printed twin of the preview's `_pvBandTint`.
+PdfColor _pwBandTint(int i, int n) {
+  if (n <= 1) return _navy;
+  final t = i / (n - 1);
+  final r = (0x1B + (0xC9 - 0x1B) * t).round();
+  final g = (0x3B + (0xD8 - 0x3B) * t).round();
+  final b = (0x6F + (0xEC - 0x6F) * t).round();
+  return PdfColor.fromInt(0xFF000000 | (r << 16) | (g << 8) | b);
+}
+
+/// Colour swatch + label + count per slice; [wrap] flows the chips into
+/// rows so nine grade bands still fit beside their pie.
+pw.Widget _pwLegend(
+  List<(String, PdfColor, int)> rows, {
+  required double font,
+  bool wrap = false,
+}) {
+  pw.Widget chip((String, PdfColor, int) row) {
+    final (label, colour, count) = row;
+    return pw.Row(
+      mainAxisSize: pw.MainAxisSize.min,
+      children: [
+        pw.Container(width: font, height: font, color: colour),
+        pw.SizedBox(width: font / 2),
+        pw.Text(
+          '$label $count',
+          style: pw.TextStyle(fontSize: font, color: _ink),
+        ),
+      ],
+    );
+  }
+
+  if (wrap) {
+    return pw.Wrap(
+      spacing: font,
+      runSpacing: font / 3,
+      children: [for (final row in rows) chip(row)],
+    );
+  }
+  return pw.Column(
+    crossAxisAlignment: pw.CrossAxisAlignment.start,
+    mainAxisSize: pw.MainAxisSize.min,
+    children: [
+      for (final row in rows)
+        pw.Padding(
+          padding: pw.EdgeInsets.only(bottom: font / 4),
+          child: chip(row),
+        ),
+    ],
+  );
+}
+
+/// `Strengths: Mathematics 92.0% · …` — a bold, coloured label paired
+/// with the words themselves, so the line never rests on colour alone.
+pw.Widget _pwInsight(
+  PdfColor colour,
+  String label,
+  String value, {
+  required double font,
+}) => pw.Padding(
+  padding: pw.EdgeInsets.only(top: font / 4),
+  child: pw.RichText(
+    text: pw.TextSpan(
+      children: [
+        pw.TextSpan(
+          text: '$label: ',
+          style: pw.TextStyle(
+            fontSize: font,
+            fontWeight: pw.FontWeight.bold,
+            color: colour,
+          ),
+        ),
+        pw.TextSpan(
+          text: value,
+          style: pw.TextStyle(fontSize: font, color: _ink),
+        ),
+      ],
+    ),
+  ),
+);
 
 // ---------------------------------------------------------------------------
 // Template 3 — Ghanaian academic transcript

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../core/models/grading.dart';
@@ -17,7 +19,7 @@ import 'term_reports_repository.dart';
 import '../auth/auth_repository.dart';
 
 /// Failures never surface as an exception: a SnackBar on the brand danger
-/// surface (`AppColors.dangerSolid`) with white text.
+/// surface (`AppColors.dangerSolid`) with the spec text colour for that fill.
 void reportCardFailSnack(BuildContext context, String message) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
@@ -25,8 +27,8 @@ void reportCardFailSnack(BuildContext context, String message) {
       SnackBar(
         content: Text(
           message,
-          style: const TextStyle(
-            color: Colors.white,
+          style: TextStyle(
+            color: AppColors.onIncorrect,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -585,6 +587,14 @@ final TextStyle _pvSection = TextStyle(
   fontWeight: FontWeight.w800,
 );
 
+/// The live first-page preview at its A4 design size — exported so tests
+/// can measure how much of the page each template fills (the printed PDF
+/// shares this layout, so content past 594 design units falls off the
+/// bottom of the sheet).
+@visibleForTesting
+Widget reportCardPreviewForTest(ReportCardData data, ReportCardTemplate template) =>
+    _ReportPreview(data: data, template: template);
+
 /// The live first-page preview: a widget replica of the printed page at a
 /// fixed design size, so no PDF rasteriser (or extra dependency) is needed.
 class _ReportPreview extends StatelessWidget {
@@ -721,10 +731,29 @@ Widget _previewModern(ReportCardData d) {
                   _pvStat('Needs work', d.weakestSubject?.name ?? '–'),
                 ],
               ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  _pvStat(
+                    'Strengths',
+                    _pvRatio(d.strengthSubjects.length, d.subjectsMarked),
+                  ),
+                  _pvStat(
+                    'To focus on',
+                    _pvRatio(d.focusSubjects.length, d.subjectsMarked),
+                  ),
+                  _pvStat('Best mark', d.bestSubject?.averageLabel ?? '–'),
+                ],
+              ),
               const SizedBox(height: 12),
               Text('Subjects', style: _pvSection),
               const SizedBox(height: 4),
               for (final s in d.subjects) _pvModernRow(s),
+              const SizedBox(height: 6),
+              _pvInsights(
+                d,
+                title: Text('Performance insights', style: _pvSection),
+              ),
               const SizedBox(height: 6),
               const Divider(height: 12, thickness: 0.6),
               Row(
@@ -921,7 +950,7 @@ Widget _pvGhHeader(ReportCardData d, String title) {
           ),
         ),
       ),
-      Container(height: 1.5, color: AppTheme.gold),
+      Container(height: 1.5, color: AppColors.gold),
     ],
   );
 }
@@ -1072,29 +1101,41 @@ class YearProgressChart extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               for (final b in yearBars(d.year))
-                Column(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    Text(
-                      b.value == null ? '–' : b.value!.toStringAsFixed(1),
-                      style: bold,
-                    ),
-                    Container(
-                      width: 20 * scale,
-                      height: b.value == null
-                          ? 0.6
-                          : (chartH * b.value!.clamp(0, 100) / 100)
-                                .clamp(0.6, chartH)
-                                .toDouble(),
-                      color: b.value == null
-                          ? AppPalette.light.border
-                          : (b.year ? AppTheme.gold : AppTheme.brand),
-                    ),
-                    SizedBox(
-                      height: labelH,
-                      child: Text(b.label, style: small),
-                    ),
-                  ],
+                // Equal columns (not intrinsic widths): a wide label such
+                // as "Year avg." must never push the chart past its box.
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          b.value == null
+                              ? '–'
+                              : b.value!.toStringAsFixed(1),
+                          style: bold,
+                        ),
+                      ),
+                      Container(
+                        width: 20 * scale,
+                        height: b.value == null
+                            ? 0.6
+                            : (chartH * b.value!.clamp(0, 100) / 100)
+                                  .clamp(0.6, chartH)
+                                  .toDouble(),
+                        color: b.value == null
+                            ? AppPalette.light.border
+                            : (b.year ? AppColors.gold : AppTheme.brand),
+                      ),
+                      SizedBox(
+                        height: labelH,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(b.label, style: small),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
             ],
           ),
@@ -1328,6 +1369,13 @@ Widget _previewClassic(ReportCardData d) {
         ),
       ),
     if (d.termNumber >= 2 && d.year.average != null) YearProgressChart(d),
+    _pvInsights(
+      d,
+      title: _pvGhSectionTitle('PERFORMANCE INSIGHTS'),
+      font: 5.8,
+      pie: 40,
+    ),
+    const SizedBox(height: 4),
     Row(
       children: [
         Expanded(child: _pvGhField('Conduct:', d.conduct)),
@@ -1573,6 +1621,229 @@ Widget _pvModernRow(SubjectResult s) => Padding(
             fontSize: 9.5,
             fontWeight: FontWeight.w800,
           ),
+        ),
+      ),
+    ],
+  ),
+);
+
+/// `2 / 6`, or `–` when nothing is marked.
+String _pvRatio(int n, int of) => of == 0 ? '–' : '$n / $of';
+
+/// Navy ramp across the grade bands — darkest for the best grade, so the
+/// spread pie reads as one family of colour rather than traffic lights.
+Color _pvBandTint(int i, int n) => n <= 1
+    ? AppTheme.brand
+    : Color.lerp(AppTheme.brand, const Color(0xFFC9D8EC), i / (n - 1))!;
+
+/// "Performance insights": how the subjects split (strong, on track,
+/// focus, not marked) and how the grades spread — two pies with legends —
+/// then the strengths and the subjects that need more attention. Glyphs
+/// (✓ ✗) carry the reading alongside colour, never colour alone.
+Widget _pvInsights(
+  ReportCardData d, {
+  required Widget title,
+  double font = 7.5,
+  double pie = 44,
+}) {
+  final split = <(String, Color, int)>[
+    ('Strong', AppPalette.light.correct, d.strengthSubjects.length),
+    ('On track', AppPalette.light.brandFg, d.steadySubjects.length),
+    ('Focus', AppPalette.light.incorrect, d.focusSubjects.length),
+    ('Not marked', AppPalette.light.notAttempted, d.unmarkedSubjects.length),
+  ];
+  final bands = d.gradeSpreadByBand;
+  final grades = <(String, Color, int)>[
+    for (var i = 0; i < bands.length; i++)
+      (bands[i].$1, _pvBandTint(i, bands.length), bands[i].$2),
+  ];
+  final muted = TextStyle(color: AppPalette.light.body, fontSize: font);
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      title,
+      SizedBox(height: font / 1.5),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _PvPie(
+            slices: [for (final (_, colour, n) in split) (n.toDouble(), colour)],
+            size: pie,
+          ),
+          SizedBox(width: font / 2),
+          Expanded(child: _pvLegend(split, font: font)),
+          SizedBox(width: font),
+          _PvPie(
+            slices: [for (final (_, colour, n) in grades) (n.toDouble(), colour)],
+            size: pie,
+          ),
+          SizedBox(width: font / 2),
+          Expanded(
+            child: grades.isEmpty
+                ? Text('No grades yet', style: muted)
+                : _pvLegend(grades, font: font, wrap: true),
+          ),
+        ],
+      ),
+      SizedBox(height: font / 2),
+      _pvInsight(
+        '✓',
+        AppPalette.light.correct,
+        'Strengths',
+        d.strengthsLine,
+        font: font,
+      ),
+      _pvInsight(
+        '✗',
+        AppPalette.light.incorrect,
+        'Needs focus',
+        d.focusLine,
+        font: font,
+      ),
+    ],
+  );
+}
+
+/// One pie of [slices] at [size] — arcs drawn on the paper, no chart
+/// package. An empty share list draws a hollow ring: no data, not a
+/// whole pie of nothing.
+class _PvPie extends StatelessWidget {
+  const _PvPie({required this.slices, this.size = 44});
+
+  /// (share, colour) pairs; shares of zero are skipped.
+  final List<(double, Color)> slices;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: size,
+    height: size,
+    child: CustomPaint(painter: _PvPiePainter(slices)),
+  );
+}
+
+class _PvPiePainter extends CustomPainter {
+  const _PvPiePainter(this.slices);
+
+  final List<(double, Color)> slices;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final total = slices.fold<double>(0, (a, s) => a + s.$1);
+    if (total <= 0) {
+      canvas.drawCircle(
+        size.center(Offset.zero),
+        size.width / 2 - 0.75,
+        Paint()
+          ..color = AppPalette.light.border
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+      return;
+    }
+    final rect = Offset.zero & size;
+    final fill = Paint()..style = PaintingStyle.fill;
+    final edge = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    var start = -math.pi / 2;
+    for (final (value, colour) in slices) {
+      if (value <= 0) continue;
+      final sweep = value / total * 2 * math.pi;
+      fill.color = colour;
+      canvas.drawArc(rect, start, sweep, true, fill);
+      canvas.drawArc(rect, start, sweep, true, edge);
+      start += sweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PvPiePainter old) => old.slices != slices;
+}
+
+/// Colour swatch + label + count per slice; [wrap] flows the chips into
+/// columns so nine grade bands still fit beside their pie.
+Widget _pvLegend(
+  List<(String, Color, int)> rows, {
+  required double font,
+  bool wrap = false,
+}) {
+  Widget chip((String, Color, int) row) {
+    final (label, colour, count) = row;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(width: font, height: font, color: colour),
+        SizedBox(width: font / 2),
+        Text(
+          '$label $count',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: AppPalette.light.ink, fontSize: font),
+        ),
+      ],
+    );
+  }
+
+  if (wrap) {
+    return Wrap(
+      spacing: font,
+      runSpacing: font / 3,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [for (final row in rows) chip(row)],
+    );
+  }
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      for (final row in rows)
+        Padding(
+          padding: EdgeInsets.only(bottom: font / 4),
+          child: chip(row),
+        ),
+    ],
+  );
+}
+
+/// `✓ Strengths: Mathematics 92.0% · …` — a glyph, a label and the
+/// subjects themselves, never colour alone.
+Widget _pvInsight(
+  String glyph,
+  Color colour,
+  String label,
+  String value, {
+  required double font,
+}) => Padding(
+  padding: EdgeInsets.only(top: font / 5),
+  child: Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        glyph,
+        style: TextStyle(
+          color: colour,
+          fontSize: font + 1.5,
+          fontWeight: FontWeight.w800,
+          height: 1.15,
+        ),
+      ),
+      SizedBox(width: font / 2),
+      Text(
+        '$label: ',
+        style: TextStyle(
+          color: AppPalette.light.ink,
+          fontSize: font,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      Expanded(
+        child: Text(
+          value,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: AppPalette.light.body, fontSize: font),
         ),
       ),
     ],
