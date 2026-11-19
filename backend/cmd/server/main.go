@@ -37,6 +37,9 @@ func main() {
 	// Every school gets a store of its own (store.Tenants): a PostgreSQL
 	// schema each in production, or an in-memory store each for development.
 	var tenants store.Tenants
+	// Platform billing data is shared by every school and must survive a
+	// restart; with PostgreSQL it gets its own small pool in `public`.
+	var platform store.Platform
 	if dsn := os.Getenv("POSTGRES_DSN"); dsn != "" {
 		log.Println("using PostgreSQL, one schema per school")
 		pg, err := store.NewPostgresTenants(dsn, shouldSeed(cfg.Production))
@@ -45,6 +48,12 @@ func main() {
 		}
 		defer pg.Close()
 		tenants = pg
+		pp, err := store.NewPostgresPlatform(dsn)
+		if err != nil {
+			log.Fatalf("postgres platform: %v", err)
+		}
+		defer pp.Close()
+		platform = pp
 	} else {
 		// In memory, a restart loses every school's records: never in
 		// production.
@@ -58,6 +67,7 @@ func main() {
 		}
 		tenants = store.NewMemoryTenants(def)
 	}
+	cfg.Platform = platform
 
 	// Gin's debug mode prints every route at boot and warns on each start;
 	// production runs quiet unless GIN_MODE is set explicitly.

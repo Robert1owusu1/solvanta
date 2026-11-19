@@ -62,6 +62,21 @@ class Plan {
 
   bool includes(String feature) => features[feature] ?? false;
 
+  /// Whether this plan is the free, self-serve tier (price ignored).
+  bool get isPaid =>
+      !isFreeTier &&
+      (pricePerStudentMonth > 0 || pricePerStudentTerm > 0);
+
+  /// A plan limit's display value; `Unlimited` when NULL/absent.
+  String limitLabel(String key) {
+    if (!limits.containsKey(key) || limits[key] == null) return 'Unlimited';
+    return '${limits[key]}';
+  }
+
+  /// The feature keys this plan includes, for a compact summary.
+  List<String> get includedFeatures =>
+      features.entries.where((e) => e.value).map((e) => e.key).toList();
+
   factory Plan.fromJson(Map<String, dynamic> j) => Plan(
         id: (j['id'] ?? '') as String,
         name: (j['name'] ?? '') as String,
@@ -118,34 +133,88 @@ class MyBilling {
   final String billingMode;
   final bool liveOn;
   final String liveStartDate;
+  final int graceDays;
+  final String schoolKind;
+  final bool canManagePlan;
+  final String paymentProvider;
   final Plan plan;
+  final String subscriptionPlanId;
+  final String subscriptionStatus;
+  final String billingCycle;
+  final String periodEnd;
   final int peakStudents;
+  final int classes;
+  final int aiPages;
+  final int exports;
   final int previewMonthPesewas;
   final int previewTermPesewas;
+  final List<Plan> availablePlans;
 
   const MyBilling({
     required this.billingMode,
     required this.liveOn,
     required this.liveStartDate,
+    this.graceDays = 7,
+    this.schoolKind = 'school',
+    this.canManagePlan = false,
+    this.paymentProvider = 'mock',
     required this.plan,
+    this.subscriptionPlanId = '',
+    this.subscriptionStatus = '',
+    this.billingCycle = 'month',
+    this.periodEnd = '',
     required this.peakStudents,
+    this.classes = 0,
+    this.aiPages = 0,
+    this.exports = 0,
     required this.previewMonthPesewas,
     required this.previewTermPesewas,
+    this.availablePlans = const [],
   });
 
   bool get isTesting => billingMode == 'testing';
 
+  /// The workspace may choose a plan itself (the independent owner).
+  bool get isIndependent => schoolKind == 'independent';
+
+  /// A human label for the subscription state.
+  String get statusLabel => switch (subscriptionStatus) {
+        'testing' => 'Testing — free access',
+        'free' => 'Free plan',
+        'active' => 'Active',
+        'past_due' => 'Payment due',
+        'cancelled' => 'Cancelled',
+        _ => subscriptionStatus.isEmpty ? 'Active' : subscriptionStatus,
+      };
+
   factory MyBilling.fromJson(Map<String, dynamic> j) {
     final usage = (j['usage'] ?? const {}) as Map<String, dynamic>;
     final preview = (j['preview'] ?? const {}) as Map<String, dynamic>;
+    final sub = (j['subscription'] ?? const {}) as Map<String, dynamic>;
+    final plans = (j['availablePlans'] ?? const []) as List;
     return MyBilling(
       billingMode: (j['billingMode'] ?? 'testing') as String,
       liveOn: (j['liveOn'] ?? false) as bool,
       liveStartDate: (j['liveStartDate'] ?? '') as String,
+      graceDays: ((j['graceDays'] ?? 7) as num).toInt(),
+      schoolKind: (j['schoolKind'] ?? 'school') as String,
+      canManagePlan: (j['canManagePlan'] ?? false) as bool,
+      paymentProvider: (j['paymentProvider'] ?? 'mock') as String,
       plan: Plan.fromJson((j['plan'] ?? const {}) as Map<String, dynamic>),
+      subscriptionPlanId: (sub['planId'] ?? '') as String,
+      subscriptionStatus: (sub['status'] ?? '') as String,
+      billingCycle: (sub['billingCycle'] ?? 'month') as String,
+      periodEnd: (sub['periodEnd'] ?? '') as String,
       peakStudents: ((usage['peakStudents'] ?? 0) as num).toInt(),
+      classes: ((usage['classes'] ?? 0) as num).toInt(),
+      aiPages: ((usage['aiPages'] ?? 0) as num).toInt(),
+      exports: ((usage['exports'] ?? 0) as num).toInt(),
       previewMonthPesewas: ((preview['month'] ?? 0) as num).toInt(),
       previewTermPesewas: ((preview['term'] ?? 0) as num).toInt(),
+      availablePlans: plans
+          .whereType<Map>()
+          .map((p) => Plan.fromJson(Map<String, dynamic>.from(p)))
+          .toList(),
     );
   }
 }

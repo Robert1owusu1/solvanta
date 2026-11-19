@@ -51,7 +51,7 @@ func canCreateAssessmentType(role string, typ string) bool {
 //
 //   - Classroom work — quiz, class test, exercise, homework, vacation — is the
 //     owning teacher's alone. School leaders still read the draft for oversight
-//     (mayWorkOnClass), but may not commit marks on somebody else's class.
+//     (teacherCoversClass), but may not commit marks on somebody else's class.
 //   - Exam work — Mid-Term, End-of-Term, Mock, Diagnostic, Remedial — is
 //     created by school leaders under that same rule, so they retain the
 //     right to finalize it.
@@ -349,7 +349,7 @@ func (s *Server) submitAssessment(c *gin.Context) {
 		fail(c, http.StatusForbidden, "You may only submit your own class assessments")
 		return
 	}
-	if !mayWorkOnClass(u, st.ClassID) {
+	if !s.teacherCoversClass(c, u, st.ClassID) {
 		fail(c, http.StatusForbidden, "You may only capture work for your own class")
 		return
 	}
@@ -419,7 +419,7 @@ func (s *Server) markVerdicts(c *gin.Context) {
 		fail(c, http.StatusNotFound, "No submission for this assessment/student")
 		return
 	}
-	if !mayWorkOnClass(currentUser(c), sub.ClassID) {
+	if !s.teacherCoversClass(c, currentUser(c), sub.ClassID) {
 		fail(c, http.StatusForbidden, "You may only mark work for your own class")
 		return
 	}
@@ -520,15 +520,6 @@ func (s *Server) assessmentResults(c *gin.Context) {
 }
 
 // --- helpers ---
-
-// mayWorkOnClass applies the classroom scope rule to reading, capturing and
-// drafting: a teacher works on their own class only, school leaders on any.
-// It answers "may this user handle work for this class at all" — NOT who may
-// commit marks, which is canFinalizeDraft. Other roles are decided by the
-// caller and the route's own gates.
-func mayWorkOnClass(u domain.User, classID string) bool {
-	return u.Role != domain.RoleTeacher || (classID != "" && classID == u.ClassID)
-}
 
 // formatMarks prints a mark without dropping a half: 7.5 stays 7.5 rather
 // than truncating to 7, and whole marks print without a trailing ".0".

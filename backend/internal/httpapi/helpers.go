@@ -104,24 +104,39 @@ func (s *Server) audit(c *gin.Context, action, target, detail, reason string) {
 // notify fans out a notification to the given user id (prepended, newest
 // first, matching the app's notification ordering) and, best-effort, to that
 // user's registered devices as a remote push.
+//
+// Both channels respect the user's saved preferences: the in-app row is
+// skipped when in-app is off, and push is skipped when push is off. A user
+// with no saved row gets every channel, as before Phase 5.
 func (s *Server) notify(c *gin.Context, userID, kind, title, body, studentID string) {
-	s.db(c).AddNotification(domain.Notification{
-		ID:        newID("NOTIF"),
-		Kind:      kind,
-		Title:     title,
-		Body:      body,
-		Timestamp: now(),
-		StudentID: studentID,
-		UserID:    userID,
-	})
-	s.pushTo(c, userID, title, body)
+	// A broadcast row (no userID) is addressed to a student or the school and
+	// read by whoever may see it; there is no single preference to consult.
+	inApp := true
+	if userID != "" {
+		inApp = s.preferencesFor(c, userID).Allows(kind, domain.ChannelInApp)
+	}
+	if inApp {
+		s.db(c).AddNotification(domain.Notification{
+			ID:        newID("NOTIF"),
+			Kind:      kind,
+			Title:     title,
+			Body:      body,
+			Timestamp: now(),
+			StudentID: studentID,
+			UserID:    userID,
+		})
+	}
+	s.pushTo(c, userID, kind, title, body)
 }
 
 // pushTo sends a remote push to a user's registered devices. Best-effort and
 // never blocks or fails the caller — the in-app notification is the source of
 // truth; the push is a convenience.
-func (s *Server) pushTo(c *gin.Context, userID, title, body string) {
+func (s *Server) pushTo(c *gin.Context, userID, kind, title, body string) {
 	if userID == "" {
+		return
+	}
+	if !s.preferencesFor(c, userID).Allows(kind, domain.ChannelPush) {
 		return
 	}
 	var tokens []string
@@ -136,13 +151,15 @@ func (s *Server) pushTo(c *gin.Context, userID, title, body string) {
 			tokens = append(tokens, d.Token)
 		}
 	}
-	if len(tokens) == 0 {
-		return
+	if len(tokens) > 0 {
+		msg := push.Message{Tokens: tokens, Title: title, Body: body}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			_ = s.push.Send(ctx, msg)
+		}()
 	}
-	msg := push.Message{Tokens: tokens, Title: title, Body: body}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		_ = s.push.Send(ctx, msg)
-	}()
+	// Web push is a second transport for the same event; it is skipped
+	// silently when no VAPID key is configured.
+	s.deliverWebPush(c, userID, kind, title, body)
 }

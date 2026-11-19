@@ -114,3 +114,83 @@ func TestIndependentWorkspaceCapabilityMatrix(t *testing.T) {
 		t.Errorf("create exam assessment: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// TestIndependentTeacherCreatesClassStreams covers IT-1: one save per class
+// row, the same name+stream refused under a different id, and an update to an
+// existing class id still allowed.
+func TestIndependentTeacherCreatesClassStreams(t *testing.T) {
+	r, _ := newTestServerWithStore(t, Config{})
+	tok, _ := registerIndependent(t, r, "streams@teach.gh")
+
+	for _, c := range []struct{ id, stream string }{
+		{"JHS1A", "A"}, {"JHS1B", "B"}, {"JHS1C", "C"},
+	} {
+		body := `{"name":"JHS1","stream":"` + c.stream + `"}`
+		if rec := do(r, "PUT", "/api/school/classes/"+c.id, body, tok); rec.Code != http.StatusOK {
+			t.Fatalf("create %s: %d %s", c.id, rec.Code, rec.Body.String())
+		}
+	}
+	rec := do(r, "GET", "/api/school/classes", "", tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list classes: %d %s", rec.Code, rec.Body.String())
+	}
+	var classes []domain.ClassRoom
+	if err := json.Unmarshal(rec.Body.Bytes(), &classes); err != nil {
+		t.Fatal(err)
+	}
+	if len(classes) != 3 {
+		t.Errorf("classes = %d, want 3", len(classes))
+	}
+
+	// Same name+stream under a different id is a duplicate, not a new class.
+	rec = do(r, "PUT", "/api/school/classes/JHS1AA", `{"name":"JHS1","stream":"A"}`, tok)
+	if rec.Code != http.StatusConflict {
+		t.Errorf("duplicate stream: got %d want 409 (%s)", rec.Code, rec.Body.String())
+	}
+
+	// Re-saving an existing id is an update and must stay allowed.
+	rec = do(r, "PUT", "/api/school/classes/JHS1A", `{"name":"JHS1","stream":"A"}`, tok)
+	if rec.Code != http.StatusOK {
+		t.Errorf("update existing class: got %d want 200 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+// TestClassLimitCountsOnlyNewClasses covers the IT-1 limit rule: the plan's
+// max_classes blocks a new class, but editing a class at the limit still works.
+func TestClassLimitCountsOnlyNewClasses(t *testing.T) {
+	r, _ := newTestServerWithStore(t, Config{})
+	super := bearer(login(t, r, "super@solvanta.app", "super123"))
+	tok, reg := registerIndependent(t, r, "classlimit@teach.gh")
+
+	do(r, "POST", "/api/plans",
+		`{"id":"plan-twoclasses","name":"Two classes","kind":"independent",`+
+			`"features":{"classes.manage":true},"limits":{"max_classes":2}}`, super)
+	do(r, "POST", "/api/subscriptions",
+		`{"tenantId":"`+reg.SchoolID+`","planId":"plan-twoclasses","status":"active"}`, super)
+	if rec := do(r, "PUT", "/api/platform/billing", `{"billingMode":"live","graceDays":7}`, super); rec.Code != http.StatusOK {
+		t.Fatalf("go live: %d %s", rec.Code, rec.Body.String())
+	}
+
+	for _, c := range []struct{ id, stream string }{{"JHS1A", "A"}, {"JHS1B", "B"}} {
+		body := `{"name":"JHS1","stream":"` + c.stream + `"}`
+		if rec := do(r, "PUT", "/api/school/classes/"+c.id, body, tok); rec.Code != http.StatusOK {
+			t.Fatalf("create %s at the limit: %d %s", c.id, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec := do(r, "PUT", "/api/school/classes/JHS1C", `{"name":"JHS1","stream":"C"}`, tok)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("over the class limit: got %d want 403 (%s)", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if body["upgrade"] != true || body["limit"] != domain.LimitMaxClasses {
+		t.Errorf("limit response = %s", rec.Body.String())
+	}
+
+	// Editing an existing class is not a new seat and must pass at the limit.
+	rec = do(r, "PUT", "/api/school/classes/JHS1A", `{"name":"JHS1","stream":"A"}`, tok)
+	if rec.Code != http.StatusOK {
+		t.Errorf("edit at the limit: got %d want 200 (%s)", rec.Code, rec.Body.String())
+	}
+}

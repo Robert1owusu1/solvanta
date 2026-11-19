@@ -77,6 +77,7 @@ func Seed(st Store) {
 		{ID: "USR-PRN-008", Name: "Ama Amponsah", Email: "ama.amponsah@school.gh", Phone: "0246900001", Password: pw("parent123"), Role: domain.RoleParent, SchoolID: "SCH-001", StudentIDs: []string{"STU-008"}},
 		{ID: "USR-STU-001", Name: "Kojo Owusu", Email: "kojo.owusu@school.gh", Phone: "0245000005", Password: pw("student123"), Role: domain.RoleStudent, SchoolID: "SCH-001", ClassID: "JHS2A"},
 		{ID: "USR-STF-001", Name: "Mr. Yaw Asante", Email: "staff@school.gh", Phone: "0247000007", Password: pw("staff123"), Role: domain.RoleStaff, SchoolID: "SCH-001"},
+		{ID: "USR-ACC-001", Name: "Mr. Kofi Mensah", Email: "bursar@school.gh", Phone: "0248000008", Password: pw("bursar123"), Role: domain.RoleAccountant, SchoolID: "SCH-001"},
 	}
 
 	// Pass 1: users without student links (students do not exist yet, but a
@@ -284,6 +285,69 @@ func Seed(st Store) {
 	// order, and both are the order the client rotates its paid/partial/
 	// overdue/due states through.
 	seedFees(st, st.Term(), st.Students())
+	seedReportSetup(st)
+	seedAnalytics(st)
+}
+
+// seedAnalytics installs two scoring profiles so a school meets a working
+// composition instead of an empty picker. They are configuration, not marks:
+// no score is computed until a teacher asks for one.
+func seedAnalytics(st Store) {
+	ts := seedRef.Format("2006-01-02 15:04")
+	for _, p := range []domain.ScoringProfile{
+		{
+			ID: "SP-GES-3070", Name: "GES 30 / 70",
+			Description: "Continuous assessment 30%, end-of-term examination 70% — the GES basic-school split.",
+			Components: []domain.ScoringComponent{
+				{Key: "classScore", Label: "Continuous assessment", Source: domain.ScoringSourceClassScore, Weight: 30},
+				{Key: "exam", Label: "Examination", Source: domain.ScoringSourceExam, Weight: 70},
+			},
+			Active: true, CreatedBy: "Mrs. Adjoa Amankwah",
+			CreatedAt: ts, UpdatedAt: ts, LastEditedBy: "Mrs. Adjoa Amankwah",
+		},
+		{
+			ID: "SP-MOCK-206020", Name: "Mock-weighted",
+			Description: "Mock readiness: continuous assessment 20%, mock examinations 20%, final examinations 60%.",
+			ClassNames:  []string{"JHS3"},
+			Components: []domain.ScoringComponent{
+				{Key: "classScore", Label: "Continuous assessment", Source: domain.ScoringSourceClassScore, Weight: 20},
+				{Key: "mock", Label: "Mock examinations", Source: domain.TypeMock, Weight: 20},
+				{Key: "exam", Label: "Final examinations", Source: domain.ScoringSourceExam, Weight: 60},
+			},
+			Active: true, CreatedBy: "Kwame Boateng",
+			CreatedAt: ts, UpdatedAt: ts, LastEditedBy: "Kwame Boateng",
+		},
+	} {
+		st.SaveScoringProfile(p)
+	}
+}
+
+// seedReportSetup installs the three layouts the client's designer already
+// ships (Terminal report, Modern, Transcript) as server-managed templates, plus
+// a small remarks bank so a teacher meets the picker with real sentences.
+func seedReportSetup(st Store) {
+	templates := []domain.ReportCardTemplate{
+		{ID: "TPL-TERMINAL", Name: "Terminal report", Layout: domain.LayoutTerminal,
+			Config: json.RawMessage(`{"header":"ACADEMIC REPORT","showPositions":true,"showAttendance":true,"showFees":false,"footer":"Promoted on the recommendation of the class teacher."}`), Active: true},
+		{ID: "TPL-MODERN", Name: "Modern", Layout: domain.LayoutModern,
+			Config: json.RawMessage(`{"header":"School Report","showPositions":true,"showAttendance":true,"showFees":true,"footer":"Prepared by the school and released to the family."}`), Active: true},
+		{ID: "TPL-TRANSCRIPT", Name: "Transcript", Layout: domain.LayoutTranscript,
+			Config: json.RawMessage(`{"header":"ACADEMIC TRANSCRIPT","showPositions":false,"showAttendance":false,"showFees":false,"footer":"An official record of the school."}`), Active: true},
+	}
+	for _, t := range templates {
+		st.SaveReportCardTemplate(t)
+	}
+	remarks := []domain.ReportCardRemark{
+		{ID: "REM-SEED-001", Text: "A steady term's work. Keep reading widely and ask questions in class.", Level: "JHS"},
+		{ID: "REM-SEED-002", Text: "Shows real promise in mathematics; needs to show the working for every step.", SubjectID: "MATH", Level: "JHS"},
+		{ID: "REM-SEED-003", Text: "An excellent term. Contributes thoughtfully to class discussion and helps classmates.", Level: "JHS"},
+		{ID: "REM-SEED-004", Text: "Needs to hand in homework on time; the quality is there when the work is completed.", Level: "JHS"},
+		{ID: "REM-SEED-005", Text: "Reading fluency has improved. Practise comprehension passages at home.", SubjectID: "ENG", Level: "JHS"},
+		{ID: "REM-SEED-006", Text: "A promising start to the year. Keep this up next term.", Level: "JHS"},
+	}
+	for _, r := range remarks {
+		st.SaveReportCardRemark(r)
+	}
 }
 
 // seedFees raises this term's invoices exactly as the client's
@@ -307,15 +371,44 @@ func seedFees(st Store, term domain.SchoolTerm, students []domain.Student) {
 		"JHS1A": 1450, "JHS1B": 1450, "JHS2A": 1550,
 		"JHS2B": 1550, "JHS3A": 1700, "JHS3B": 1700,
 	}
+	// The catalogue first: every seeded invoice line points at one of these,
+	// so analytics can group by fee type on a fresh database.
+	seedFeeTypes := []domain.FeeType{
+		{ID: "FEE-TUITION", Name: "Tuition", DefaultAmount: 1550, AppliesTo: domain.FeeAppliesClass, Active: true},
+		{ID: "FEE-FEEDING", Name: "Feeding levy", DefaultAmount: 450, AppliesTo: domain.FeeAppliesAll, Active: true},
+		{ID: "FEE-PTA", Name: "PTA levy", DefaultAmount: 200, AppliesTo: domain.FeeAppliesAll, Active: true},
+		{ID: "FEE-EXAM", Name: "Exam fee", DefaultAmount: 150, AppliesTo: domain.FeeAppliesAll, Active: true},
+	}
+	for _, f := range seedFeeTypes {
+		st.SaveFeeType(f)
+	}
+
 	schoolWide := []domain.FeeLineItem{
-		{Name: "Feeding levy", Amount: 450},
-		{Name: "PTA levy", Amount: 200},
-		{Name: "Exam fee", Amount: 150},
+		{FeeTypeID: "FEE-FEEDING", Name: "Feeding levy", Amount: 450},
+		{FeeTypeID: "FEE-PTA", Name: "PTA levy", Amount: 200},
+		{FeeTypeID: "FEE-EXAM", Name: "Exam fee", Amount: 150},
 	}
 	issue := term.Start
 	due := seedShiftDate(issue, 30)
 	termCode := feeTermCode(term)
 	bursar := "Mrs. Adjoa Amankwah (Bursar)"
+
+	// Published structures mirror the invoices below: per-class tuition plus
+	// the three school-wide levies.
+	for classID, amount := range tuitionByClass {
+		st.SaveFeeStructure(domain.FeeStructure{
+			ID: "FS-TUITION-" + classID, Name: "Tuition — " + classID,
+			ClassID: classID, Amount: amount, Term: term.Label(), DueDate: due,
+			FeeTypeID: "FEE-TUITION", Active: true,
+		})
+	}
+	for _, f := range schoolWide {
+		st.SaveFeeStructure(domain.FeeStructure{
+			ID: "FS-" + f.FeeTypeID, Name: f.Name, ClassID: domain.AllClasses,
+			Amount: f.Amount, Term: term.Label(), DueDate: due,
+			FeeTypeID: f.FeeTypeID, Active: true,
+		})
+	}
 
 	for i, s := range students {
 		tuition, priced := tuitionByClass[s.ClassID]
@@ -323,7 +416,7 @@ func seedFees(st Store, term domain.SchoolTerm, students []domain.Student) {
 			continue // a class with no fee schedule is billed nothing, not something
 		}
 		items := append(
-			[]domain.FeeLineItem{{Name: "Tuition — " + s.ClassID, Amount: tuition}},
+			[]domain.FeeLineItem{{FeeTypeID: "FEE-TUITION", Name: "Tuition — " + s.ClassID, Amount: tuition}},
 			schoolWide...)
 
 		pattern := i % 4

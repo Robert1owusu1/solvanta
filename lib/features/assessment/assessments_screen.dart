@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/models/assessment.dart';
 import '../../core/models/subjects.dart';
 import '../../core/responsive.dart';
@@ -8,7 +10,9 @@ import '../../core/ui/data_table.dart';
 import '../../core/ui/ui_kit.dart';
 import 'assessment_builder_screen.dart';
 import 'assessment_repository.dart';
+import 'bulk_assessments_repository.dart';
 import 'capture_screen.dart';
+import 'draft_preview_screen.dart';
 import 'manual_scores/score_entry_screen.dart';
 import 'marking_scheme_editor_screen.dart';
 import 'score_sheet/score_sheet_screen.dart';
@@ -24,6 +28,72 @@ void _openAssessment(BuildContext context, Assessment a) {
           : CaptureScreen(assessment: a),
     ),
   );
+}
+
+/// Mints a signed, expiring, read-only preview link for a paper and offers to
+/// copy it or open it. The link carries no pupil data and no answer key, so it
+/// is safe to hand to a proofreader who has no account.
+Future<void> _shareDraftLink(BuildContext context, Assessment a) async {
+  final repo = BulkAssessmentRepository();
+  try {
+    final link = await repo.draftLink(a.id);
+    if (!context.mounted) return;
+    final url = repo.publicUrl(link);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Preview link'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Anyone with this link can read the paper until it expires. '
+              'Answers and pupil marks are never included.',
+            ),
+            const SizedBox(height: 12),
+            SelectableText(url, style: const TextStyle(fontSize: 12)),
+            if (link.expiresAt.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Expires ${link.expiresAt}',
+                style: TextStyle(color: AppColors.muted, fontSize: 12),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+          TextButton.icon(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: url));
+              Navigator.pop(ctx);
+              svSnack(context, 'Preview link copied');
+            },
+            icon: const Icon(Icons.copy),
+            label: const Text('Copy'),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => DraftPreviewScreen(token: link.token),
+                ),
+              );
+            },
+            icon: const Icon(Icons.open_in_new),
+            label: const Text('Open'),
+          ),
+        ],
+      ),
+    );
+  } on ApiException catch (e) {
+    if (context.mounted) svSnack(context, e.message, error: true);
+  }
 }
 
 class AssessmentsScreen extends StatefulWidget {
@@ -105,13 +175,30 @@ class _AssessmentsScreenState extends State<AssessmentsScreen> {
               rows: assessments,
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
               onOpen: (a) => _openAssessment(context, a),
-              actions: (a) => IconButton(
-                icon: const Icon(Icons.assignment_turned_in_outlined, size: 20),
-                color: AppColors.brand,
-                tooltip: 'Marking scheme',
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => MarkingSchemeEditorScreen(assessment: a)),
-                ),
+              actions: (a) => PopupMenuButton<String>(
+                tooltip: 'Paper actions',
+                icon: Icon(Icons.more_vert, size: 20, color: AppColors.brand),
+                onSelected: (value) {
+                  if (value == 'preview') {
+                    _shareDraftLink(context, a);
+                  } else if (value == 'scheme') {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => MarkingSchemeEditorScreen(assessment: a),
+                      ),
+                    );
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'preview',
+                    child: Text('Share preview link'),
+                  ),
+                  PopupMenuItem(
+                    value: 'scheme',
+                    child: Text('Marking scheme'),
+                  ),
+                ],
               ),
               columns: [
                 SvColumn(
@@ -175,6 +262,12 @@ class _AssessmentListItem extends StatelessWidget {
                     ),
                   ),
                 ),
+              IconButton(
+                icon: const Icon(Icons.link, size: 20),
+                color: AppColors.brand,
+                tooltip: 'Share preview link',
+                onPressed: () => _shareDraftLink(context, assessment),
+              ),
               Text('${assessment.effectiveTotal.toStringAsFixed(0)} marks',
                   style: TextStyle(
                       fontWeight: FontWeight.w700,

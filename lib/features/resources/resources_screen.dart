@@ -31,7 +31,7 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
     final resources = await ResourcesRepository().all();
     final classes = await StudentsRepository().classes();
     final user = await AuthRepository().currentUser();
-    return (resources, classes.map((c) => (id: c.id, name: c.displayName)).toList(), user?.isSchoolStaff ?? false);
+    return (resources, classes.map((c) => (id: c.id, name: c.displayName)).toList(), user?.role.canManageResources ?? false);
   }
 
   void _refresh() => setState(() { _data = _load(); });

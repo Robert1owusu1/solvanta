@@ -91,7 +91,7 @@ func (s *Server) createMarkingDraft(c *gin.Context) {
 		fail(c, http.StatusNotFound, "The scheme's assessment or assignment no longer exists")
 		return
 	}
-	if !mayWorkOnClass(u, classID) {
+	if !s.teacherCoversClass(c, u, classID) {
 		fail(c, http.StatusForbidden, "You may only mark work for your own class")
 		return
 	}
@@ -302,7 +302,7 @@ func (s *Server) listMarkingDrafts(c *gin.Context) {
 	}
 	out := []draftResponse{}
 	for _, d := range drafts {
-		if mayWorkOnClass(u, d.ClassID) {
+		if s.teacherCoversClass(c, u, d.ClassID) {
 			out = append(out, toDraftResponse(d))
 		}
 	}
@@ -325,7 +325,7 @@ type finalizeRequest struct {
 func (s *Server) finalizeMarkingDraft(c *gin.Context) {
 	u := currentUser(c)
 	d, ok := s.db(c).MarkingDraftByID(c.Param("id"))
-	if !ok || !mayWorkOnClass(u, d.ClassID) {
+	if !ok || !s.teacherCoversClass(c, u, d.ClassID) {
 		fail(c, http.StatusNotFound, "Draft not found")
 		return
 	}
@@ -483,7 +483,7 @@ func (s *Server) finalizedSubmission(c *gin.Context, scheme domain.MarkingScheme
 
 func (s *Server) getMarkingDraft(c *gin.Context) {
 	d, ok := s.db(c).MarkingDraftByID(c.Param("id"))
-	if !ok || !mayWorkOnClass(currentUser(c), d.ClassID) {
+	if !ok || !s.teacherCoversClass(c, currentUser(c), d.ClassID) {
 		fail(c, http.StatusNotFound, "Draft not found")
 		return
 	}

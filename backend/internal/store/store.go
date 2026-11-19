@@ -7,6 +7,7 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -14,6 +15,16 @@ import (
 	"time"
 
 	"solvanta/backend/internal/domain"
+)
+
+// Inventory write errors. Exported so the API can answer 409 for a request
+// that is valid but impossible (stock on the shelf, a batch that belongs to
+// another product) instead of a generic 500.
+var (
+	ErrInsufficientStock       = errors.New("insufficient stock")
+	ErrInventoryBatchProduct   = errors.New("batch belongs to another product")
+	ErrInventoryMovementExists = errors.New("movement already recorded")
+	ErrRetailTillExists        = errors.New("till movement already recorded")
 )
 
 // Store is the persistence contract used by the API handlers.
@@ -53,6 +64,34 @@ type Store interface {
 	// forgets the email in the directory (Tenants.ForgetEmail).
 	DeleteUser(id string) error
 
+	// Structure & people (parity Phase 1). These are school configuration
+	// rows, not synchronised per-student records.
+	AcademicYears() []domain.AcademicYear
+	AcademicYearByID(id string) (domain.AcademicYear, bool)
+	SaveAcademicYear(y domain.AcademicYear) error
+	DeleteAcademicYear(id string) error
+	// SetCurrentAcademicYear makes exactly one year current (clearing others).
+	SetCurrentAcademicYear(id string) error
+
+	ClassSubjects() []domain.ClassSubject
+	SaveClassSubject(cs domain.ClassSubject) error
+	DeleteClassSubject(classID, subjectID, academicYearID string) error
+
+	Departments() []domain.Department
+	DepartmentByID(id string) (domain.Department, bool)
+	SaveDepartment(d domain.Department) error
+	DeleteDepartment(id string) error
+
+	StaffAssignments() []domain.StaffAssignment
+	StaffAssignmentByID(id string) (domain.StaffAssignment, bool)
+	StaffAssignmentsForUser(userID string) []domain.StaffAssignment
+	SaveStaffAssignment(a domain.StaffAssignment) error
+	DeleteStaffAssignment(id string) error
+
+	GuardianLinkRequests() []domain.GuardianLinkRequest
+	GuardianLinkRequestByID(id string) (domain.GuardianLinkRequest, bool)
+	SaveGuardianLinkRequest(r domain.GuardianLinkRequest) error
+
 	// Classes
 	Classes() []domain.ClassRoom
 	ClassByID(id string) (domain.ClassRoom, bool)
@@ -89,6 +128,9 @@ type Store interface {
 	Assessments() []domain.Assessment
 	AssessmentByID(id string) (domain.Assessment, bool)
 	SaveAssessment(a domain.Assessment) error
+	// SaveAssessmentWithMarks writes a new assessment and its marks as one
+	// unit: either every row lands or none does (parity Phase 5 bulk create).
+	SaveAssessmentWithMarks(a domain.Assessment, subs []domain.Submission) error
 
 	// Submissions (doc §26)
 	Submissions() []domain.Submission
@@ -172,6 +214,169 @@ type Store interface {
 	// student, so like Students() the store hands back whole collections;
 	// invoice amounts and statuses are derived (payments summed, status
 	// computed) rather than stored — see domain.Invoice.
+	//
+	// Fee types and structures are school configuration (parity Phase 2):
+	// reusable charge definitions and the per-class/term templates a bursar
+	// publishes before bulk-generating invoices.
+	FeeTypes() []domain.FeeType
+	FeeTypeByID(id string) (domain.FeeType, bool)
+	SaveFeeType(f domain.FeeType) error
+	DeleteFeeType(id string) error
+
+	FeeStructures() []domain.FeeStructure
+	FeeStructureByID(id string) (domain.FeeStructure, bool)
+	SaveFeeStructure(f domain.FeeStructure) error
+	DeleteFeeStructure(id string) error
+
+	// Canteen (parity Phase 6a): one prepaid purse per pupil per term and its
+	// append-only ledger. The store persists movements, never a balance — the
+	// handler derives it with domain.SummariseCanteen, so a replay can only
+	// ever add one ledger row and no two readers can disagree.
+	CanteenAccounts() []domain.CanteenAccount
+	CanteenAccountByID(id string) (domain.CanteenAccount, bool)
+	CanteenAccountFor(studentID, term string) (domain.CanteenAccount, bool)
+	SaveCanteenAccount(a domain.CanteenAccount) error
+
+	CanteenTransactions() []domain.CanteenTransaction
+	CanteenTransactionsForAccount(accountID string) []domain.CanteenTransaction
+	SaveCanteenTransaction(t domain.CanteenTransaction) error
+
+	CanteenTermFees() []domain.CanteenTermFee
+	CanteenTermFeeByID(id string) (domain.CanteenTermFee, bool)
+	CanteenTermFeeFor(classID, term string) (domain.CanteenTermFee, bool)
+	SaveCanteenTermFee(f domain.CanteenTermFee) error
+	DeleteCanteenTermFee(id string) error
+
+	// Inventory (parity Phase 6b). Stock is never stored on a product: it is
+	// the fold of append-only movements. A batch and its opening receipt are
+	// one write, and a sale writes its stock-out rows in the same transaction.
+	InventoryCategories() []domain.InventoryCategory
+	InventoryCategoryByID(id string) (domain.InventoryCategory, bool)
+	SaveInventoryCategory(c domain.InventoryCategory) error
+	DeleteInventoryCategory(id string) error
+
+	InventoryProducts() []domain.InventoryProduct
+	InventoryProductByID(id string) (domain.InventoryProduct, bool)
+	SaveInventoryProduct(p domain.InventoryProduct) error
+	DeleteInventoryProduct(id string) error
+
+	InventoryBatches() []domain.InventoryBatch
+	InventoryBatchByID(id string) (domain.InventoryBatch, bool)
+	SaveInventoryBatch(b domain.InventoryBatch, opening domain.InventoryMovement) error
+	InventoryMovements() []domain.InventoryMovement
+	InventoryMovementsForProduct(productID string) []domain.InventoryMovement
+	InventoryMovementsForBatch(batchID string) []domain.InventoryMovement
+	SaveInventoryMovement(m domain.InventoryMovement) error
+
+	InventoryGroups() []domain.InventoryGroup
+	InventoryGroupByID(id string) (domain.InventoryGroup, bool)
+	SaveInventoryGroup(g domain.InventoryGroup) error
+	DeleteInventoryGroup(id string) error
+
+	InventoryDiscounts() []domain.InventoryDiscount
+	InventoryDiscountByID(id string) (domain.InventoryDiscount, bool)
+	SaveInventoryDiscount(d domain.InventoryDiscount) error
+	DeleteInventoryDiscount(id string) error
+
+	InventorySales() []domain.InventorySale
+	InventorySaleByID(id string) (domain.InventorySale, bool)
+	SaveInventorySale(s domain.InventorySale, movements []domain.InventoryMovement) error
+
+	// Retail POS (parity Phase 6c). A retail sale, its stock-out movements
+	// and its till movement are one atomic write: a failed stock line rolls
+	// the money entry back too, so the shelf and the drawer cannot disagree.
+	RetailDiscounts() []domain.RetailDiscount
+	RetailDiscountByID(id string) (domain.RetailDiscount, bool)
+	SaveRetailDiscount(d domain.RetailDiscount) error
+	DeleteRetailDiscount(id string) error
+
+	RetailSales() []domain.RetailSale
+	RetailSaleByID(id string) (domain.RetailSale, bool)
+	RetailTillMovements() []domain.RetailTillMovement
+	SaveRetailSale(s domain.RetailSale, stock []domain.InventoryMovement, till domain.RetailTillMovement) error
+
+	// OMR bubble sheets (parity Phase 6d). A scanned page is a job; its reading
+	// and a reviewer's corrections are kept apart, and a score is derived from
+	// the answer key rather than stored by the detector.
+	OmrTemplates() []domain.OmrTemplate
+	OmrTemplateByID(id string) (domain.OmrTemplate, bool)
+	SaveOmrTemplate(t domain.OmrTemplate) error
+
+	OmrAssessments() []domain.OmrAssessment
+	OmrAssessmentByID(id string) (domain.OmrAssessment, bool)
+	SaveOmrAssessment(a domain.OmrAssessment) error
+	DeleteOmrAssessment(id string) error
+
+	OmrAnswerKeys() []domain.OmrAnswerKey
+	OmrAnswerKeyByID(id string) (domain.OmrAnswerKey, bool)
+	OmrAnswerKeyForAssessment(assessmentID string) (domain.OmrAnswerKey, bool)
+	SaveOmrAnswerKey(k domain.OmrAnswerKey) error
+	DeleteOmrAnswerKey(id string) error
+
+	OmrJobs() []domain.OmrJob
+	OmrJobByID(id string) (domain.OmrJob, bool)
+	OmrJobsForAssessment(assessmentID string) []domain.OmrJob
+	SaveOmrJob(j domain.OmrJob) error
+
+	OmrScores() []domain.OmrScore
+	OmrScoresForAssessment(assessmentID string) []domain.OmrScore
+	SaveOmrScore(s domain.OmrScore) error
+
+	// Compliance reports (parity Phase 6e). A report is a stored snapshot: it
+	// is written once and read afterwards, never edited, so a filed return
+	// keeps the enrolment it was built from.
+	ComplianceReports() []domain.ComplianceReport
+	ComplianceReportByID(id string) (domain.ComplianceReport, bool)
+	SaveComplianceReport(r domain.ComplianceReport) error
+
+	// Records, report cards & transcripts (parity Phase 3). Official documents
+	// and shared configuration: transcripts (revocable, never edited),
+	// transcript batches, published report-card versions, server-managed
+	// templates and the reusable remarks bank.
+	Transcripts() []domain.Transcript
+	TranscriptByID(id string) (domain.Transcript, bool)
+	SaveTranscript(t domain.Transcript) error
+	TranscriptBatches() []domain.TranscriptBatch
+	TranscriptBatchByID(id string) (domain.TranscriptBatch, bool)
+	SaveTranscriptBatch(b domain.TranscriptBatch) error
+	PublishedReportCards() []domain.PublishedReportCard
+	PublishedReportCardByID(id string) (domain.PublishedReportCard, bool)
+	SavePublishedReportCard(r domain.PublishedReportCard) error
+	ReportCardTemplates() []domain.ReportCardTemplate
+	ReportCardTemplateByID(id string) (domain.ReportCardTemplate, bool)
+	SaveReportCardTemplate(t domain.ReportCardTemplate) error
+	DeleteReportCardTemplate(id string) error
+	ReportCardRemarks() []domain.ReportCardRemark
+	ReportCardRemarkByID(id string) (domain.ReportCardRemark, bool)
+	SaveReportCardRemark(r domain.ReportCardRemark) error
+	DeleteReportCardRemark(id string) error
+
+	// Analytics (parity Phase 4). The analytic endpoints are projections of
+	// existing marks/attendance/audit rows; the scoring-profile catalogue and
+	// its department links are the only new stored configuration.
+	ScoringProfiles() []domain.ScoringProfile
+	ScoringProfileByID(id string) (domain.ScoringProfile, bool)
+	SaveScoringProfile(p domain.ScoringProfile) error
+	DeleteScoringProfile(id string) error
+	ScoringProfileLinks() []domain.ScoringProfileLink
+	ScoringProfileLinkByID(id string) (domain.ScoringProfileLink, bool)
+	SaveScoringProfileLink(l domain.ScoringProfileLink) error
+	DeleteScoringProfileLink(id string) error
+
+	// Notifications & platform (parity Phase 5). Push subscriptions and
+	// preferences are per-user and outlive a device reinstall; the SMS credit
+	// ledger is append-only so its balance is always SUM(delta).
+	PushSubscriptions(ownerID string) []domain.PushSubscription
+	PushSubscriptionByID(ownerID, id string) (domain.PushSubscription, bool)
+	SavePushSubscription(s domain.PushSubscription) error
+	DeletePushSubscription(ownerID, id string) error
+	NotificationPreferences(userID string) (domain.NotificationPreferences, bool)
+	SaveNotificationPreferences(p domain.NotificationPreferences) error
+	SMSCreditEntries() []domain.SMSCreditEntry
+	// AddSMSCreditEntry appends one ledger row. An id already present is a
+	// no-op, so replaying a send's debit cannot charge twice.
+	AddSMSCreditEntry(e domain.SMSCreditEntry) error
+
 	Invoices() []domain.Invoice
 	InvoiceByID(id string) (domain.Invoice, bool)
 	SaveInvoice(inv domain.Invoice) error
@@ -202,37 +407,73 @@ type Store interface {
 type Memory struct {
 	mu sync.RWMutex
 
-	school          domain.School
-	term            domain.SchoolTerm
-	grading         map[string][]byte // schoolID → JSON, so callers get a copy
-	finished        map[string][]byte // schoolID → JSON list, oldest first
-	users           []domain.User
-	classes         []domain.ClassRoom
-	students        []domain.Student
-	attendance      []domain.AttendanceRecord
-	gate            []domain.GateEvent
-	questions       []domain.Question
-	aiRequests      []domain.GenRequest
-	assessments     []domain.Assessment
-	submissions     []domain.Submission
-	interventions   []domain.Intervention
-	messages        []domain.Message
-	announcements   []domain.Announcement
-	notifications   []domain.Notification
-	assignments     []domain.Assignment
-	invoices        []domain.Invoice
-	payments        []domain.Payment
-	audit           []domain.AuditEntry
-	refreshTokens   map[string]refreshRecord
-	notifReads      map[string]map[string]bool // userID → notification ids
-	records         map[string][]domain.Record // kind → records
-	scanImages      map[string]scanImage
-	markingSchemes  []domain.MarkingScheme
-	schemeQuestions []domain.SchemeQuestion
-	acceptedAnswers []domain.AcceptedAnswer
-	misconceptions  []domain.Misconception
-	scanPages       []domain.ScanPage
-	markingDrafts   []domain.MarkingDraft
+	school             domain.School
+	term               domain.SchoolTerm
+	grading            map[string][]byte // schoolID → JSON, so callers get a copy
+	finished           map[string][]byte // schoolID → JSON list, oldest first
+	users              []domain.User
+	classes            []domain.ClassRoom
+	academicYears      []domain.AcademicYear
+	classSubjects      []domain.ClassSubject
+	departments        []domain.Department
+	staffAssignments   []domain.StaffAssignment
+	guardianLinks      []domain.GuardianLinkRequest
+	students           []domain.Student
+	attendance         []domain.AttendanceRecord
+	gate               []domain.GateEvent
+	questions          []domain.Question
+	aiRequests         []domain.GenRequest
+	assessments        []domain.Assessment
+	submissions        []domain.Submission
+	interventions      []domain.Intervention
+	messages           []domain.Message
+	announcements      []domain.Announcement
+	notifications      []domain.Notification
+	assignments        []domain.Assignment
+	feeTypes           []domain.FeeType
+	feeStructures      []domain.FeeStructure
+	canteenAccounts    []domain.CanteenAccount
+	canteenTxns        []domain.CanteenTransaction
+	canteenTermFees    []domain.CanteenTermFee
+	inventoryCats      []domain.InventoryCategory
+	inventoryProducts  []domain.InventoryProduct
+	inventoryBatches   []domain.InventoryBatch
+	inventoryMoves     []domain.InventoryMovement
+	inventoryGroups    []domain.InventoryGroup
+	inventoryDiscounts []domain.InventoryDiscount
+	inventorySales     []domain.InventorySale
+	retailDiscounts    []domain.RetailDiscount
+	retailSales        []domain.RetailSale
+	retailTill         []domain.RetailTillMovement
+	omrTemplates       []domain.OmrTemplate
+	omrAssessments     []domain.OmrAssessment
+	omrKeys            []domain.OmrAnswerKey
+	omrJobs            []domain.OmrJob
+	omrScores          []domain.OmrScore
+	complianceReports  []domain.ComplianceReport
+	invoices           []domain.Invoice
+	payments           []domain.Payment
+	transcripts        []domain.Transcript
+	transcriptBatches  []domain.TranscriptBatch
+	reportCards        []domain.PublishedReportCard
+	cardTemplates      []domain.ReportCardTemplate
+	cardRemarks        []domain.ReportCardRemark
+	scoringProfiles    []domain.ScoringProfile
+	scoringLinks       []domain.ScoringProfileLink
+	pushSubs           []domain.PushSubscription
+	notifPrefs         map[string]domain.NotificationPreferences
+	smsCredits         []domain.SMSCreditEntry
+	audit              []domain.AuditEntry
+	refreshTokens      map[string]refreshRecord
+	notifReads         map[string]map[string]bool // userID → notification ids
+	records            map[string][]domain.Record // kind → records
+	scanImages         map[string]scanImage
+	markingSchemes     []domain.MarkingScheme
+	schemeQuestions    []domain.SchemeQuestion
+	acceptedAnswers    []domain.AcceptedAnswer
+	misconceptions     []domain.Misconception
+	scanPages          []domain.ScanPage
+	markingDrafts      []domain.MarkingDraft
 }
 
 type scanImage struct {
@@ -396,6 +637,216 @@ func (m *Memory) DeleteUser(id string) error {
 		}
 	}
 	m.users = out
+	return nil
+}
+
+// --- Structure & people (parity Phase 1) ---
+
+func cloneYear(y domain.AcademicYear) domain.AcademicYear {
+	y.Terms = slices.Clone(y.Terms)
+	return y
+}
+
+func (m *Memory) AcademicYears() []domain.AcademicYear {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.AcademicYear, 0, len(m.academicYears))
+	for _, y := range m.academicYears {
+		out = append(out, cloneYear(y))
+	}
+	return out
+}
+
+func (m *Memory) AcademicYearByID(id string) (domain.AcademicYear, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, y := range m.academicYears {
+		if y.ID == id {
+			return cloneYear(y), true
+		}
+	}
+	return domain.AcademicYear{}, false
+}
+
+func (m *Memory) SaveAcademicYear(y domain.AcademicYear) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.academicYears = upsert(m.academicYears, y.ID, cloneYear(y))
+	return nil
+}
+
+func (m *Memory) DeleteAcademicYear(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]domain.AcademicYear, 0, len(m.academicYears))
+	for _, y := range m.academicYears {
+		if y.ID != id {
+			out = append(out, y)
+		}
+	}
+	m.academicYears = out
+	return nil
+}
+
+func (m *Memory) SetCurrentAcademicYear(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.academicYears {
+		m.academicYears[i].Current = m.academicYears[i].ID == id
+	}
+	return nil
+}
+
+func (m *Memory) ClassSubjects() []domain.ClassSubject {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.classSubjects)
+}
+
+func (m *Memory) SaveClassSubject(cs domain.ClassSubject) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.classSubjects {
+		e := m.classSubjects[i]
+		if e.ClassID == cs.ClassID && e.SubjectID == cs.SubjectID && e.AcademicYearID == cs.AcademicYearID {
+			m.classSubjects[i] = cs
+			return nil
+		}
+	}
+	m.classSubjects = append(m.classSubjects, cs)
+	return nil
+}
+
+func (m *Memory) DeleteClassSubject(classID, subjectID, academicYearID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]domain.ClassSubject, 0, len(m.classSubjects))
+	for _, e := range m.classSubjects {
+		if e.ClassID == classID && e.SubjectID == subjectID && e.AcademicYearID == academicYearID {
+			continue
+		}
+		out = append(out, e)
+	}
+	m.classSubjects = out
+	return nil
+}
+
+func cloneDepartment(d domain.Department) domain.Department {
+	d.SubjectIDs = slices.Clone(d.SubjectIDs)
+	return d
+}
+
+func (m *Memory) Departments() []domain.Department {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.Department, 0, len(m.departments))
+	for _, d := range m.departments {
+		out = append(out, cloneDepartment(d))
+	}
+	return out
+}
+
+func (m *Memory) DepartmentByID(id string) (domain.Department, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, d := range m.departments {
+		if d.ID == id {
+			return cloneDepartment(d), true
+		}
+	}
+	return domain.Department{}, false
+}
+
+func (m *Memory) SaveDepartment(d domain.Department) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.departments = upsert(m.departments, d.ID, cloneDepartment(d))
+	return nil
+}
+
+func (m *Memory) DeleteDepartment(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]domain.Department, 0, len(m.departments))
+	for _, d := range m.departments {
+		if d.ID != id {
+			out = append(out, d)
+		}
+	}
+	m.departments = out
+	return nil
+}
+
+func (m *Memory) StaffAssignments() []domain.StaffAssignment {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.staffAssignments)
+}
+
+func (m *Memory) StaffAssignmentByID(id string) (domain.StaffAssignment, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, a := range m.staffAssignments {
+		if a.ID == id {
+			return a, true
+		}
+	}
+	return domain.StaffAssignment{}, false
+}
+
+func (m *Memory) StaffAssignmentsForUser(userID string) []domain.StaffAssignment {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []domain.StaffAssignment
+	for _, a := range m.staffAssignments {
+		if a.UserID == userID {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func (m *Memory) SaveStaffAssignment(a domain.StaffAssignment) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.staffAssignments = upsert(m.staffAssignments, a.ID, a)
+	return nil
+}
+
+func (m *Memory) DeleteStaffAssignment(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]domain.StaffAssignment, 0, len(m.staffAssignments))
+	for _, a := range m.staffAssignments {
+		if a.ID != id {
+			out = append(out, a)
+		}
+	}
+	m.staffAssignments = out
+	return nil
+}
+
+func (m *Memory) GuardianLinkRequests() []domain.GuardianLinkRequest {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.guardianLinks)
+}
+
+func (m *Memory) GuardianLinkRequestByID(id string) (domain.GuardianLinkRequest, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, r := range m.guardianLinks {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return domain.GuardianLinkRequest{}, false
+}
+
+func (m *Memory) SaveGuardianLinkRequest(r domain.GuardianLinkRequest) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.guardianLinks = upsert(m.guardianLinks, r.ID, r)
 	return nil
 }
 
@@ -635,6 +1086,31 @@ func (m *Memory) SaveAssessment(a domain.Assessment) error {
 	defer m.mu.Unlock()
 	m.assessments = upsert(m.assessments, a.ID, a)
 
+	return nil
+}
+
+// SaveAssessmentWithMarks applies exactly the writes a successful bulk row
+// needs, under one lock: the assessment plus one submission per pupil. A
+// failure to apply any row leaves the store untouched, matching the Postgres
+// transaction the same call opens.
+func (m *Memory) SaveAssessmentWithMarks(a domain.Assessment, subs []domain.Submission) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	assessments := upsert(m.assessments, a.ID, a)
+	submissions := m.submissions
+	for _, s := range subs {
+		if s.MarkingSchemeID == "" {
+			for _, prev := range submissions {
+				if prev.AssessmentID == s.AssessmentID && prev.StudentID == s.StudentID {
+					s.MarkingSchemeID, s.MarkingSchemeVersion = prev.MarkingSchemeID, prev.MarkingSchemeVersion
+				}
+			}
+		}
+		submissions = removeMatch(submissions, s.AssessmentID, s.StudentID)
+		submissions = append(submissions, s)
+	}
+	m.assessments = assessments
+	m.submissions = submissions
 	return nil
 }
 
@@ -957,6 +1433,1278 @@ func (m *Memory) DeleteAssignment(id string) error {
 // todayString is the 'yyyy-MM-dd' the derived invoice status is judged
 // against — the same zero-padded ISO format the client compares against.
 func todayString() string { return time.Now().Format("2006-01-02") }
+
+func (m *Memory) FeeTypes() []domain.FeeType {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.feeTypes)
+}
+
+func (m *Memory) FeeTypeByID(id string) (domain.FeeType, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, f := range m.feeTypes {
+		if f.ID == id {
+			return f, true
+		}
+	}
+	return domain.FeeType{}, false
+}
+
+func (m *Memory) SaveFeeType(f domain.FeeType) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.feeTypes = upsert(m.feeTypes, f.ID, f)
+	return nil
+}
+
+func (m *Memory) DeleteFeeType(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.feeTypes[:0]
+	for _, f := range m.feeTypes {
+		if f.ID != id {
+			kept = append(kept, f)
+		}
+	}
+	m.feeTypes = kept
+	return nil
+}
+
+func (m *Memory) FeeStructures() []domain.FeeStructure {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.feeStructures)
+}
+
+func (m *Memory) FeeStructureByID(id string) (domain.FeeStructure, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, f := range m.feeStructures {
+		if f.ID == id {
+			return f, true
+		}
+	}
+	return domain.FeeStructure{}, false
+}
+
+func (m *Memory) SaveFeeStructure(f domain.FeeStructure) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.feeStructures = upsert(m.feeStructures, f.ID, f)
+	return nil
+}
+
+func (m *Memory) DeleteFeeStructure(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.feeStructures[:0]
+	for _, f := range m.feeStructures {
+		if f.ID != id {
+			kept = append(kept, f)
+		}
+	}
+	m.feeStructures = kept
+	return nil
+}
+
+// --- Canteen (parity Phase 6a) --------------------------------------------
+
+func (m *Memory) CanteenAccounts() []domain.CanteenAccount {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.canteenAccounts)
+}
+
+func (m *Memory) CanteenAccountByID(id string) (domain.CanteenAccount, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, a := range m.canteenAccounts {
+		if a.ID == id {
+			return a, true
+		}
+	}
+	return domain.CanteenAccount{}, false
+}
+
+func (m *Memory) CanteenAccountFor(studentID, term string) (domain.CanteenAccount, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, a := range m.canteenAccounts {
+		if a.StudentID == studentID && a.Term == term {
+			return a, true
+		}
+	}
+	return domain.CanteenAccount{}, false
+}
+
+func (m *Memory) SaveCanteenAccount(a domain.CanteenAccount) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.canteenAccounts = upsert(m.canteenAccounts, a.ID, a)
+	return nil
+}
+
+func (m *Memory) CanteenTransactions() []domain.CanteenTransaction {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.canteenTxns)
+}
+
+func (m *Memory) CanteenTransactionsForAccount(accountID string) []domain.CanteenTransaction {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.CanteenTransaction, 0)
+	for _, t := range m.canteenTxns {
+		if t.AccountID == accountID {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// SaveCanteenTransaction is idempotent on the client-chosen id: the ledger is
+// append-only and a replayed top-up must not charge the family twice.
+func (m *Memory) SaveCanteenTransaction(t domain.CanteenTransaction) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.canteenTxns {
+		if existing.ID == t.ID {
+			return nil
+		}
+	}
+	m.canteenTxns = append(m.canteenTxns, t)
+	return nil
+}
+
+func (m *Memory) CanteenTermFees() []domain.CanteenTermFee {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.canteenTermFees)
+}
+
+func (m *Memory) CanteenTermFeeByID(id string) (domain.CanteenTermFee, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, f := range m.canteenTermFees {
+		if f.ID == id {
+			return f, true
+		}
+	}
+	return domain.CanteenTermFee{}, false
+}
+
+func (m *Memory) CanteenTermFeeFor(classID, term string) (domain.CanteenTermFee, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, f := range m.canteenTermFees {
+		if f.Applies(classID) && f.Term == term {
+			return f, true
+		}
+	}
+	return domain.CanteenTermFee{}, false
+}
+
+func (m *Memory) SaveCanteenTermFee(f domain.CanteenTermFee) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// One fee per class + term: a second save updates the first rather than
+	// leaving two competing charges for the same purse.
+	for i, existing := range m.canteenTermFees {
+		if existing.ClassID == f.ClassID && existing.Term == f.Term {
+			f.ID = existing.ID
+			m.canteenTermFees[i] = f
+			return nil
+		}
+	}
+	m.canteenTermFees = upsert(m.canteenTermFees, f.ID, f)
+	return nil
+}
+
+func (m *Memory) DeleteCanteenTermFee(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.canteenTermFees[:0]
+	for _, f := range m.canteenTermFees {
+		if f.ID != id {
+			kept = append(kept, f)
+		}
+	}
+	m.canteenTermFees = kept
+	return nil
+}
+
+// --- Inventory (parity Phase 6b) ------------------------------------------
+
+func (m *Memory) InventoryCategories() []domain.InventoryCategory {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.inventoryCats)
+}
+
+func (m *Memory) InventoryCategoryByID(id string) (domain.InventoryCategory, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, c := range m.inventoryCats {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return domain.InventoryCategory{}, false
+}
+
+func (m *Memory) SaveInventoryCategory(c domain.InventoryCategory) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inventoryCats = upsert(m.inventoryCats, c.ID, c)
+	return nil
+}
+
+func (m *Memory) DeleteInventoryCategory(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.inventoryCats[:0]
+	for _, c := range m.inventoryCats {
+		if c.ID != id {
+			kept = append(kept, c)
+		}
+	}
+	m.inventoryCats = kept
+	return nil
+}
+
+func (m *Memory) InventoryProducts() []domain.InventoryProduct {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.inventoryProducts)
+}
+
+func (m *Memory) InventoryProductByID(id string) (domain.InventoryProduct, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, p := range m.inventoryProducts {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return domain.InventoryProduct{}, false
+}
+
+func (m *Memory) SaveInventoryProduct(p domain.InventoryProduct) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inventoryProducts = upsert(m.inventoryProducts, p.ID, p)
+	return nil
+}
+
+func (m *Memory) DeleteInventoryProduct(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.inventoryProducts[:0]
+	for _, p := range m.inventoryProducts {
+		if p.ID != id {
+			kept = append(kept, p)
+		}
+	}
+	m.inventoryProducts = kept
+	return nil
+}
+
+func (m *Memory) InventoryBatches() []domain.InventoryBatch {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.inventoryBatches)
+}
+
+func (m *Memory) InventoryBatchByID(id string) (domain.InventoryBatch, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, b := range m.inventoryBatches {
+		if b.ID == id {
+			return b, true
+		}
+	}
+	return domain.InventoryBatch{}, false
+}
+
+// SaveInventoryBatch appends a new batch and its opening receipt as one write:
+// a batch never exists without the stock it received.
+func (m *Memory) SaveInventoryBatch(b domain.InventoryBatch, opening domain.InventoryMovement) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.inventoryBatches {
+		if existing.ID == b.ID {
+			return nil
+		}
+	}
+	if opening.Direction != domain.InventoryDirectionIn {
+		opening.Direction = domain.InventoryDirectionIn
+	}
+	if opening.Reason == "" {
+		opening.Reason = domain.InventoryReasonReceipt
+	}
+	opening.BatchID = b.ID
+	opening.ProductID = b.ProductID
+	m.inventoryBatches = append(m.inventoryBatches, b)
+	m.inventoryMoves = append(m.inventoryMoves, opening)
+	return nil
+}
+
+func (m *Memory) InventoryMovements() []domain.InventoryMovement {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.inventoryMoves)
+}
+
+func (m *Memory) InventoryMovementsForProduct(productID string) []domain.InventoryMovement {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.InventoryMovement, 0)
+	for _, mv := range m.inventoryMoves {
+		if mv.ProductID == productID {
+			out = append(out, mv)
+		}
+	}
+	return out
+}
+
+func (m *Memory) InventoryMovementsForBatch(batchID string) []domain.InventoryMovement {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.InventoryMovement, 0)
+	for _, mv := range m.inventoryMoves {
+		if mv.BatchID == batchID {
+			out = append(out, mv)
+		}
+	}
+	return out
+}
+
+// SaveInventoryMovement appends one movement. An id already present is a
+// no-op (a retried receipt cannot double the stock), and a movement that would
+// take stock below zero is refused.
+func (m *Memory) SaveInventoryMovement(mv domain.InventoryMovement) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.appendInventoryMovementLocked(mv)
+}
+
+func (m *Memory) appendInventoryMovementLocked(mv domain.InventoryMovement) error {
+	for _, existing := range m.inventoryMoves {
+		if existing.ID == mv.ID {
+			return nil
+		}
+	}
+	if mv.Direction == domain.InventoryDirectionOut {
+		if stock := inventoryStock(m.inventoryMoves, mv.ProductID, ""); stock < mv.Quantity {
+			return ErrInsufficientStock
+		}
+		if mv.BatchID != "" {
+			for _, b := range m.inventoryBatches {
+				if b.ID == mv.BatchID && b.ProductID != mv.ProductID {
+					return ErrInventoryBatchProduct
+				}
+			}
+			if stock := inventoryStock(m.inventoryMoves, mv.ProductID, mv.BatchID); stock < mv.Quantity {
+				return ErrInsufficientStock
+			}
+		}
+	}
+	m.inventoryMoves = append(m.inventoryMoves, mv)
+	return nil
+}
+
+func (m *Memory) InventoryGroups() []domain.InventoryGroup {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.inventoryGroups)
+}
+
+func (m *Memory) InventoryGroupByID(id string) (domain.InventoryGroup, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, g := range m.inventoryGroups {
+		if g.ID == id {
+			return g, true
+		}
+	}
+	return domain.InventoryGroup{}, false
+}
+
+func (m *Memory) SaveInventoryGroup(g domain.InventoryGroup) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inventoryGroups = upsert(m.inventoryGroups, g.ID, g)
+	return nil
+}
+
+func (m *Memory) DeleteInventoryGroup(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.inventoryGroups[:0]
+	for _, g := range m.inventoryGroups {
+		if g.ID != id {
+			kept = append(kept, g)
+		}
+	}
+	m.inventoryGroups = kept
+	return nil
+}
+
+func (m *Memory) InventoryDiscounts() []domain.InventoryDiscount {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.inventoryDiscounts)
+}
+
+func (m *Memory) InventoryDiscountByID(id string) (domain.InventoryDiscount, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, d := range m.inventoryDiscounts {
+		if d.ID == id {
+			return d, true
+		}
+	}
+	return domain.InventoryDiscount{}, false
+}
+
+func (m *Memory) SaveInventoryDiscount(d domain.InventoryDiscount) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inventoryDiscounts = upsert(m.inventoryDiscounts, d.ID, d)
+	return nil
+}
+
+func (m *Memory) DeleteInventoryDiscount(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.inventoryDiscounts[:0]
+	for _, d := range m.inventoryDiscounts {
+		if d.ID != id {
+			kept = append(kept, d)
+		}
+	}
+	m.inventoryDiscounts = kept
+	return nil
+}
+
+func (m *Memory) InventorySales() []domain.InventorySale {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.inventorySales)
+}
+
+func (m *Memory) InventorySaleByID(id string) (domain.InventorySale, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, s := range m.inventorySales {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return domain.InventorySale{}, false
+}
+
+// SaveInventorySale writes the sale and its stock-out rows under one lock. A
+// replayed id returns the existing sale without touching stock; a row that
+// would oversell rolls the whole sale back.
+func (m *Memory) SaveInventorySale(s domain.InventorySale, movements []domain.InventoryMovement) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.inventorySales {
+		if existing.ID == s.ID {
+			return nil
+		}
+	}
+	// Stage on a copy so a failed line cannot leave a partial sale.
+	staged := slices.Clone(m.inventoryMoves)
+	for _, mv := range movements {
+		for _, existing := range staged {
+			if existing.ID == mv.ID {
+				return ErrInventoryMovementExists
+			}
+		}
+		if mv.Direction == domain.InventoryDirectionOut {
+			if stock := inventoryStock(staged, mv.ProductID, ""); stock < mv.Quantity {
+				return ErrInsufficientStock
+			}
+			if mv.BatchID != "" {
+				if stock := inventoryStock(staged, mv.ProductID, mv.BatchID); stock < mv.Quantity {
+					return ErrInsufficientStock
+				}
+			}
+		}
+		staged = append(staged, mv)
+	}
+	m.inventoryMoves = staged
+	m.inventorySales = append(m.inventorySales, s)
+	return nil
+}
+
+func inventoryStock(moves []domain.InventoryMovement, productID, batchID string) int {
+	total := 0
+	for _, mv := range moves {
+		if mv.ProductID != productID {
+			continue
+		}
+		if batchID != "" && mv.BatchID != batchID {
+			continue
+		}
+		total += mv.Signed()
+	}
+	return total
+}
+
+// --- Retail POS (parity Phase 6c) -----------------------------------------
+
+func (m *Memory) RetailDiscounts() []domain.RetailDiscount {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.retailDiscounts)
+}
+
+func (m *Memory) RetailDiscountByID(id string) (domain.RetailDiscount, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, d := range m.retailDiscounts {
+		if d.ID == id {
+			return d, true
+		}
+	}
+	return domain.RetailDiscount{}, false
+}
+
+func (m *Memory) SaveRetailDiscount(d domain.RetailDiscount) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.retailDiscounts = upsert(m.retailDiscounts, d.ID, d)
+	return nil
+}
+
+func (m *Memory) DeleteRetailDiscount(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.retailDiscounts[:0]
+	for _, d := range m.retailDiscounts {
+		if d.ID != id {
+			kept = append(kept, d)
+		}
+	}
+	m.retailDiscounts = kept
+	return nil
+}
+
+func (m *Memory) RetailSales() []domain.RetailSale {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.retailSales)
+}
+
+func (m *Memory) RetailSaleByID(id string) (domain.RetailSale, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, s := range m.retailSales {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return domain.RetailSale{}, false
+}
+
+func (m *Memory) RetailTillMovements() []domain.RetailTillMovement {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.retailTill)
+}
+
+// SaveRetailSale writes the sale, its stock-out rows and its till movement
+// under one lock. A replayed id returns the existing sale without touching
+// stock or money; a row that would oversell rolls the whole sale back, so a
+// failed sale never leaves the drawer ahead of the shelf.
+func (m *Memory) SaveRetailSale(s domain.RetailSale, stock []domain.InventoryMovement, till domain.RetailTillMovement) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.retailSales {
+		if existing.ID == s.ID {
+			return nil
+		}
+	}
+	for _, existing := range m.retailTill {
+		if existing.ID == till.ID {
+			return ErrRetailTillExists
+		}
+	}
+	// Stage on copies so a failed line cannot leave a partial sale or a
+	// phantom till entry.
+	stagedMoves := slices.Clone(m.inventoryMoves)
+	stagedTill := slices.Clone(m.retailTill)
+	for _, mv := range stock {
+		for _, existing := range stagedMoves {
+			if existing.ID == mv.ID {
+				return ErrInventoryMovementExists
+			}
+		}
+		if mv.Direction == domain.InventoryDirectionOut {
+			if stock := inventoryStock(stagedMoves, mv.ProductID, ""); stock < mv.Quantity {
+				return ErrInsufficientStock
+			}
+			if mv.BatchID != "" {
+				if stock := inventoryStock(stagedMoves, mv.ProductID, mv.BatchID); stock < mv.Quantity {
+					return ErrInsufficientStock
+				}
+			}
+		}
+		stagedMoves = append(stagedMoves, mv)
+	}
+	m.inventoryMoves = stagedMoves
+	m.retailTill = append(stagedTill, till)
+	m.retailSales = append(m.retailSales, s)
+	return nil
+}
+
+// --- OMR bubble sheets (parity Phase 6d) -----------------------------------
+
+func (m *Memory) OmrTemplates() []domain.OmrTemplate {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.omrTemplates)
+}
+
+func (m *Memory) OmrTemplateByID(id string) (domain.OmrTemplate, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, t := range m.omrTemplates {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return domain.OmrTemplate{}, false
+}
+
+func (m *Memory) SaveOmrTemplate(t domain.OmrTemplate) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.omrTemplates = upsert(m.omrTemplates, t.ID, t)
+	return nil
+}
+
+func (m *Memory) OmrAssessments() []domain.OmrAssessment {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := slices.Clone(m.omrAssessments)
+	// Newest first, matching the Postgres ordering.
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt > out[j].CreatedAt
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out
+}
+
+func (m *Memory) OmrAssessmentByID(id string) (domain.OmrAssessment, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, a := range m.omrAssessments {
+		if a.ID == id {
+			return a, true
+		}
+	}
+	return domain.OmrAssessment{}, false
+}
+
+func (m *Memory) SaveOmrAssessment(a domain.OmrAssessment) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.omrAssessments = upsert(m.omrAssessments, a.ID, a)
+	return nil
+}
+
+// DeleteOmrAssessment removes the paper and everything that only exists to
+// mark it: its key, its scanned jobs and its recorded scores.
+func (m *Memory) DeleteOmrAssessment(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	keepAssessments := m.omrAssessments[:0]
+	for _, a := range m.omrAssessments {
+		if a.ID != id {
+			keepAssessments = append(keepAssessments, a)
+		}
+	}
+	m.omrAssessments = keepAssessments
+	keepKeys := m.omrKeys[:0]
+	for _, k := range m.omrKeys {
+		if k.AssessmentID != id {
+			keepKeys = append(keepKeys, k)
+		}
+	}
+	m.omrKeys = keepKeys
+	keepJobs := m.omrJobs[:0]
+	for _, j := range m.omrJobs {
+		if j.AssessmentID != id {
+			keepJobs = append(keepJobs, j)
+		}
+	}
+	m.omrJobs = keepJobs
+	keepScores := m.omrScores[:0]
+	for _, s := range m.omrScores {
+		if s.AssessmentID != id {
+			keepScores = append(keepScores, s)
+		}
+	}
+	m.omrScores = keepScores
+	return nil
+}
+
+func (m *Memory) OmrAnswerKeys() []domain.OmrAnswerKey {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.omrKeys)
+}
+
+func (m *Memory) OmrAnswerKeyByID(id string) (domain.OmrAnswerKey, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, k := range m.omrKeys {
+		if k.ID == id {
+			return k, true
+		}
+	}
+	return domain.OmrAnswerKey{}, false
+}
+
+func (m *Memory) OmrAnswerKeyForAssessment(assessmentID string) (domain.OmrAnswerKey, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, k := range m.omrKeys {
+		if k.AssessmentID == assessmentID {
+			return k, true
+		}
+	}
+	return domain.OmrAnswerKey{}, false
+}
+
+func (m *Memory) SaveOmrAnswerKey(k domain.OmrAnswerKey) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.omrKeys = upsert(m.omrKeys, k.ID, k)
+	return nil
+}
+
+func (m *Memory) DeleteOmrAnswerKey(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.omrKeys[:0]
+	for _, k := range m.omrKeys {
+		if k.ID != id {
+			kept = append(kept, k)
+		}
+	}
+	m.omrKeys = kept
+	return nil
+}
+
+func (m *Memory) OmrJobs() []domain.OmrJob {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := slices.Clone(m.omrJobs)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].At != out[j].At {
+			return out[i].At > out[j].At
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out
+}
+
+func (m *Memory) OmrJobByID(id string) (domain.OmrJob, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, j := range m.omrJobs {
+		if j.ID == id {
+			return j, true
+		}
+	}
+	return domain.OmrJob{}, false
+}
+
+func (m *Memory) OmrJobsForAssessment(assessmentID string) []domain.OmrJob {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.OmrJob, 0)
+	for _, j := range m.omrJobs {
+		if j.AssessmentID == assessmentID {
+			out = append(out, j)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].At != out[j].At {
+			return out[i].At > out[j].At
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out
+}
+
+func (m *Memory) SaveOmrJob(j domain.OmrJob) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.omrJobs = upsert(m.omrJobs, j.ID, j)
+	return nil
+}
+
+func (m *Memory) OmrScores() []domain.OmrScore {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.omrScores)
+}
+
+func (m *Memory) OmrScoresForAssessment(assessmentID string) []domain.OmrScore {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.OmrScore, 0)
+	for _, s := range m.omrScores {
+		if s.AssessmentID == assessmentID {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// SaveOmrScore keeps one current mark per pupil per assessment. A re-mark
+// replaces the row rather than adding a second "latest" answer; the audit chain
+// records what changed.
+func (m *Memory) SaveOmrScore(s domain.OmrScore) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, existing := range m.omrScores {
+		if existing.AssessmentID == s.AssessmentID && existing.StudentID == s.StudentID {
+			if s.ID == "" {
+				s.ID = existing.ID
+			}
+			m.omrScores[i] = s
+			return nil
+		}
+	}
+	m.omrScores = append(m.omrScores, s)
+	return nil
+}
+
+// --- Compliance reports (parity Phase 6e) ----------------------------------
+
+func (m *Memory) ComplianceReports() []domain.ComplianceReport {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := slices.Clone(m.complianceReports)
+	// Newest first, matching the Postgres ordering.
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].GeneratedAt != out[j].GeneratedAt {
+			return out[i].GeneratedAt > out[j].GeneratedAt
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out
+}
+
+func (m *Memory) ComplianceReportByID(id string) (domain.ComplianceReport, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, r := range m.complianceReports {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return domain.ComplianceReport{}, false
+}
+
+func (m *Memory) SaveComplianceReport(r domain.ComplianceReport) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.complianceReports = upsert(m.complianceReports, r.ID, r)
+	return nil
+}
+
+// --- Records, report cards & transcripts (parity Phase 3) -----------------
+
+func (m *Memory) Transcripts() []domain.Transcript {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.Transcript, len(m.transcripts))
+	copy(out, m.transcripts)
+	// Newest first, matching the Postgres ordering.
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].GeneratedAt > out[j].GeneratedAt
+	})
+	return out
+}
+
+func (m *Memory) TranscriptByID(id string) (domain.Transcript, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, t := range m.transcripts {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return domain.Transcript{}, false
+}
+
+func (m *Memory) SaveTranscript(t domain.Transcript) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.transcripts = upsert(m.transcripts, t.ID, t)
+	return nil
+}
+
+func (m *Memory) TranscriptBatches() []domain.TranscriptBatch {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.TranscriptBatch, len(m.transcriptBatches))
+	copy(out, m.transcriptBatches)
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].CreatedAt > out[j].CreatedAt
+	})
+	return out
+}
+
+func (m *Memory) TranscriptBatchByID(id string) (domain.TranscriptBatch, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, b := range m.transcriptBatches {
+		if b.ID == id {
+			return b, true
+		}
+	}
+	return domain.TranscriptBatch{}, false
+}
+
+func (m *Memory) SaveTranscriptBatch(b domain.TranscriptBatch) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.transcriptBatches = upsert(m.transcriptBatches, b.ID, b)
+	return nil
+}
+
+func (m *Memory) PublishedReportCards() []domain.PublishedReportCard {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.PublishedReportCard, len(m.reportCards))
+	copy(out, m.reportCards)
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].PublishedAt > out[j].PublishedAt
+	})
+	return out
+}
+
+func (m *Memory) PublishedReportCardByID(id string) (domain.PublishedReportCard, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, r := range m.reportCards {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return domain.PublishedReportCard{}, false
+}
+
+func (m *Memory) SavePublishedReportCard(r domain.PublishedReportCard) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reportCards = upsert(m.reportCards, r.ID, r)
+	return nil
+}
+
+func (m *Memory) ReportCardTemplates() []domain.ReportCardTemplate {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.ReportCardTemplate, len(m.cardTemplates))
+	copy(out, m.cardTemplates)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Active != out[j].Active {
+			return out[i].Active
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+func (m *Memory) ReportCardTemplateByID(id string) (domain.ReportCardTemplate, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, t := range m.cardTemplates {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return domain.ReportCardTemplate{}, false
+}
+
+func (m *Memory) SaveReportCardTemplate(t domain.ReportCardTemplate) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cardTemplates = upsert(m.cardTemplates, t.ID, t)
+	return nil
+}
+
+func (m *Memory) DeleteReportCardTemplate(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.cardTemplates[:0]
+	for _, t := range m.cardTemplates {
+		if t.ID != id {
+			kept = append(kept, t)
+		}
+	}
+	m.cardTemplates = kept
+	return nil
+}
+
+func (m *Memory) ReportCardRemarks() []domain.ReportCardRemark {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.ReportCardRemark, len(m.cardRemarks))
+	copy(out, m.cardRemarks)
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].CreatedAt > out[j].CreatedAt
+	})
+	return out
+}
+
+func (m *Memory) ReportCardRemarkByID(id string) (domain.ReportCardRemark, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, r := range m.cardRemarks {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return domain.ReportCardRemark{}, false
+}
+
+func (m *Memory) SaveReportCardRemark(r domain.ReportCardRemark) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cardRemarks = upsert(m.cardRemarks, r.ID, r)
+	return nil
+}
+
+func (m *Memory) DeleteReportCardRemark(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.cardRemarks[:0]
+	for _, r := range m.cardRemarks {
+		if r.ID != id {
+			kept = append(kept, r)
+		}
+	}
+	m.cardRemarks = kept
+	return nil
+}
+
+// --- Analytics (parity Phase 4) -------------------------------------------
+
+func (m *Memory) ScoringProfiles() []domain.ScoringProfile {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.ScoringProfile, len(m.scoringProfiles))
+	copy(out, m.scoringProfiles)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Active != out[j].Active {
+			return out[i].Active
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+func (m *Memory) ScoringProfileByID(id string) (domain.ScoringProfile, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, p := range m.scoringProfiles {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return domain.ScoringProfile{}, false
+}
+
+func (m *Memory) SaveScoringProfile(p domain.ScoringProfile) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.scoringProfiles = upsert(m.scoringProfiles, p.ID, p)
+	return nil
+}
+
+func (m *Memory) DeleteScoringProfile(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.scoringProfiles[:0]
+	for _, p := range m.scoringProfiles {
+		if p.ID != id {
+			kept = append(kept, p)
+		}
+	}
+	m.scoringProfiles = kept
+	// A link to a deleted profile is meaningless; drop it with the profile.
+	links := m.scoringLinks[:0]
+	for _, l := range m.scoringLinks {
+		if l.ProfileID != id {
+			links = append(links, l)
+		}
+	}
+	m.scoringLinks = links
+	return nil
+}
+
+func (m *Memory) ScoringProfileLinks() []domain.ScoringProfileLink {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.ScoringProfileLink, len(m.scoringLinks))
+	copy(out, m.scoringLinks)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (m *Memory) ScoringProfileLinkByID(id string) (domain.ScoringProfileLink, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, l := range m.scoringLinks {
+		if l.ID == id {
+			return l, true
+		}
+	}
+	return domain.ScoringProfileLink{}, false
+}
+
+func (m *Memory) SaveScoringProfileLink(l domain.ScoringProfileLink) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.scoringLinks = upsert(m.scoringLinks, l.ID, l)
+	return nil
+}
+
+func (m *Memory) DeleteScoringProfileLink(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.scoringLinks[:0]
+	for _, l := range m.scoringLinks {
+		if l.ID != id {
+			kept = append(kept, l)
+		}
+	}
+	m.scoringLinks = kept
+	return nil
+}
+
+// --- Notifications & platform (Phase 5) ---
+
+// PushSubscriptions returns one account's registered web-push endpoints,
+// newest first. Another account's rows are never included.
+func (m *Memory) PushSubscriptions(ownerID string) []domain.PushSubscription {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.PushSubscription, 0, len(m.pushSubs))
+	for _, s := range m.pushSubs {
+		if s.OwnerID == ownerID {
+			out = append(out, s)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].UpdatedAt != out[j].UpdatedAt {
+			return out[i].UpdatedAt > out[j].UpdatedAt
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (m *Memory) PushSubscriptionByID(ownerID, id string) (domain.PushSubscription, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, s := range m.pushSubs {
+		if s.ID == id && s.OwnerID == ownerID {
+			return s, true
+		}
+	}
+	return domain.PushSubscription{}, false
+}
+
+func (m *Memory) SavePushSubscription(s domain.PushSubscription) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pushSubs = upsert(m.pushSubs, s.ID, s)
+	return nil
+}
+
+// DeletePushSubscription removes one of the caller's own endpoints. A row
+// belonging to another account is left untouched.
+func (m *Memory) DeletePushSubscription(ownerID, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := make([]domain.PushSubscription, 0, len(m.pushSubs))
+	for _, s := range m.pushSubs {
+		if s.OwnerID == ownerID && s.ID == id {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	m.pushSubs = kept
+	return nil
+}
+
+func (m *Memory) NotificationPreferences(userID string) (domain.NotificationPreferences, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p, ok := m.notifPrefs[userID]
+	return p, ok
+}
+
+func (m *Memory) SaveNotificationPreferences(p domain.NotificationPreferences) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.notifPrefs == nil {
+		m.notifPrefs = map[string]domain.NotificationPreferences{}
+	}
+	// Copy the kind map: the caller keeps its own reference and must not be
+	// able to mutate what the store later hands back.
+	if p.Kinds != nil {
+		kinds := make(map[string]bool, len(p.Kinds))
+		for k, v := range p.Kinds {
+			kinds[k] = v
+		}
+		p.Kinds = kinds
+	}
+	m.notifPrefs[p.UserID] = p
+	return nil
+}
+
+// SMSCreditEntries returns the ledger oldest first, so a running balance can
+// be accumulated in one pass.
+func (m *Memory) SMSCreditEntries() []domain.SMSCreditEntry {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.SMSCreditEntry, len(m.smsCredits))
+	copy(out, m.smsCredits)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].At != out[j].At {
+			return out[i].At < out[j].At
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (m *Memory) AddSMSCreditEntry(e domain.SMSCreditEntry) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.smsCredits {
+		if existing.ID == e.ID {
+			return nil // idempotent: the debit is already recorded
+		}
+	}
+	m.smsCredits = append(m.smsCredits, e)
+	return nil
+}
 
 // Invoices returns every invoice with AmountPaid and Status already derived —
 // the memory store mirrors what Postgres does by joining payments, so a test

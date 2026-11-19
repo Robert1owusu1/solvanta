@@ -364,12 +364,13 @@ func (p *Postgres) SaveTerm(t domain.SchoolTerm) error {
 // --- Users (doc §9) ---
 
 const userColumns = `id, name, email, COALESCE(phone,''), password, role,
-	COALESCE(school_id,''), COALESCE(class_id,''), COALESCE(mfa_secret,''), COALESCE(mfa_enabled,FALSE)`
+	COALESCE(school_id,''), COALESCE(class_id,''), COALESCE(mfa_secret,''), COALESCE(mfa_enabled,FALSE),
+	COALESCE(banned,FALSE), COALESCE(ban_reason,''), COALESCE(ban_expires::text,''), COALESCE(banned_at,'')`
 
 func scanUser(row interface{ Scan(...any) error }) (domain.User, error) {
 	var u domain.User
 	err := row.Scan(&u.ID, &u.Name, &u.Email, &u.Phone, &u.Password, &u.Role, &u.SchoolID, &u.ClassID,
-		&u.MFASecret, &u.MFAEnabled)
+		&u.MFASecret, &u.MFAEnabled, &u.Banned, &u.BanReason, &u.BanExpires, &u.BannedAt)
 	return u, err
 }
 
@@ -448,15 +449,19 @@ func (p *Postgres) SaveUser(u domain.User) error {
 	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(contextTODO(), `
-		INSERT INTO users (id, name, email, phone, password, role, school_id, class_id, mfa_secret, mfa_enabled)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		INSERT INTO users (id, name, email, phone, password, role, school_id, class_id, mfa_secret, mfa_enabled,
+			banned, ban_reason, ban_expires, banned_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT (id) DO UPDATE SET
 			name = EXCLUDED.name, email = EXCLUDED.email, phone = EXCLUDED.phone,
 			password = EXCLUDED.password, role = EXCLUDED.role,
 			school_id = EXCLUDED.school_id, class_id = EXCLUDED.class_id,
-			mfa_secret = EXCLUDED.mfa_secret, mfa_enabled = EXCLUDED.mfa_enabled`,
+			mfa_secret = EXCLUDED.mfa_secret, mfa_enabled = EXCLUDED.mfa_enabled,
+			banned = EXCLUDED.banned, ban_reason = EXCLUDED.ban_reason,
+			ban_expires = EXCLUDED.ban_expires, banned_at = EXCLUDED.banned_at`,
 		u.ID, u.Name, u.Email, nullStr(u.Phone), u.Password, u.Role, nullStr(u.SchoolID), nullStr(u.ClassID),
-		nullStr(u.MFASecret), u.MFAEnabled); err != nil {
+		nullStr(u.MFASecret), u.MFAEnabled, u.Banned, nullStr(u.BanReason), nullStr(u.BanExpires),
+		nullStr(u.BannedAt)); err != nil {
 		p.errLog("SaveUser", err)
 		return err
 	}
@@ -502,6 +507,2667 @@ func (p *Postgres) DeleteUser(id string) error {
 	}
 	if err := tx.Commit(); err != nil {
 		p.errLog("DeleteUser commit", err)
+		return err
+	}
+	return nil
+}
+
+// --- Structure & people (parity Phase 1) ---
+
+func (p *Postgres) AcademicYears() []domain.AcademicYear {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, COALESCE(start_date::text,''), COALESCE(end_date::text,''),
+		       is_current, COALESCE(terms::text,'[]')
+		FROM academic_years ORDER BY start_date DESC NULLS LAST, id`)
+	if err != nil {
+		p.errLog("AcademicYears", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.AcademicYear
+	for rows.Next() {
+		var y domain.AcademicYear
+		var terms string
+		if err := rows.Scan(&y.ID, &y.Name, &y.StartDate, &y.EndDate, &y.Current, &terms); err != nil {
+			p.errLog("AcademicYears scan", err)
+			continue
+		}
+		if terms != "" {
+			if err := json.Unmarshal([]byte(terms), &y.Terms); err != nil {
+				p.errLog("AcademicYears terms", err)
+			}
+		}
+		out = append(out, y)
+	}
+	return out
+}
+
+func (p *Postgres) AcademicYearByID(id string) (domain.AcademicYear, bool) {
+	var y domain.AcademicYear
+	var terms string
+	row := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, COALESCE(start_date::text,''), COALESCE(end_date::text,''),
+		       is_current, COALESCE(terms::text,'[]')
+		FROM academic_years WHERE id = $1`, id)
+	err := row.Scan(&y.ID, &y.Name, &y.StartDate, &y.EndDate, &y.Current, &terms)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			p.errLog("AcademicYearByID", err)
+		}
+		return domain.AcademicYear{}, false
+	}
+	if terms != "" {
+		if err := json.Unmarshal([]byte(terms), &y.Terms); err != nil {
+			p.errLog("AcademicYearByID terms", err)
+		}
+	}
+	return y, true
+}
+
+func (p *Postgres) SaveAcademicYear(y domain.AcademicYear) error {
+	terms := toJSON(y.Terms)
+	if terms == nil {
+		terms = "[]"
+	}
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO academic_years (id, name, start_date, end_date, is_current, terms)
+		VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, start_date = EXCLUDED.start_date, end_date = EXCLUDED.end_date,
+			is_current = EXCLUDED.is_current, terms = EXCLUDED.terms`,
+		y.ID, y.Name, nullStr(y.StartDate), nullStr(y.EndDate), y.Current, terms)
+	if err != nil {
+		p.errLog("SaveAcademicYear", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteAcademicYear(id string) error {
+	_, err := p.db.ExecContext(contextTODO(), `DELETE FROM academic_years WHERE id = $1`, id)
+	if err != nil {
+		p.errLog("DeleteAcademicYear", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) SetCurrentAcademicYear(id string) error {
+	tx, err := p.db.BeginTx(contextTODO(), nil)
+	if err != nil {
+		p.errLog("SetCurrentAcademicYear begin", err)
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(contextTODO(), `UPDATE academic_years SET is_current = FALSE WHERE is_current`); err != nil {
+		p.errLog("SetCurrentAcademicYear clear", err)
+		return err
+	}
+	if _, err := tx.ExecContext(contextTODO(), `UPDATE academic_years SET is_current = TRUE WHERE id = $1`, id); err != nil {
+		p.errLog("SetCurrentAcademicYear", err)
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		p.errLog("SetCurrentAcademicYear commit", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) ClassSubjects() []domain.ClassSubject {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT class_id, subject_id, academic_year_id FROM class_subjects
+		ORDER BY class_id, subject_id`)
+	if err != nil {
+		p.errLog("ClassSubjects", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.ClassSubject
+	for rows.Next() {
+		var cs domain.ClassSubject
+		if err := rows.Scan(&cs.ClassID, &cs.SubjectID, &cs.AcademicYearID); err != nil {
+			p.errLog("ClassSubjects scan", err)
+			continue
+		}
+		out = append(out, cs)
+	}
+	return out
+}
+
+func (p *Postgres) SaveClassSubject(cs domain.ClassSubject) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO class_subjects (class_id, subject_id, academic_year_id) VALUES ($1, $2, $3)
+		ON CONFLICT (class_id, subject_id, academic_year_id) DO NOTHING`,
+		cs.ClassID, cs.SubjectID, cs.AcademicYearID)
+	if err != nil {
+		p.errLog("SaveClassSubject", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteClassSubject(classID, subjectID, academicYearID string) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		DELETE FROM class_subjects WHERE class_id = $1 AND subject_id = $2 AND academic_year_id = $3`,
+		classID, subjectID, academicYearID)
+	if err != nil {
+		p.errLog("DeleteClassSubject", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) Departments() []domain.Department {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, COALESCE(head_user_id,''), COALESCE(subject_ids::text,'[]'), COALESCE(notes,'')
+		FROM departments ORDER BY name, id`)
+	if err != nil {
+		p.errLog("Departments", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.Department
+	for rows.Next() {
+		var d domain.Department
+		var subjects string
+		if err := rows.Scan(&d.ID, &d.Name, &d.HeadUserID, &subjects, &d.Notes); err != nil {
+			p.errLog("Departments scan", err)
+			continue
+		}
+		if subjects != "" {
+			if err := json.Unmarshal([]byte(subjects), &d.SubjectIDs); err != nil {
+				p.errLog("Departments subjects", err)
+			}
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func (p *Postgres) DepartmentByID(id string) (domain.Department, bool) {
+	var d domain.Department
+	var subjects string
+	row := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, COALESCE(head_user_id,''), COALESCE(subject_ids::text,'[]'), COALESCE(notes,'')
+		FROM departments WHERE id = $1`, id)
+	err := row.Scan(&d.ID, &d.Name, &d.HeadUserID, &subjects, &d.Notes)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			p.errLog("DepartmentByID", err)
+		}
+		return domain.Department{}, false
+	}
+	if subjects != "" {
+		if err := json.Unmarshal([]byte(subjects), &d.SubjectIDs); err != nil {
+			p.errLog("DepartmentByID subjects", err)
+		}
+	}
+	return d, true
+}
+
+func (p *Postgres) SaveDepartment(d domain.Department) error {
+	subjects := toJSON(d.SubjectIDs)
+	if subjects == nil {
+		subjects = "[]"
+	}
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO departments (id, name, head_user_id, subject_ids, notes)
+		VALUES ($1, $2, $3, $4::jsonb, $5)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, head_user_id = EXCLUDED.head_user_id,
+			subject_ids = EXCLUDED.subject_ids, notes = EXCLUDED.notes`,
+		d.ID, d.Name, nullStr(d.HeadUserID), subjects, nullStr(d.Notes))
+	if err != nil {
+		p.errLog("SaveDepartment", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteDepartment(id string) error {
+	_, err := p.db.ExecContext(contextTODO(), `DELETE FROM departments WHERE id = $1`, id)
+	if err != nil {
+		p.errLog("DeleteDepartment", err)
+		return err
+	}
+	return nil
+}
+
+// --- Finance configuration (parity Phase 2) ---
+
+func (p *Postgres) FeeTypes() []domain.FeeType {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, default_amount, applies_to, COALESCE(class_id,''),
+		       COALESCE(description,''), active, created_at::text, updated_at::text
+		FROM fee_types ORDER BY active DESC, name, id`)
+	if err != nil {
+		p.errLog("FeeTypes", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.FeeType
+	for rows.Next() {
+		var f domain.FeeType
+		if err := rows.Scan(&f.ID, &f.Name, &f.DefaultAmount, &f.AppliesTo,
+			&f.ClassID, &f.Description, &f.Active, &f.CreatedAt, &f.UpdatedAt); err != nil {
+			p.errLog("FeeTypes scan", err)
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func (p *Postgres) FeeTypeByID(id string) (domain.FeeType, bool) {
+	var f domain.FeeType
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, default_amount, applies_to, COALESCE(class_id,''),
+		       COALESCE(description,''), active, created_at::text, updated_at::text
+		FROM fee_types WHERE id = $1`, id).
+		Scan(&f.ID, &f.Name, &f.DefaultAmount, &f.AppliesTo, &f.ClassID,
+			&f.Description, &f.Active, &f.CreatedAt, &f.UpdatedAt)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			p.errLog("FeeTypeByID", err)
+		}
+		return domain.FeeType{}, false
+	}
+	return f, true
+}
+
+func (p *Postgres) SaveFeeType(f domain.FeeType) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO fee_types (id, name, default_amount, applies_to, class_id, description, active)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, default_amount = EXCLUDED.default_amount,
+			applies_to = EXCLUDED.applies_to, class_id = EXCLUDED.class_id,
+			description = EXCLUDED.description, active = EXCLUDED.active,
+			updated_at = now()`,
+		f.ID, f.Name, f.DefaultAmount, f.AppliesTo, nullStr(f.ClassID),
+		nullStr(f.Description), f.Active)
+	if err != nil {
+		p.errLog("SaveFeeType", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteFeeType(id string) error {
+	_, err := p.db.ExecContext(contextTODO(), `DELETE FROM fee_types WHERE id = $1`, id)
+	if err != nil {
+		p.errLog("DeleteFeeType", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) FeeStructures() []domain.FeeStructure {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, class_id, amount, term, COALESCE(due_date::text,''),
+		       COALESCE(fee_type_id,''), COALESCE(academic_year_id,''), active,
+		       created_at::text, updated_at::text
+		FROM fee_structures ORDER BY term DESC, class_id, name, id`)
+	if err != nil {
+		p.errLog("FeeStructures", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.FeeStructure
+	for rows.Next() {
+		var f domain.FeeStructure
+		if err := rows.Scan(&f.ID, &f.Name, &f.ClassID, &f.Amount, &f.Term,
+			&f.DueDate, &f.FeeTypeID, &f.AcademicYearID, &f.Active,
+			&f.CreatedAt, &f.UpdatedAt); err != nil {
+			p.errLog("FeeStructures scan", err)
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func (p *Postgres) FeeStructureByID(id string) (domain.FeeStructure, bool) {
+	var f domain.FeeStructure
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, class_id, amount, term, COALESCE(due_date::text,''),
+		       COALESCE(fee_type_id,''), COALESCE(academic_year_id,''), active,
+		       created_at::text, updated_at::text
+		FROM fee_structures WHERE id = $1`, id).
+		Scan(&f.ID, &f.Name, &f.ClassID, &f.Amount, &f.Term, &f.DueDate,
+			&f.FeeTypeID, &f.AcademicYearID, &f.Active, &f.CreatedAt, &f.UpdatedAt)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			p.errLog("FeeStructureByID", err)
+		}
+		return domain.FeeStructure{}, false
+	}
+	return f, true
+}
+
+func (p *Postgres) SaveFeeStructure(f domain.FeeStructure) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO fee_structures (id, name, class_id, amount, term, due_date,
+		                            fee_type_id, academic_year_id, active)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, class_id = EXCLUDED.class_id,
+			amount = EXCLUDED.amount, term = EXCLUDED.term,
+			due_date = EXCLUDED.due_date, fee_type_id = EXCLUDED.fee_type_id,
+			academic_year_id = EXCLUDED.academic_year_id, active = EXCLUDED.active,
+			updated_at = now()`,
+		f.ID, f.Name, f.ClassID, f.Amount, f.Term, nullStr(f.DueDate),
+		nullStr(f.FeeTypeID), f.AcademicYearID, f.Active)
+	if err != nil {
+		p.errLog("SaveFeeStructure", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteFeeStructure(id string) error {
+	_, err := p.db.ExecContext(contextTODO(), `DELETE FROM fee_structures WHERE id = $1`, id)
+	if err != nil {
+		p.errLog("DeleteFeeStructure", err)
+		return err
+	}
+	return nil
+}
+
+// --- Canteen (parity Phase 6a) --------------------------------------------
+
+func (p *Postgres) CanteenAccounts() []domain.CanteenAccount {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, student_id, class_id, term, term_fee, status,
+		       created_at::text, updated_at::text
+		FROM canteen_accounts ORDER BY term DESC, class_id, student_id, id`)
+	if err != nil {
+		p.errLog("CanteenAccounts", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.CanteenAccount
+	for rows.Next() {
+		var a domain.CanteenAccount
+		if err := rows.Scan(&a.ID, &a.StudentID, &a.ClassID, &a.Term, &a.TermFee,
+			&a.Status, &a.CreatedAt, &a.UpdatedAt); err != nil {
+			p.errLog("CanteenAccounts scan", err)
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func (p *Postgres) CanteenAccountByID(id string) (domain.CanteenAccount, bool) {
+	var a domain.CanteenAccount
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, student_id, class_id, term, term_fee, status,
+		       created_at::text, updated_at::text
+		FROM canteen_accounts WHERE id = $1`, id).
+		Scan(&a.ID, &a.StudentID, &a.ClassID, &a.Term, &a.TermFee, &a.Status,
+			&a.CreatedAt, &a.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("CanteenAccountByID", err)
+		}
+		return domain.CanteenAccount{}, false
+	}
+	return a, true
+}
+
+func (p *Postgres) CanteenAccountFor(studentID, term string) (domain.CanteenAccount, bool) {
+	var a domain.CanteenAccount
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, student_id, class_id, term, term_fee, status,
+		       created_at::text, updated_at::text
+		FROM canteen_accounts WHERE student_id = $1 AND term = $2`, studentID, term).
+		Scan(&a.ID, &a.StudentID, &a.ClassID, &a.Term, &a.TermFee, &a.Status,
+			&a.CreatedAt, &a.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("CanteenAccountFor", err)
+		}
+		return domain.CanteenAccount{}, false
+	}
+	return a, true
+}
+
+func (p *Postgres) SaveCanteenAccount(a domain.CanteenAccount) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO canteen_accounts (id, student_id, class_id, term, term_fee, status)
+		VALUES ($1,$2,$3,$4,$5,$6)
+		ON CONFLICT (id) DO UPDATE SET
+			student_id = EXCLUDED.student_id, class_id = EXCLUDED.class_id,
+			term = EXCLUDED.term, term_fee = EXCLUDED.term_fee,
+			status = EXCLUDED.status, updated_at = now()`,
+		a.ID, a.StudentID, a.ClassID, a.Term, a.TermFee,
+		firstNonEmpty(a.Status, domain.CanteenStatusActive))
+	if err != nil {
+		// The unique (student_id, term) index is the last line of defence
+		// against a second purse for the same pupil and term.
+		p.errLog("SaveCanteenAccount", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) CanteenTransactions() []domain.CanteenTransaction {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, account_id, student_id, term, kind, direction, amount,
+		       COALESCE(method,''), COALESCE(reference,''), COALESCE(note,''),
+		       COALESCE(recorded_by,''), at
+		FROM canteen_transactions ORDER BY at DESC, id DESC`)
+	if err != nil {
+		p.errLog("CanteenTransactions", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.CanteenTransaction
+	for rows.Next() {
+		var t domain.CanteenTransaction
+		if err := rows.Scan(&t.ID, &t.AccountID, &t.StudentID, &t.Term, &t.Kind,
+			&t.Direction, &t.Amount, &t.Method, &t.Reference, &t.Note,
+			&t.RecordedBy, &t.At); err != nil {
+			p.errLog("CanteenTransactions scan", err)
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+func (p *Postgres) CanteenTransactionsForAccount(accountID string) []domain.CanteenTransaction {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, account_id, student_id, term, kind, direction, amount,
+		       COALESCE(method,''), COALESCE(reference,''), COALESCE(note,''),
+		       COALESCE(recorded_by,''), at
+		FROM canteen_transactions WHERE account_id = $1 ORDER BY at DESC, id DESC`,
+		accountID)
+	if err != nil {
+		p.errLog("CanteenTransactionsForAccount", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.CanteenTransaction
+	for rows.Next() {
+		var t domain.CanteenTransaction
+		if err := rows.Scan(&t.ID, &t.AccountID, &t.StudentID, &t.Term, &t.Kind,
+			&t.Direction, &t.Amount, &t.Method, &t.Reference, &t.Note,
+			&t.RecordedBy, &t.At); err != nil {
+			p.errLog("CanteenTransactionsForAccount scan", err)
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+func (p *Postgres) SaveCanteenTransaction(t domain.CanteenTransaction) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO canteen_transactions (id, account_id, student_id, term, kind,
+		                                  direction, amount, method, reference,
+		                                  note, recorded_by, at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		ON CONFLICT (id) DO NOTHING`,
+		t.ID, t.AccountID, t.StudentID, t.Term, t.Kind, t.Direction, t.Amount,
+		nullStr(t.Method), nullStr(t.Reference), nullStr(t.Note),
+		nullStr(t.RecordedBy), t.At)
+	if err != nil {
+		p.errLog("SaveCanteenTransaction", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) CanteenTermFees() []domain.CanteenTermFee {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, class_id, term, amount, created_at::text, updated_at::text
+		FROM canteen_term_fees ORDER BY term DESC, class_id, id`)
+	if err != nil {
+		p.errLog("CanteenTermFees", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.CanteenTermFee
+	for rows.Next() {
+		var f domain.CanteenTermFee
+		if err := rows.Scan(&f.ID, &f.ClassID, &f.Term, &f.Amount,
+			&f.CreatedAt, &f.UpdatedAt); err != nil {
+			p.errLog("CanteenTermFees scan", err)
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func (p *Postgres) CanteenTermFeeByID(id string) (domain.CanteenTermFee, bool) {
+	var f domain.CanteenTermFee
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, class_id, term, amount, created_at::text, updated_at::text
+		FROM canteen_term_fees WHERE id = $1`, id).
+		Scan(&f.ID, &f.ClassID, &f.Term, &f.Amount, &f.CreatedAt, &f.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("CanteenTermFeeByID", err)
+		}
+		return domain.CanteenTermFee{}, false
+	}
+	return f, true
+}
+
+func (p *Postgres) CanteenTermFeeFor(classID, term string) (domain.CanteenTermFee, bool) {
+	var f domain.CanteenTermFee
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, class_id, term, amount, created_at::text, updated_at::text
+		FROM canteen_term_fees
+		WHERE term = $2 AND class_id IN ($1, '*')
+		ORDER BY CASE WHEN class_id = $1 THEN 0 ELSE 1 END
+		LIMIT 1`, classID, term).
+		Scan(&f.ID, &f.ClassID, &f.Term, &f.Amount, &f.CreatedAt, &f.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("CanteenTermFeeFor", err)
+		}
+		return domain.CanteenTermFee{}, false
+	}
+	return f, true
+}
+
+func (p *Postgres) SaveCanteenTermFee(f domain.CanteenTermFee) error {
+	// One fee per class+term: the conflict target is the natural key, so the
+	// existing id and row are updated instead of a second charge appearing.
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO canteen_term_fees (id, class_id, term, amount)
+		VALUES ($1,$2,$3,$4)
+		ON CONFLICT (class_id, term) DO UPDATE SET
+			amount = EXCLUDED.amount, updated_at = now()`,
+		f.ID, f.ClassID, f.Term, f.Amount)
+	if err != nil {
+		p.errLog("SaveCanteenTermFee", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteCanteenTermFee(id string) error {
+	_, err := p.db.ExecContext(contextTODO(), `DELETE FROM canteen_term_fees WHERE id = $1`, id)
+	if err != nil {
+		p.errLog("DeleteCanteenTermFee", err)
+		return err
+	}
+	return nil
+}
+
+// --- Inventory (parity Phase 6b) ------------------------------------------
+
+func (p *Postgres) InventoryCategories() []domain.InventoryCategory {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, COALESCE(description,''), active,
+		       created_at::text, updated_at::text
+		FROM inventory_categories ORDER BY name, id`)
+	if err != nil {
+		p.errLog("InventoryCategories", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.InventoryCategory
+	for rows.Next() {
+		var c domain.InventoryCategory
+		if err := rows.Scan(&c.ID, &c.Name, &c.Description, &c.Active,
+			&c.CreatedAt, &c.UpdatedAt); err != nil {
+			p.errLog("InventoryCategories scan", err)
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func (p *Postgres) InventoryCategoryByID(id string) (domain.InventoryCategory, bool) {
+	var c domain.InventoryCategory
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, COALESCE(description,''), active,
+		       created_at::text, updated_at::text
+		FROM inventory_categories WHERE id = $1`, id).
+		Scan(&c.ID, &c.Name, &c.Description, &c.Active, &c.CreatedAt, &c.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("InventoryCategoryByID", err)
+		}
+		return domain.InventoryCategory{}, false
+	}
+	return c, true
+}
+
+func (p *Postgres) SaveInventoryCategory(c domain.InventoryCategory) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO inventory_categories (id, name, description, active)
+		VALUES ($1,$2,$3,$4)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, description = EXCLUDED.description,
+			active = EXCLUDED.active, updated_at = now()`,
+		c.ID, c.Name, c.Description, c.Active)
+	if err != nil {
+		p.errLog("SaveInventoryCategory", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteInventoryCategory(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM inventory_categories WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteInventoryCategory", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) InventoryProducts() []domain.InventoryProduct {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, COALESCE(sku,''), name, COALESCE(category_id,''), COALESCE(unit,''),
+		       cost_price, sale_price, reorder_level, active,
+		       created_at::text, updated_at::text
+		FROM inventory_products ORDER BY name, id`)
+	if err != nil {
+		p.errLog("InventoryProducts", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.InventoryProduct
+	for rows.Next() {
+		var pr domain.InventoryProduct
+		if err := rows.Scan(&pr.ID, &pr.SKU, &pr.Name, &pr.CategoryID, &pr.Unit,
+			&pr.CostPrice, &pr.SalePrice, &pr.ReorderLevel, &pr.Active,
+			&pr.CreatedAt, &pr.UpdatedAt); err != nil {
+			p.errLog("InventoryProducts scan", err)
+			continue
+		}
+		out = append(out, pr)
+	}
+	return out
+}
+
+func (p *Postgres) InventoryProductByID(id string) (domain.InventoryProduct, bool) {
+	var pr domain.InventoryProduct
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, COALESCE(sku,''), name, COALESCE(category_id,''), COALESCE(unit,''),
+		       cost_price, sale_price, reorder_level, active,
+		       created_at::text, updated_at::text
+		FROM inventory_products WHERE id = $1`, id).
+		Scan(&pr.ID, &pr.SKU, &pr.Name, &pr.CategoryID, &pr.Unit, &pr.CostPrice,
+			&pr.SalePrice, &pr.ReorderLevel, &pr.Active, &pr.CreatedAt, &pr.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("InventoryProductByID", err)
+		}
+		return domain.InventoryProduct{}, false
+	}
+	return pr, true
+}
+
+func (p *Postgres) SaveInventoryProduct(pr domain.InventoryProduct) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO inventory_products (id, sku, name, category_id, unit,
+		                                cost_price, sale_price, reorder_level, active)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		ON CONFLICT (id) DO UPDATE SET
+			sku = EXCLUDED.sku, name = EXCLUDED.name,
+			category_id = EXCLUDED.category_id, unit = EXCLUDED.unit,
+			cost_price = EXCLUDED.cost_price, sale_price = EXCLUDED.sale_price,
+			reorder_level = EXCLUDED.reorder_level, active = EXCLUDED.active,
+			updated_at = now()`,
+		pr.ID, pr.SKU, pr.Name, pr.CategoryID, pr.Unit, pr.CostPrice,
+		pr.SalePrice, pr.ReorderLevel, pr.Active)
+	if err != nil {
+		p.errLog("SaveInventoryProduct", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteInventoryProduct(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM inventory_products WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteInventoryProduct", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) InventoryBatches() []domain.InventoryBatch {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, product_id, batch_no, unit_cost, received_at,
+		       COALESCE(expiry_date,''), COALESCE(note,''),
+		       created_at::text, updated_at::text
+		FROM inventory_batches ORDER BY received_at DESC, id`)
+	if err != nil {
+		p.errLog("InventoryBatches", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.InventoryBatch
+	for rows.Next() {
+		var b domain.InventoryBatch
+		if err := rows.Scan(&b.ID, &b.ProductID, &b.BatchNo, &b.UnitCost,
+			&b.ReceivedAt, &b.ExpiryDate, &b.Note, &b.CreatedAt, &b.UpdatedAt); err != nil {
+			p.errLog("InventoryBatches scan", err)
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+func (p *Postgres) InventoryBatchByID(id string) (domain.InventoryBatch, bool) {
+	var b domain.InventoryBatch
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, product_id, batch_no, unit_cost, received_at,
+		       COALESCE(expiry_date,''), COALESCE(note,''),
+		       created_at::text, updated_at::text
+		FROM inventory_batches WHERE id = $1`, id).
+		Scan(&b.ID, &b.ProductID, &b.BatchNo, &b.UnitCost, &b.ReceivedAt,
+			&b.ExpiryDate, &b.Note, &b.CreatedAt, &b.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("InventoryBatchByID", err)
+		}
+		return domain.InventoryBatch{}, false
+	}
+	return b, true
+}
+
+func (p *Postgres) SaveInventoryBatch(b domain.InventoryBatch, opening domain.InventoryMovement) error {
+	tx, err := p.db.BeginTx(contextTODO(), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(contextTODO(), `
+		INSERT INTO inventory_batches (id, product_id, batch_no, unit_cost,
+		                               received_at, expiry_date, note)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (id) DO NOTHING`,
+		b.ID, b.ProductID, b.BatchNo, b.UnitCost, b.ReceivedAt, b.ExpiryDate, b.Note)
+	if err != nil {
+		p.errLog("SaveInventoryBatch", err)
+		return err
+	}
+	// A batch id already present is the same receipt; adding its opening
+	// movement again would double the stock.
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return tx.Commit()
+	}
+	if _, err := tx.ExecContext(contextTODO(), `
+		INSERT INTO inventory_movements (id, product_id, batch_id, direction,
+		                                 quantity, reason, reference, note, recorded_by, at)
+		VALUES ($1,$2,$3,'in',$4,$5,$6,$7,$8,$9)
+		ON CONFLICT (id) DO NOTHING`,
+		opening.ID, b.ProductID, b.ID, opening.Quantity, domain.InventoryReasonReceipt,
+		opening.Reference, opening.Note, opening.RecordedBy, opening.At); err != nil {
+		p.errLog("SaveInventoryBatch movement", err)
+		return err
+	}
+	return tx.Commit()
+}
+
+func (p *Postgres) InventoryMovements() []domain.InventoryMovement {
+	return p.inventoryMovements(``, ``)
+}
+
+func (p *Postgres) InventoryMovementsForProduct(productID string) []domain.InventoryMovement {
+	return p.inventoryMovements(`product_id = $1`, productID)
+}
+
+func (p *Postgres) InventoryMovementsForBatch(batchID string) []domain.InventoryMovement {
+	return p.inventoryMovements(`batch_id = $1`, batchID)
+}
+
+func (p *Postgres) inventoryMovements(where string, arg string) []domain.InventoryMovement {
+	q := `SELECT id, product_id, COALESCE(batch_id,''), direction, quantity,
+	             reason, COALESCE(reference,''), COALESCE(note,''),
+	             COALESCE(recorded_by,''), at
+	      FROM inventory_movements`
+	args := []any{}
+	if where != "" {
+		q += ` WHERE ` + where
+		args = append(args, arg)
+	}
+	q += ` ORDER BY at, id`
+	rows, err := p.db.QueryContext(contextTODO(), q, args...)
+	if err != nil {
+		p.errLog("InventoryMovements", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.InventoryMovement
+	for rows.Next() {
+		var m domain.InventoryMovement
+		if err := rows.Scan(&m.ID, &m.ProductID, &m.BatchID, &m.Direction,
+			&m.Quantity, &m.Reason, &m.Reference, &m.Note, &m.RecordedBy, &m.At); err != nil {
+			p.errLog("InventoryMovements scan", err)
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func (p *Postgres) SaveInventoryMovement(m domain.InventoryMovement) error {
+	// A movement id already present is the same movement; checking stock first
+	// would refuse a retry of an issue that has already left the shelf.
+	var exists bool
+	if err := p.db.QueryRowContext(contextTODO(),
+		`SELECT EXISTS(SELECT 1 FROM inventory_movements WHERE id = $1)`, m.ID).
+		Scan(&exists); err != nil {
+		p.errLog("SaveInventoryMovement exists", err)
+		return err
+	}
+	if exists {
+		return nil
+	}
+	if m.Direction == domain.InventoryDirectionOut {
+		var stock int
+		q := `SELECT COALESCE(SUM(CASE WHEN direction='in' THEN quantity ELSE -quantity END),0)
+		      FROM inventory_movements WHERE product_id = $1`
+		args := []any{m.ProductID}
+		if m.BatchID != "" {
+			q += ` AND batch_id = $2`
+			args = append(args, m.BatchID)
+		}
+		if err := p.db.QueryRowContext(contextTODO(), q, args...).Scan(&stock); err != nil {
+			p.errLog("SaveInventoryMovement stock", err)
+			return err
+		}
+		if stock < m.Quantity {
+			return ErrInsufficientStock
+		}
+	}
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO inventory_movements (id, product_id, batch_id, direction,
+		                                 quantity, reason, reference, note, recorded_by, at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		ON CONFLICT (id) DO NOTHING`,
+		m.ID, m.ProductID, m.BatchID, m.Direction, m.Quantity, m.Reason,
+		m.Reference, m.Note, m.RecordedBy, m.At)
+	if err != nil {
+		p.errLog("SaveInventoryMovement", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) InventoryGroups() []domain.InventoryGroup {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, product_ids::text, discount_pct, active,
+		       created_at::text, updated_at::text
+		FROM inventory_groups ORDER BY name, id`)
+	if err != nil {
+		p.errLog("InventoryGroups", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.InventoryGroup
+	for rows.Next() {
+		var g domain.InventoryGroup
+		var ids string
+		if err := rows.Scan(&g.ID, &g.Name, &ids, &g.DiscountPct, &g.Active,
+			&g.CreatedAt, &g.UpdatedAt); err != nil {
+			p.errLog("InventoryGroups scan", err)
+			continue
+		}
+		_ = json.Unmarshal([]byte(ids), &g.ProductIDs)
+		out = append(out, g)
+	}
+	return out
+}
+
+func (p *Postgres) InventoryGroupByID(id string) (domain.InventoryGroup, bool) {
+	var g domain.InventoryGroup
+	var ids string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, product_ids::text, discount_pct, active,
+		       created_at::text, updated_at::text
+		FROM inventory_groups WHERE id = $1`, id).
+		Scan(&g.ID, &g.Name, &ids, &g.DiscountPct, &g.Active, &g.CreatedAt, &g.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("InventoryGroupByID", err)
+		}
+		return domain.InventoryGroup{}, false
+	}
+	_ = json.Unmarshal([]byte(ids), &g.ProductIDs)
+	return g, true
+}
+
+func (p *Postgres) SaveInventoryGroup(g domain.InventoryGroup) error {
+	ids, _ := json.Marshal(g.ProductIDs)
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO inventory_groups (id, name, product_ids, discount_pct, active)
+		VALUES ($1,$2,$3::jsonb,$4,$5)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, product_ids = EXCLUDED.product_ids,
+			discount_pct = EXCLUDED.discount_pct, active = EXCLUDED.active,
+			updated_at = now()`,
+		g.ID, g.Name, string(ids), g.DiscountPct, g.Active)
+	if err != nil {
+		p.errLog("SaveInventoryGroup", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteInventoryGroup(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM inventory_groups WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteInventoryGroup", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) InventoryDiscounts() []domain.InventoryDiscount {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, scope, target_id, percent, active,
+		       COALESCE(starts_at,''), COALESCE(ends_at,''),
+		       created_at::text, updated_at::text
+		FROM inventory_discounts ORDER BY name, id`)
+	if err != nil {
+		p.errLog("InventoryDiscounts", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.InventoryDiscount
+	for rows.Next() {
+		var d domain.InventoryDiscount
+		if err := rows.Scan(&d.ID, &d.Name, &d.Scope, &d.TargetID, &d.Percent,
+			&d.Active, &d.StartsAt, &d.EndsAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
+			p.errLog("InventoryDiscounts scan", err)
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func (p *Postgres) InventoryDiscountByID(id string) (domain.InventoryDiscount, bool) {
+	var d domain.InventoryDiscount
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, scope, target_id, percent, active,
+		       COALESCE(starts_at,''), COALESCE(ends_at,''),
+		       created_at::text, updated_at::text
+		FROM inventory_discounts WHERE id = $1`, id).
+		Scan(&d.ID, &d.Name, &d.Scope, &d.TargetID, &d.Percent, &d.Active,
+			&d.StartsAt, &d.EndsAt, &d.CreatedAt, &d.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("InventoryDiscountByID", err)
+		}
+		return domain.InventoryDiscount{}, false
+	}
+	return d, true
+}
+
+func (p *Postgres) SaveInventoryDiscount(d domain.InventoryDiscount) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO inventory_discounts (id, name, scope, target_id, percent,
+		                                 active, starts_at, ends_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, scope = EXCLUDED.scope,
+			target_id = EXCLUDED.target_id, percent = EXCLUDED.percent,
+			active = EXCLUDED.active, starts_at = EXCLUDED.starts_at,
+			ends_at = EXCLUDED.ends_at, updated_at = now()`,
+		d.ID, d.Name, d.Scope, d.TargetID, d.Percent, d.Active, d.StartsAt, d.EndsAt)
+	if err != nil {
+		p.errLog("SaveInventoryDiscount", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteInventoryDiscount(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM inventory_discounts WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteInventoryDiscount", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) InventorySales() []domain.InventorySale {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, COALESCE(reference,''), COALESCE(customer,''), COALESCE(student_id,''),
+		       lines::text, subtotal, discount, total, method, amount_paid,
+		       change, status, COALESCE(sold_by,''), at, created_at::text
+		FROM inventory_sales ORDER BY at DESC, id DESC`)
+	if err != nil {
+		p.errLog("InventorySales", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.InventorySale
+	for rows.Next() {
+		var s domain.InventorySale
+		var lines string
+		if err := rows.Scan(&s.ID, &s.Reference, &s.Customer, &s.StudentID,
+			&lines, &s.Subtotal, &s.Discount, &s.Total, &s.Method,
+			&s.AmountPaid, &s.Change, &s.Status, &s.SoldBy, &s.At,
+			&s.CreatedAt); err != nil {
+			p.errLog("InventorySales scan", err)
+			continue
+		}
+		_ = json.Unmarshal([]byte(lines), &s.Lines)
+		out = append(out, s)
+	}
+	return out
+}
+
+func (p *Postgres) InventorySaleByID(id string) (domain.InventorySale, bool) {
+	var s domain.InventorySale
+	var lines string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, COALESCE(reference,''), COALESCE(customer,''), COALESCE(student_id,''),
+		       lines::text, subtotal, discount, total, method, amount_paid,
+		       change, status, COALESCE(sold_by,''), at, created_at::text
+		FROM inventory_sales WHERE id = $1`, id).
+		Scan(&s.ID, &s.Reference, &s.Customer, &s.StudentID, &lines, &s.Subtotal,
+			&s.Discount, &s.Total, &s.Method, &s.AmountPaid, &s.Change,
+			&s.Status, &s.SoldBy, &s.At, &s.CreatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("InventorySaleByID", err)
+		}
+		return domain.InventorySale{}, false
+	}
+	_ = json.Unmarshal([]byte(lines), &s.Lines)
+	return s, true
+}
+
+// SaveInventorySale writes the sale and its stock-out rows in one transaction.
+// An id already present returns without touching stock, so a retried sale at
+// the counter cannot take the goods twice.
+func (p *Postgres) SaveInventorySale(s domain.InventorySale, movements []domain.InventoryMovement) error {
+	tx, err := p.db.BeginTx(contextTODO(), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var exists bool
+	if err := tx.QueryRowContext(contextTODO(),
+		`SELECT EXISTS(SELECT 1 FROM inventory_sales WHERE id = $1)`, s.ID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	for _, m := range movements {
+		var stock int
+		q := `SELECT COALESCE(SUM(CASE WHEN direction='in' THEN quantity ELSE -quantity END),0)
+		      FROM inventory_movements WHERE product_id = $1`
+		args := []any{m.ProductID}
+		if m.BatchID != "" {
+			q += ` AND batch_id = $2`
+			args = append(args, m.BatchID)
+		}
+		if err := tx.QueryRowContext(contextTODO(), q, args...).Scan(&stock); err != nil {
+			return err
+		}
+		if stock < m.Quantity {
+			return ErrInsufficientStock
+		}
+		if _, err := tx.ExecContext(contextTODO(), `
+			INSERT INTO inventory_movements (id, product_id, batch_id, direction,
+			                                 quantity, reason, reference, note, recorded_by, at)
+			VALUES ($1,$2,$3,'out',$4,'sale',$5,$6,$7,$8)
+			ON CONFLICT (id) DO NOTHING`,
+			m.ID, m.ProductID, m.BatchID, m.Quantity, s.Reference, m.Note,
+			m.RecordedBy, m.At); err != nil {
+			p.errLog("SaveInventorySale movement", err)
+			return err
+		}
+	}
+	lines, _ := json.Marshal(s.Lines)
+	if _, err := tx.ExecContext(contextTODO(), `
+		INSERT INTO inventory_sales (id, reference, customer, student_id, lines,
+		                             subtotal, discount, total, method, amount_paid,
+		                             change, status, sold_by, at)
+		VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		s.ID, s.Reference, s.Customer, s.StudentID, string(lines), s.Subtotal,
+		s.Discount, s.Total, s.Method, s.AmountPaid, s.Change, s.Status,
+		s.SoldBy, s.At); err != nil {
+		p.errLog("SaveInventorySale", err)
+		return err
+	}
+	return tx.Commit()
+}
+
+// --- Retail POS (parity Phase 6c) -----------------------------------------
+
+func (p *Postgres) RetailDiscounts() []domain.RetailDiscount {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, kind, value, min_subtotal, active,
+		       COALESCE(starts_at,''), COALESCE(ends_at,''),
+		       created_at::text, updated_at::text
+		FROM retail_discounts ORDER BY lower(name), id`)
+	if err != nil {
+		p.errLog("RetailDiscounts", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.RetailDiscount, 0)
+	for rows.Next() {
+		var d domain.RetailDiscount
+		if err := rows.Scan(&d.ID, &d.Name, &d.Kind, &d.Value, &d.MinSubtotal,
+			&d.Active, &d.StartsAt, &d.EndsAt, &d.CreatedAt,
+			&d.UpdatedAt); err != nil {
+			p.errLog("RetailDiscounts scan", err)
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func (p *Postgres) RetailDiscountByID(id string) (domain.RetailDiscount, bool) {
+	var d domain.RetailDiscount
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, kind, value, min_subtotal, active,
+		       COALESCE(starts_at,''), COALESCE(ends_at,''),
+		       created_at::text, updated_at::text
+		FROM retail_discounts WHERE id = $1`, id).
+		Scan(&d.ID, &d.Name, &d.Kind, &d.Value, &d.MinSubtotal, &d.Active,
+			&d.StartsAt, &d.EndsAt, &d.CreatedAt, &d.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("RetailDiscountByID", err)
+		}
+		return domain.RetailDiscount{}, false
+	}
+	return d, true
+}
+
+func (p *Postgres) SaveRetailDiscount(d domain.RetailDiscount) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO retail_discounts (id, name, kind, value, min_subtotal,
+		                              active, starts_at, ends_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, kind = EXCLUDED.kind,
+			value = EXCLUDED.value, min_subtotal = EXCLUDED.min_subtotal,
+			active = EXCLUDED.active, starts_at = EXCLUDED.starts_at,
+			ends_at = EXCLUDED.ends_at, updated_at = now()`,
+		d.ID, d.Name, d.Kind, d.Value, d.MinSubtotal, d.Active,
+		d.StartsAt, d.EndsAt)
+	if err != nil {
+		p.errLog("SaveRetailDiscount", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteRetailDiscount(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM retail_discounts WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteRetailDiscount", err)
+		return err
+	}
+	return nil
+}
+
+const retailSaleColumns = `id, COALESCE(reference,''), COALESCE(note,''),
+	COALESCE(customer,''), COALESCE(student_id,''), lines::text,
+	subtotal, line_discount, basket_discount, discount, total, method,
+	amount_paid, change, status, COALESCE(till_movement_id,''),
+	COALESCE(sold_by,''), at, created_at::text`
+
+func scanRetailSale(scan func(...any) error) (domain.RetailSale, error) {
+	var s domain.RetailSale
+	var lines string
+	err := scan(&s.ID, &s.Reference, &s.Note, &s.Customer, &s.StudentID,
+		&lines, &s.Subtotal, &s.LineDiscount, &s.BasketDiscount, &s.Discount,
+		&s.Total, &s.Method, &s.AmountPaid, &s.Change, &s.Status,
+		&s.TillMovementID, &s.SoldBy, &s.At, &s.CreatedAt)
+	if err != nil {
+		return domain.RetailSale{}, err
+	}
+	if lines != "" {
+		_ = json.Unmarshal([]byte(lines), &s.Lines)
+	}
+	return s, nil
+}
+
+func (p *Postgres) RetailSales() []domain.RetailSale {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+retailSaleColumns+` FROM retail_sales ORDER BY at DESC, id DESC`)
+	if err != nil {
+		p.errLog("RetailSales", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.RetailSale, 0)
+	for rows.Next() {
+		s, err := scanRetailSale(rows.Scan)
+		if err != nil {
+			p.errLog("RetailSales scan", err)
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (p *Postgres) RetailSaleByID(id string) (domain.RetailSale, bool) {
+	s, err := scanRetailSale(p.db.QueryRowContext(contextTODO(),
+		`SELECT `+retailSaleColumns+` FROM retail_sales WHERE id = $1`, id).Scan)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("RetailSaleByID", err)
+		}
+		return domain.RetailSale{}, false
+	}
+	return s, true
+}
+
+func (p *Postgres) RetailTillMovements() []domain.RetailTillMovement {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, COALESCE(sale_id,''), direction, method, amount,
+		       COALESCE(reference,''), COALESCE(recorded_by,''), at
+		FROM retail_till_movements ORDER BY at, id`)
+	if err != nil {
+		p.errLog("RetailTillMovements", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.RetailTillMovement, 0)
+	for rows.Next() {
+		var m domain.RetailTillMovement
+		if err := rows.Scan(&m.ID, &m.SaleID, &m.Direction, &m.Method,
+			&m.Amount, &m.Reference, &m.RecordedBy, &m.At); err != nil {
+			p.errLog("RetailTillMovements scan", err)
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// SaveRetailSale writes the sale, its stock-out rows and its till movement in
+// one transaction. The sale row is inserted first with ON CONFLICT DO NOTHING:
+// a replayed id affects no row and returns before stock or money moves, so a
+// retried sale cannot take the goods twice or add the cash twice. Any later
+// failure rolls the sale row back with the rest.
+func (p *Postgres) SaveRetailSale(s domain.RetailSale, stock []domain.InventoryMovement, till domain.RetailTillMovement) error {
+	tx, err := p.db.BeginTx(contextTODO(), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	lines, _ := json.Marshal(s.Lines)
+	res, err := tx.ExecContext(contextTODO(), `
+		INSERT INTO retail_sales (id, reference, note, customer, student_id,
+		                          lines, subtotal, line_discount,
+		                          basket_discount, discount, total, method,
+		                          amount_paid, change, status, till_movement_id,
+		                          sold_by, at)
+		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+		ON CONFLICT (id) DO NOTHING`,
+		s.ID, s.Reference, s.Note, s.Customer, s.StudentID, string(lines),
+		s.Subtotal, s.LineDiscount, s.BasketDiscount, s.Discount, s.Total,
+		s.Method, s.AmountPaid, s.Change, s.Status, s.TillMovementID,
+		s.SoldBy, s.At)
+	if err != nil {
+		p.errLog("SaveRetailSale", err)
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return tx.Commit()
+	}
+
+	for _, m := range stock {
+		var onHand int
+		q := `SELECT COALESCE(SUM(CASE WHEN direction='in' THEN quantity ELSE -quantity END),0)
+		      FROM inventory_movements WHERE product_id = $1`
+		args := []any{m.ProductID}
+		if m.BatchID != "" {
+			q += ` AND batch_id = $2`
+			args = append(args, m.BatchID)
+		}
+		if err := tx.QueryRowContext(contextTODO(), q, args...).Scan(&onHand); err != nil {
+			return err
+		}
+		if onHand < m.Quantity {
+			return ErrInsufficientStock
+		}
+		if _, err := tx.ExecContext(contextTODO(), `
+			INSERT INTO inventory_movements (id, product_id, batch_id, direction,
+			                                 quantity, reason, reference, note, recorded_by, at)
+			VALUES ($1,$2,$3,'out',$4,'sale',$5,$6,$7,$8)
+			ON CONFLICT (id) DO NOTHING`,
+			m.ID, m.ProductID, m.BatchID, m.Quantity, m.Reference, m.Note,
+			m.RecordedBy, m.At); err != nil {
+			p.errLog("SaveRetailSale movement", err)
+			return err
+		}
+	}
+
+	var tillExists bool
+	if err := tx.QueryRowContext(contextTODO(),
+		`SELECT EXISTS(SELECT 1 FROM retail_till_movements WHERE id = $1)`,
+		till.ID).Scan(&tillExists); err != nil {
+		return err
+	}
+	if tillExists {
+		return ErrRetailTillExists
+	}
+	if _, err := tx.ExecContext(contextTODO(), `
+		INSERT INTO retail_till_movements (id, sale_id, direction, method,
+		                                   amount, reference, recorded_by, at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		till.ID, till.SaleID, till.Direction, till.Method, till.Amount,
+		till.Reference, till.RecordedBy, till.At); err != nil {
+		p.errLog("SaveRetailSale till", err)
+		return err
+	}
+	return tx.Commit()
+}
+
+// --- OMR bubble sheets (parity Phase 6d) -----------------------------------
+
+const omrTemplateColumns = `id, name, description, grid::text,
+	id_box::text, active, created_at::text, updated_at::text`
+
+func scanOmrTemplate(scan func(...any) error) (domain.OmrTemplate, error) {
+	var t domain.OmrTemplate
+	var grid, box string
+	err := scan(&t.ID, &t.Name, &t.Description, &grid, &box, &t.Active,
+		&t.CreatedAt, &t.UpdatedAt)
+	if err != nil {
+		return domain.OmrTemplate{}, err
+	}
+	_ = json.Unmarshal([]byte(grid), &t.Grid)
+	_ = json.Unmarshal([]byte(box), &t.IDBox)
+	return t, nil
+}
+
+func (p *Postgres) OmrTemplates() []domain.OmrTemplate {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+omrTemplateColumns+` FROM omr_templates
+		 ORDER BY active DESC, lower(name), id`)
+	if err != nil {
+		p.errLog("OmrTemplates", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.OmrTemplate, 0)
+	for rows.Next() {
+		t, err := scanOmrTemplate(rows.Scan)
+		if err != nil {
+			p.errLog("OmrTemplates scan", err)
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+func (p *Postgres) OmrTemplateByID(id string) (domain.OmrTemplate, bool) {
+	t, err := scanOmrTemplate(p.db.QueryRowContext(contextTODO(),
+		`SELECT `+omrTemplateColumns+` FROM omr_templates WHERE id = $1`, id).Scan)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("OmrTemplateByID", err)
+		}
+		return domain.OmrTemplate{}, false
+	}
+	return t, true
+}
+
+func (p *Postgres) SaveOmrTemplate(t domain.OmrTemplate) error {
+	grid, _ := json.Marshal(t.Grid)
+	box, _ := json.Marshal(t.IDBox)
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO omr_templates (id, name, description, grid, id_box, active)
+		VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, description = EXCLUDED.description,
+			grid = EXCLUDED.grid, id_box = EXCLUDED.id_box,
+			active = EXCLUDED.active, updated_at = now()`,
+		t.ID, t.Name, t.Description, string(grid), string(box), t.Active)
+	if err != nil {
+		p.errLog("SaveOmrTemplate", err)
+		return err
+	}
+	return nil
+}
+
+const omrAssessmentColumns = `id, name, subject_id, class_id, year_id, term_id,
+	type, max_score, assessment_date, draft_id, created_by,
+	created_at::text, updated_at::text`
+
+func scanOmrAssessment(scan func(...any) error) (domain.OmrAssessment, error) {
+	var a domain.OmrAssessment
+	err := scan(&a.ID, &a.Name, &a.SubjectID, &a.ClassID, &a.YearID, &a.TermID,
+		&a.Type, &a.MaxScore, &a.Date, &a.DraftID, &a.CreatedBy,
+		&a.CreatedAt, &a.UpdatedAt)
+	return a, err
+}
+
+func (p *Postgres) OmrAssessments() []domain.OmrAssessment {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+omrAssessmentColumns+` FROM omr_assessments
+		 ORDER BY created_at DESC, id DESC`)
+	if err != nil {
+		p.errLog("OmrAssessments", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.OmrAssessment, 0)
+	for rows.Next() {
+		a, err := scanOmrAssessment(rows.Scan)
+		if err != nil {
+			p.errLog("OmrAssessments scan", err)
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func (p *Postgres) OmrAssessmentByID(id string) (domain.OmrAssessment, bool) {
+	a, err := scanOmrAssessment(p.db.QueryRowContext(contextTODO(),
+		`SELECT `+omrAssessmentColumns+` FROM omr_assessments WHERE id = $1`, id).Scan)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("OmrAssessmentByID", err)
+		}
+		return domain.OmrAssessment{}, false
+	}
+	return a, true
+}
+
+func (p *Postgres) SaveOmrAssessment(a domain.OmrAssessment) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO omr_assessments (id, name, subject_id, class_id, year_id,
+		                             term_id, type, max_score, assessment_date,
+		                             draft_id, created_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, subject_id = EXCLUDED.subject_id,
+			class_id = EXCLUDED.class_id, year_id = EXCLUDED.year_id,
+			term_id = EXCLUDED.term_id, type = EXCLUDED.type,
+			max_score = EXCLUDED.max_score,
+			assessment_date = EXCLUDED.assessment_date,
+			draft_id = EXCLUDED.draft_id, updated_at = now()`,
+		a.ID, a.Name, a.SubjectID, a.ClassID, a.YearID, a.TermID, a.Type,
+		a.MaxScore, a.Date, a.DraftID, a.CreatedBy)
+	if err != nil {
+		p.errLog("SaveOmrAssessment", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteOmrAssessment(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM omr_assessments WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteOmrAssessment", err)
+		return err
+	}
+	return nil
+}
+
+const omrKeyColumns = `id, assessment_id, template_id, answers::text,
+	created_by, created_at::text, updated_at::text`
+
+func scanOmrKey(scan func(...any) error) (domain.OmrAnswerKey, error) {
+	var k domain.OmrAnswerKey
+	var answers string
+	err := scan(&k.ID, &k.AssessmentID, &k.TemplateID, &answers, &k.CreatedBy,
+		&k.CreatedAt, &k.UpdatedAt)
+	if err != nil {
+		return domain.OmrAnswerKey{}, err
+	}
+	if answers != "" {
+		_ = json.Unmarshal([]byte(answers), &k.Answers)
+	}
+	if k.Answers == nil {
+		k.Answers = map[string]string{}
+	}
+	return k, nil
+}
+
+func (p *Postgres) OmrAnswerKeys() []domain.OmrAnswerKey {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+omrKeyColumns+` FROM omr_answer_keys ORDER BY created_at, id`)
+	if err != nil {
+		p.errLog("OmrAnswerKeys", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.OmrAnswerKey, 0)
+	for rows.Next() {
+		k, err := scanOmrKey(rows.Scan)
+		if err != nil {
+			p.errLog("OmrAnswerKeys scan", err)
+			continue
+		}
+		out = append(out, k)
+	}
+	return out
+}
+
+func (p *Postgres) OmrAnswerKeyByID(id string) (domain.OmrAnswerKey, bool) {
+	k, err := scanOmrKey(p.db.QueryRowContext(contextTODO(),
+		`SELECT `+omrKeyColumns+` FROM omr_answer_keys WHERE id = $1`, id).Scan)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("OmrAnswerKeyByID", err)
+		}
+		return domain.OmrAnswerKey{}, false
+	}
+	return k, true
+}
+
+func (p *Postgres) OmrAnswerKeyForAssessment(assessmentID string) (domain.OmrAnswerKey, bool) {
+	k, err := scanOmrKey(p.db.QueryRowContext(contextTODO(),
+		`SELECT `+omrKeyColumns+` FROM omr_answer_keys WHERE assessment_id = $1`,
+		assessmentID).Scan)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("OmrAnswerKeyForAssessment", err)
+		}
+		return domain.OmrAnswerKey{}, false
+	}
+	return k, true
+}
+
+func (p *Postgres) SaveOmrAnswerKey(k domain.OmrAnswerKey) error {
+	answers, _ := json.Marshal(k.Answers)
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO omr_answer_keys (id, assessment_id, template_id, answers,
+		                             created_by)
+		VALUES ($1,$2,$3,$4::jsonb,$5)
+		ON CONFLICT (id) DO UPDATE SET
+			assessment_id = EXCLUDED.assessment_id,
+			template_id = EXCLUDED.template_id, answers = EXCLUDED.answers,
+			updated_at = now()`,
+		k.ID, k.AssessmentID, k.TemplateID, string(answers), k.CreatedBy)
+	if err != nil {
+		p.errLog("SaveOmrAnswerKey", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteOmrAnswerKey(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM omr_answer_keys WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteOmrAnswerKey", err)
+		return err
+	}
+	return nil
+}
+
+const omrJobColumns = `id, assessment_id, answer_key_id, status, error,
+	reading::text, corrections::text, grade::text, student_id, student_index,
+	attempts, reviewed_by, reviewed_at, created_by, at, updated_at`
+
+func scanOmrJob(scan func(...any) error) (domain.OmrJob, error) {
+	var j domain.OmrJob
+	var reading, corrections, grade string
+	err := scan(&j.ID, &j.AssessmentID, &j.AnswerKeyID, &j.Status, &j.Error,
+		&reading, &corrections, &grade, &j.StudentID, &j.StudentIndex,
+		&j.Attempts, &j.ReviewedBy, &j.ReviewedAt, &j.CreatedBy, &j.At,
+		&j.UpdatedAt)
+	if err != nil {
+		return domain.OmrJob{}, err
+	}
+	if reading != "" {
+		_ = json.Unmarshal([]byte(reading), &j.Reading)
+	}
+	if j.Reading.Answers == nil {
+		j.Reading.Answers = map[string]string{}
+	}
+	if corrections != "" {
+		_ = json.Unmarshal([]byte(corrections), &j.Corrections)
+	}
+	if grade != "" {
+		_ = json.Unmarshal([]byte(grade), &j.Grade)
+	}
+	return j, nil
+}
+
+func (p *Postgres) OmrJobs() []domain.OmrJob {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+omrJobColumns+` FROM omr_jobs ORDER BY at DESC, id DESC`)
+	if err != nil {
+		p.errLog("OmrJobs", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.OmrJob, 0)
+	for rows.Next() {
+		j, err := scanOmrJob(rows.Scan)
+		if err != nil {
+			p.errLog("OmrJobs scan", err)
+			continue
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
+func (p *Postgres) OmrJobByID(id string) (domain.OmrJob, bool) {
+	j, err := scanOmrJob(p.db.QueryRowContext(contextTODO(),
+		`SELECT `+omrJobColumns+` FROM omr_jobs WHERE id = $1`, id).Scan)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("OmrJobByID", err)
+		}
+		return domain.OmrJob{}, false
+	}
+	return j, true
+}
+
+func (p *Postgres) OmrJobsForAssessment(assessmentID string) []domain.OmrJob {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+omrJobColumns+` FROM omr_jobs
+		 WHERE assessment_id = $1 ORDER BY at DESC, id DESC`, assessmentID)
+	if err != nil {
+		p.errLog("OmrJobsForAssessment", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.OmrJob, 0)
+	for rows.Next() {
+		j, err := scanOmrJob(rows.Scan)
+		if err != nil {
+			p.errLog("OmrJobsForAssessment scan", err)
+			continue
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
+func (p *Postgres) SaveOmrJob(j domain.OmrJob) error {
+	if j.Reading.Answers == nil {
+		j.Reading.Answers = map[string]string{}
+	}
+	reading, _ := json.Marshal(j.Reading)
+	corrections, _ := json.Marshal(j.Corrections)
+	grade, _ := json.Marshal(j.Grade)
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO omr_jobs (id, assessment_id, answer_key_id, status, error,
+		                      reading, corrections, grade, student_id,
+		                      student_index, attempts, reviewed_by, reviewed_at,
+		                      created_by, at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,$16)
+		ON CONFLICT (id) DO UPDATE SET
+			answer_key_id = EXCLUDED.answer_key_id, status = EXCLUDED.status,
+			error = EXCLUDED.error, reading = EXCLUDED.reading,
+			corrections = EXCLUDED.corrections, grade = EXCLUDED.grade,
+			student_id = EXCLUDED.student_id,
+			student_index = EXCLUDED.student_index,
+			attempts = EXCLUDED.attempts, reviewed_by = EXCLUDED.reviewed_by,
+			reviewed_at = EXCLUDED.reviewed_at,
+			updated_at = EXCLUDED.updated_at`,
+		j.ID, j.AssessmentID, j.AnswerKeyID, j.Status, j.Error, string(reading),
+		string(corrections), string(grade), j.StudentID, j.StudentIndex,
+		j.Attempts, j.ReviewedBy, j.ReviewedAt, j.CreatedBy, j.At, j.UpdatedAt)
+	if err != nil {
+		p.errLog("SaveOmrJob", err)
+		return err
+	}
+	return nil
+}
+
+const omrScoreColumns = `id, assessment_id, student_id, score, source,
+	job_id, recorded_by, at`
+
+func scanOmrScore(scan func(...any) error) (domain.OmrScore, error) {
+	var s domain.OmrScore
+	err := scan(&s.ID, &s.AssessmentID, &s.StudentID, &s.Score, &s.Source,
+		&s.JobID, &s.RecordedBy, &s.At)
+	return s, err
+}
+
+func (p *Postgres) OmrScores() []domain.OmrScore {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+omrScoreColumns+` FROM omr_scores ORDER BY at DESC, id DESC`)
+	if err != nil {
+		p.errLog("OmrScores", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.OmrScore, 0)
+	for rows.Next() {
+		s, err := scanOmrScore(rows.Scan)
+		if err != nil {
+			p.errLog("OmrScores scan", err)
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (p *Postgres) OmrScoresForAssessment(assessmentID string) []domain.OmrScore {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+omrScoreColumns+` FROM omr_scores
+		 WHERE assessment_id = $1 ORDER BY at DESC, id DESC`, assessmentID)
+	if err != nil {
+		p.errLog("OmrScoresForAssessment", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.OmrScore, 0)
+	for rows.Next() {
+		s, err := scanOmrScore(rows.Scan)
+		if err != nil {
+			p.errLog("OmrScoresForAssessment scan", err)
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// SaveOmrScore keeps one current mark per pupil per assessment. A re-mark
+// replaces the row (same assessment and pupil) rather than adding a second
+// "latest" answer, and the audit chain records what changed.
+func (p *Postgres) SaveOmrScore(s domain.OmrScore) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO omr_scores (id, assessment_id, student_id, score, source,
+		                        job_id, recorded_by, at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT (assessment_id, student_id) DO UPDATE SET
+			id = EXCLUDED.id, score = EXCLUDED.score, source = EXCLUDED.source,
+			job_id = EXCLUDED.job_id, recorded_by = EXCLUDED.recorded_by,
+			at = EXCLUDED.at`,
+		s.ID, s.AssessmentID, s.StudentID, s.Score, s.Source, s.JobID,
+		s.RecordedBy, s.At)
+	if err != nil {
+		p.errLog("SaveOmrScore", err)
+		return err
+	}
+	return nil
+}
+
+// --- Compliance reports (parity Phase 6e) ----------------------------------
+
+const complianceReportColumns = `id, report_type, status, parameters::text,
+	report_columns::text, data_rows::text, summary::text, generated_by,
+	generated_at, error`
+
+func scanComplianceReport(scan func(...any) error) (domain.ComplianceReport, error) {
+	var r domain.ComplianceReport
+	var params, columns, rows, summary string
+	err := scan(&r.ID, &r.ReportType, &r.Status, &params, &columns, &rows,
+		&summary, &r.GeneratedBy, &r.GeneratedAt, &r.Error)
+	if err != nil {
+		return domain.ComplianceReport{}, err
+	}
+	if params != "" {
+		_ = json.Unmarshal([]byte(params), &r.Parameters)
+	}
+	if columns != "" {
+		_ = json.Unmarshal([]byte(columns), &r.Columns)
+	}
+	if rows != "" {
+		_ = json.Unmarshal([]byte(rows), &r.Rows)
+	}
+	if summary != "" {
+		_ = json.Unmarshal([]byte(summary), &r.Summary)
+	}
+	if r.Rows == nil {
+		r.Rows = []map[string]any{}
+	}
+	if r.Columns == nil {
+		r.Columns = []string{}
+	}
+	return r, nil
+}
+
+func (p *Postgres) ComplianceReports() []domain.ComplianceReport {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+complianceReportColumns+` FROM compliance_reports
+		 ORDER BY generated_at DESC, id DESC`)
+	if err != nil {
+		p.errLog("ComplianceReports", err)
+		return nil
+	}
+	defer rows.Close()
+	out := make([]domain.ComplianceReport, 0)
+	for rows.Next() {
+		r, err := scanComplianceReport(rows.Scan)
+		if err != nil {
+			p.errLog("ComplianceReports scan", err)
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (p *Postgres) ComplianceReportByID(id string) (domain.ComplianceReport, bool) {
+	r, err := scanComplianceReport(p.db.QueryRowContext(contextTODO(),
+		`SELECT `+complianceReportColumns+` FROM compliance_reports WHERE id = $1`,
+		id).Scan)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("ComplianceReportByID", err)
+		}
+		return domain.ComplianceReport{}, false
+	}
+	return r, true
+}
+
+func (p *Postgres) SaveComplianceReport(r domain.ComplianceReport) error {
+	params, _ := json.Marshal(r.Parameters)
+	columns, _ := json.Marshal(r.Columns)
+	rows, _ := json.Marshal(r.Rows)
+	summary, _ := json.Marshal(r.Summary)
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO compliance_reports (id, report_type, status, parameters,
+		                                report_columns, data_rows, summary,
+		                                generated_by, generated_at, error)
+		VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,$8,$9,$10)
+		ON CONFLICT (id) DO UPDATE SET
+			report_type = EXCLUDED.report_type, status = EXCLUDED.status,
+			parameters = EXCLUDED.parameters,
+			report_columns = EXCLUDED.report_columns,
+			data_rows = EXCLUDED.data_rows,
+			summary = EXCLUDED.summary, generated_by = EXCLUDED.generated_by,
+			generated_at = EXCLUDED.generated_at, error = EXCLUDED.error`,
+		r.ID, r.ReportType, r.Status, string(params), string(columns),
+		string(rows), string(summary), r.GeneratedBy, r.GeneratedAt, r.Error)
+	if err != nil {
+		p.errLog("SaveComplianceReport", err)
+		return err
+	}
+	return nil
+}
+
+// --- Records, report cards & transcripts (parity Phase 3) -----------------
+
+func (p *Postgres) Transcripts() []domain.Transcript {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, student_id, student_name, class_id, year, status,
+		       COALESCE(reason,''), snapshot::text, generated_by, generated_at::text,
+		       COALESCE(revoked_by,''), COALESCE(revoked_at::text,'')
+		FROM transcripts ORDER BY generated_at DESC, id`)
+	if err != nil {
+		p.errLog("Transcripts", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.Transcript
+	for rows.Next() {
+		var t domain.Transcript
+		var snapshot string
+		if err := rows.Scan(&t.ID, &t.StudentID, &t.StudentName, &t.ClassID,
+			&t.Year, &t.Status, &t.Reason, &snapshot, &t.GeneratedBy,
+			&t.GeneratedAt, &t.RevokedBy, &t.RevokedAt); err != nil {
+			p.errLog("Transcripts scan", err)
+			continue
+		}
+		t.Snapshot = json.RawMessage(snapshot)
+		out = append(out, t)
+	}
+	return out
+}
+
+func (p *Postgres) TranscriptByID(id string) (domain.Transcript, bool) {
+	var t domain.Transcript
+	var snapshot string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, student_id, student_name, class_id, year, status,
+		       COALESCE(reason,''), snapshot::text, generated_by, generated_at::text,
+		       COALESCE(revoked_by,''), COALESCE(revoked_at::text,'')
+		FROM transcripts WHERE id = $1`, id).
+		Scan(&t.ID, &t.StudentID, &t.StudentName, &t.ClassID, &t.Year, &t.Status,
+			&t.Reason, &snapshot, &t.GeneratedBy, &t.GeneratedAt, &t.RevokedBy, &t.RevokedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("TranscriptByID", err)
+		}
+		return domain.Transcript{}, false
+	}
+	t.Snapshot = json.RawMessage(snapshot)
+	return t, true
+}
+
+func (p *Postgres) SaveTranscript(t domain.Transcript) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO transcripts (id, student_id, student_name, class_id, year, status,
+		                         reason, snapshot, generated_by, generated_at, revoked_by, revoked_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,
+		        COALESCE(NULLIF($10,'')::timestamptz, now()),$11,$12)
+		ON CONFLICT (id) DO UPDATE SET
+			status = EXCLUDED.status, reason = EXCLUDED.reason,
+			revoked_by = EXCLUDED.revoked_by, revoked_at = EXCLUDED.revoked_at`,
+		t.ID, t.StudentID, t.StudentName, t.ClassID, t.Year, t.Status,
+		nullStr(t.Reason), string(t.Snapshot), t.GeneratedBy, nullStr(t.GeneratedAt),
+		nullStr(t.RevokedBy), nullStr(t.RevokedAt))
+	if err != nil {
+		p.errLog("SaveTranscript", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) TranscriptBatches() []domain.TranscriptBatch {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, class_id, term, transcript_ids::text, count, created_by, created_at::text
+		FROM transcript_batches ORDER BY created_at DESC, id`)
+	if err != nil {
+		p.errLog("TranscriptBatches", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.TranscriptBatch
+	for rows.Next() {
+		var b domain.TranscriptBatch
+		var ids string
+		if err := rows.Scan(&b.ID, &b.ClassID, &b.Term, &ids, &b.Count,
+			&b.CreatedBy, &b.CreatedAt); err != nil {
+			p.errLog("TranscriptBatches scan", err)
+			continue
+		}
+		_ = json.Unmarshal([]byte(ids), &b.TranscriptIDs)
+		out = append(out, b)
+	}
+	return out
+}
+
+func (p *Postgres) TranscriptBatchByID(id string) (domain.TranscriptBatch, bool) {
+	var b domain.TranscriptBatch
+	var ids string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, class_id, term, transcript_ids::text, count, created_by, created_at::text
+		FROM transcript_batches WHERE id = $1`, id).
+		Scan(&b.ID, &b.ClassID, &b.Term, &ids, &b.Count, &b.CreatedBy, &b.CreatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("TranscriptBatchByID", err)
+		}
+		return domain.TranscriptBatch{}, false
+	}
+	_ = json.Unmarshal([]byte(ids), &b.TranscriptIDs)
+	return b, true
+}
+
+func (p *Postgres) SaveTranscriptBatch(b domain.TranscriptBatch) error {
+	ids, err := json.Marshal(b.TranscriptIDs)
+	if err != nil {
+		return err
+	}
+	_, err = p.db.ExecContext(contextTODO(), `
+		INSERT INTO transcript_batches (id, class_id, term, transcript_ids, count, created_by, created_at)
+		VALUES ($1,$2,$3,$4::jsonb,$5,$6,
+		        COALESCE(NULLIF($7,'')::timestamptz, now()))
+		ON CONFLICT (id) DO UPDATE SET
+			transcript_ids = EXCLUDED.transcript_ids, count = EXCLUDED.count`,
+		b.ID, b.ClassID, b.Term, string(ids), b.Count, b.CreatedBy, nullStr(b.CreatedAt))
+	if err != nil {
+		p.errLog("SaveTranscriptBatch", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) PublishedReportCards() []domain.PublishedReportCard {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, student_id, student_name, class_id, term, year, version,
+		       template_id, snapshot::text, published_by, published_at::text
+		FROM published_report_cards ORDER BY published_at DESC, id`)
+	if err != nil {
+		p.errLog("PublishedReportCards", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.PublishedReportCard
+	for rows.Next() {
+		var r domain.PublishedReportCard
+		var snapshot string
+		if err := rows.Scan(&r.ID, &r.StudentID, &r.StudentName, &r.ClassID,
+			&r.Term, &r.Year, &r.Version, &r.TemplateID, &snapshot,
+			&r.PublishedBy, &r.PublishedAt); err != nil {
+			p.errLog("PublishedReportCards scan", err)
+			continue
+		}
+		r.Snapshot = json.RawMessage(snapshot)
+		out = append(out, r)
+	}
+	return out
+}
+
+func (p *Postgres) PublishedReportCardByID(id string) (domain.PublishedReportCard, bool) {
+	var r domain.PublishedReportCard
+	var snapshot string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, student_id, student_name, class_id, term, year, version,
+		       template_id, snapshot::text, published_by, published_at::text
+		FROM published_report_cards WHERE id = $1`, id).
+		Scan(&r.ID, &r.StudentID, &r.StudentName, &r.ClassID, &r.Term, &r.Year,
+			&r.Version, &r.TemplateID, &snapshot, &r.PublishedBy, &r.PublishedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("PublishedReportCardByID", err)
+		}
+		return domain.PublishedReportCard{}, false
+	}
+	r.Snapshot = json.RawMessage(snapshot)
+	return r, true
+}
+
+func (p *Postgres) SavePublishedReportCard(r domain.PublishedReportCard) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO published_report_cards (id, student_id, student_name, class_id, term,
+		                                    year, version, template_id, snapshot,
+		                                    published_by, published_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,
+		        COALESCE(NULLIF($11,'')::timestamptz, now()))
+		ON CONFLICT (id) DO NOTHING`,
+		r.ID, r.StudentID, r.StudentName, r.ClassID, r.Term, r.Year, r.Version,
+		r.TemplateID, string(r.Snapshot), r.PublishedBy, nullStr(r.PublishedAt))
+	if err != nil {
+		p.errLog("SavePublishedReportCard", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) ReportCardTemplates() []domain.ReportCardTemplate {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, layout, config::text, active, created_at::text, updated_at::text
+		FROM report_card_templates ORDER BY active DESC, name, id`)
+	if err != nil {
+		p.errLog("ReportCardTemplates", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.ReportCardTemplate
+	for rows.Next() {
+		var t domain.ReportCardTemplate
+		var config string
+		if err := rows.Scan(&t.ID, &t.Name, &t.Layout, &config, &t.Active,
+			&t.CreatedAt, &t.UpdatedAt); err != nil {
+			p.errLog("ReportCardTemplates scan", err)
+			continue
+		}
+		t.Config = json.RawMessage(config)
+		out = append(out, t)
+	}
+	return out
+}
+
+func (p *Postgres) ReportCardTemplateByID(id string) (domain.ReportCardTemplate, bool) {
+	var t domain.ReportCardTemplate
+	var config string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, layout, config::text, active, created_at::text, updated_at::text
+		FROM report_card_templates WHERE id = $1`, id).
+		Scan(&t.ID, &t.Name, &t.Layout, &config, &t.Active, &t.CreatedAt, &t.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("ReportCardTemplateByID", err)
+		}
+		return domain.ReportCardTemplate{}, false
+	}
+	t.Config = json.RawMessage(config)
+	return t, true
+}
+
+func (p *Postgres) SaveReportCardTemplate(t domain.ReportCardTemplate) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO report_card_templates (id, name, layout, config, active)
+		VALUES ($1,$2,$3,$4::jsonb,$5)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, layout = EXCLUDED.layout,
+			config = EXCLUDED.config, active = EXCLUDED.active, updated_at = now()`,
+		t.ID, t.Name, t.Layout, string(t.Config), t.Active)
+	if err != nil {
+		p.errLog("SaveReportCardTemplate", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteReportCardTemplate(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM report_card_templates WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteReportCardTemplate", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) ReportCardRemarks() []domain.ReportCardRemark {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, text, subject_id, term, level, tags::text,
+		       author_id, author_name, created_at::text, updated_at::text
+		FROM report_card_remarks ORDER BY created_at DESC, id`)
+	if err != nil {
+		p.errLog("ReportCardRemarks", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.ReportCardRemark
+	for rows.Next() {
+		var r domain.ReportCardRemark
+		var tags string
+		if err := rows.Scan(&r.ID, &r.Text, &r.SubjectID, &r.Term, &r.Level,
+			&tags, &r.AuthorID, &r.AuthorName, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			p.errLog("ReportCardRemarks scan", err)
+			continue
+		}
+		_ = json.Unmarshal([]byte(tags), &r.Tags)
+		out = append(out, r)
+	}
+	return out
+}
+
+func (p *Postgres) ReportCardRemarkByID(id string) (domain.ReportCardRemark, bool) {
+	var r domain.ReportCardRemark
+	var tags string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, text, subject_id, term, level, tags::text,
+		       author_id, author_name, created_at::text, updated_at::text
+		FROM report_card_remarks WHERE id = $1`, id).
+		Scan(&r.ID, &r.Text, &r.SubjectID, &r.Term, &r.Level, &tags,
+			&r.AuthorID, &r.AuthorName, &r.CreatedAt, &r.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("ReportCardRemarkByID", err)
+		}
+		return domain.ReportCardRemark{}, false
+	}
+	_ = json.Unmarshal([]byte(tags), &r.Tags)
+	return r, true
+}
+
+func (p *Postgres) SaveReportCardRemark(r domain.ReportCardRemark) error {
+	tags, err := json.Marshal(r.Tags)
+	if err != nil {
+		return err
+	}
+	_, err = p.db.ExecContext(contextTODO(), `
+		INSERT INTO report_card_remarks (id, text, subject_id, term, level, tags,
+		                                 author_id, author_name)
+		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8)
+		ON CONFLICT (id) DO UPDATE SET
+			text = EXCLUDED.text, subject_id = EXCLUDED.subject_id,
+			term = EXCLUDED.term, level = EXCLUDED.level, tags = EXCLUDED.tags,
+			updated_at = now()`,
+		r.ID, r.Text, r.SubjectID, r.Term, r.Level, string(tags), r.AuthorID, r.AuthorName)
+	if err != nil {
+		p.errLog("SaveReportCardRemark", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteReportCardRemark(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM report_card_remarks WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteReportCardRemark", err)
+		return err
+	}
+	return nil
+}
+
+// --- Analytics (parity Phase 4) -------------------------------------------
+
+func (p *Postgres) ScoringProfiles() []domain.ScoringProfile {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, name, description, class_names::text, components::text,
+		       active, created_by, created_at::text, updated_at::text,
+		       last_edited_by
+		FROM scoring_profiles ORDER BY active DESC, name`)
+	if err != nil {
+		p.errLog("ScoringProfiles", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.ScoringProfile
+	for rows.Next() {
+		var sp domain.ScoringProfile
+		var classes, components string
+		if err := rows.Scan(&sp.ID, &sp.Name, &sp.Description, &classes,
+			&components, &sp.Active, &sp.CreatedBy, &sp.CreatedAt,
+			&sp.UpdatedAt, &sp.LastEditedBy); err != nil {
+			p.errLog("ScoringProfiles scan", err)
+			continue
+		}
+		_ = json.Unmarshal([]byte(classes), &sp.ClassNames)
+		_ = json.Unmarshal([]byte(components), &sp.Components)
+		out = append(out, sp)
+	}
+	return out
+}
+
+func (p *Postgres) ScoringProfileByID(id string) (domain.ScoringProfile, bool) {
+	var sp domain.ScoringProfile
+	var classes, components string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, name, description, class_names::text, components::text,
+		       active, created_by, created_at::text, updated_at::text,
+		       last_edited_by
+		FROM scoring_profiles WHERE id = $1`, id).
+		Scan(&sp.ID, &sp.Name, &sp.Description, &classes, &components,
+			&sp.Active, &sp.CreatedBy, &sp.CreatedAt, &sp.UpdatedAt,
+			&sp.LastEditedBy)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("ScoringProfileByID", err)
+		}
+		return domain.ScoringProfile{}, false
+	}
+	_ = json.Unmarshal([]byte(classes), &sp.ClassNames)
+	_ = json.Unmarshal([]byte(components), &sp.Components)
+	return sp, true
+}
+
+func (p *Postgres) SaveScoringProfile(sp domain.ScoringProfile) error {
+	classes, err := json.Marshal(sp.ClassNames)
+	if err != nil {
+		return err
+	}
+	components, err := json.Marshal(sp.Components)
+	if err != nil {
+		return err
+	}
+	_, err = p.db.ExecContext(contextTODO(), `
+		INSERT INTO scoring_profiles (id, name, description, class_names,
+		                              components, active, created_by,
+		                              last_edited_by)
+		VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name, description = EXCLUDED.description,
+			class_names = EXCLUDED.class_names, components = EXCLUDED.components,
+			active = EXCLUDED.active, last_edited_by = EXCLUDED.last_edited_by,
+			updated_at = now()`,
+		sp.ID, sp.Name, sp.Description, string(classes), string(components),
+		sp.Active, sp.CreatedBy, sp.LastEditedBy)
+	if err != nil {
+		p.errLog("SaveScoringProfile", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteScoringProfile(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM scoring_profiles WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteScoringProfile", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) ScoringProfileLinks() []domain.ScoringProfileLink {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, profile_id, department_id, academic_year_id, created_at::text
+		FROM scoring_profile_links ORDER BY id`)
+	if err != nil {
+		p.errLog("ScoringProfileLinks", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.ScoringProfileLink
+	for rows.Next() {
+		var l domain.ScoringProfileLink
+		if err := rows.Scan(&l.ID, &l.ProfileID, &l.DepartmentID,
+			&l.AcademicYearID, &l.CreatedAt); err != nil {
+			p.errLog("ScoringProfileLinks scan", err)
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+func (p *Postgres) ScoringProfileLinkByID(id string) (domain.ScoringProfileLink, bool) {
+	var l domain.ScoringProfileLink
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, profile_id, department_id, academic_year_id, created_at::text
+		FROM scoring_profile_links WHERE id = $1`, id).
+		Scan(&l.ID, &l.ProfileID, &l.DepartmentID, &l.AcademicYearID, &l.CreatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("ScoringProfileLinkByID", err)
+		}
+		return domain.ScoringProfileLink{}, false
+	}
+	return l, true
+}
+
+func (p *Postgres) SaveScoringProfileLink(l domain.ScoringProfileLink) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO scoring_profile_links (id, profile_id, department_id,
+		                                   academic_year_id)
+		VALUES ($1,$2,$3,$4)
+		ON CONFLICT (id) DO UPDATE SET
+			profile_id = EXCLUDED.profile_id,
+			department_id = EXCLUDED.department_id,
+			academic_year_id = EXCLUDED.academic_year_id`,
+		l.ID, l.ProfileID, l.DepartmentID, l.AcademicYearID)
+	if err != nil {
+		p.errLog("SaveScoringProfileLink", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteScoringProfileLink(id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM scoring_profile_links WHERE id = $1`, id); err != nil {
+		p.errLog("DeleteScoringProfileLink", err)
+		return err
+	}
+	return nil
+}
+
+// --- Notifications & platform (Phase 5) ---
+
+func (p *Postgres) PushSubscriptions(ownerID string) []domain.PushSubscription {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, owner_id, endpoint, p256dh, auth, user_agent, platform,
+		       created_at::text, updated_at::text
+		FROM push_subscriptions WHERE owner_id = $1
+		ORDER BY updated_at DESC, id`, ownerID)
+	if err != nil {
+		p.errLog("PushSubscriptions", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.PushSubscription
+	for rows.Next() {
+		var s domain.PushSubscription
+		if err := rows.Scan(&s.ID, &s.OwnerID, &s.Endpoint, &s.P256DH, &s.Auth,
+			&s.UserAgent, &s.Platform, &s.CreatedAt, &s.UpdatedAt); err != nil {
+			p.errLog("PushSubscriptions scan", err)
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (p *Postgres) PushSubscriptionByID(ownerID, id string) (domain.PushSubscription, bool) {
+	var s domain.PushSubscription
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT id, owner_id, endpoint, p256dh, auth, user_agent, platform,
+		       created_at::text, updated_at::text
+		FROM push_subscriptions WHERE owner_id = $1 AND id = $2`, ownerID, id).
+		Scan(&s.ID, &s.OwnerID, &s.Endpoint, &s.P256DH, &s.Auth, &s.UserAgent,
+			&s.Platform, &s.CreatedAt, &s.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("PushSubscriptionByID", err)
+		}
+		return domain.PushSubscription{}, false
+	}
+	return s, true
+}
+
+func (p *Postgres) SavePushSubscription(s domain.PushSubscription) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO push_subscriptions (id, owner_id, endpoint, p256dh, auth,
+		                                user_agent, platform)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (id) DO UPDATE SET
+			owner_id = EXCLUDED.owner_id, endpoint = EXCLUDED.endpoint,
+			p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth,
+			user_agent = EXCLUDED.user_agent, platform = EXCLUDED.platform,
+			updated_at = now()`,
+		s.ID, s.OwnerID, s.Endpoint, s.P256DH, s.Auth, s.UserAgent,
+		firstNonEmpty(s.Platform, "web"))
+	if err != nil {
+		p.errLog("SavePushSubscription", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeletePushSubscription(ownerID, id string) error {
+	if _, err := p.db.ExecContext(contextTODO(),
+		`DELETE FROM push_subscriptions WHERE owner_id = $1 AND id = $2`,
+		ownerID, id); err != nil {
+		p.errLog("DeletePushSubscription", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) NotificationPreferences(userID string) (domain.NotificationPreferences, bool) {
+	var prefs domain.NotificationPreferences
+	var kinds string
+	err := p.db.QueryRowContext(contextTODO(), `
+		SELECT user_id, in_app, push, email, sms, kinds::text, updated_at::text
+		FROM notification_preferences WHERE user_id = $1`, userID).
+		Scan(&prefs.UserID, &prefs.InApp, &prefs.Push, &prefs.Email, &prefs.SMS,
+			&kinds, &prefs.UpdatedAt)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("NotificationPreferences", err)
+		}
+		return domain.NotificationPreferences{}, false
+	}
+	_ = json.Unmarshal([]byte(kinds), &prefs.Kinds)
+	return prefs, true
+}
+
+func (p *Postgres) SaveNotificationPreferences(prefs domain.NotificationPreferences) error {
+	kinds, err := json.Marshal(prefs.Kinds)
+	if err != nil {
+		return err
+	}
+	if len(prefs.Kinds) == 0 {
+		kinds = []byte("{}")
+	}
+	_, err = p.db.ExecContext(contextTODO(), `
+		INSERT INTO notification_preferences (user_id, in_app, push, email, sms, kinds)
+		VALUES ($1,$2,$3,$4,$5,$6::jsonb)
+		ON CONFLICT (user_id) DO UPDATE SET
+			in_app = EXCLUDED.in_app, push = EXCLUDED.push,
+			email = EXCLUDED.email, sms = EXCLUDED.sms,
+			kinds = EXCLUDED.kinds, updated_at = now()`,
+		prefs.UserID, prefs.InApp, prefs.Push, prefs.Email, prefs.SMS, string(kinds))
+	if err != nil {
+		p.errLog("SaveNotificationPreferences", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) SMSCreditEntries() []domain.SMSCreditEntry {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, delta, reason, actor, ref, at
+		FROM sms_credit_entries ORDER BY at, id`)
+	if err != nil {
+		p.errLog("SMSCreditEntries", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.SMSCreditEntry
+	for rows.Next() {
+		var e domain.SMSCreditEntry
+		if err := rows.Scan(&e.ID, &e.Delta, &e.Reason, &e.Actor, &e.Ref, &e.At); err != nil {
+			p.errLog("SMSCreditEntries scan", err)
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func (p *Postgres) AddSMSCreditEntry(e domain.SMSCreditEntry) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO sms_credit_entries (id, delta, reason, actor, ref, at)
+		VALUES ($1,$2,$3,$4,$5,$6)
+		ON CONFLICT (id) DO NOTHING`,
+		e.ID, e.Delta, e.Reason, e.Actor, e.Ref, e.At)
+	if err != nil {
+		p.errLog("AddSMSCreditEntry", err)
+		return err
+	}
+	return nil
+}
+
+const assignmentColumns = `id, user_id, class_id, subject_id, COALESCE(academic_year_id,''),
+	COALESCE(term,''), COALESCE(is_main_teacher,FALSE)`
+
+func scanAssignment(row interface{ Scan(...any) error }) (domain.StaffAssignment, error) {
+	var a domain.StaffAssignment
+	err := row.Scan(&a.ID, &a.UserID, &a.ClassID, &a.SubjectID, &a.AcademicYearID, &a.Term, &a.IsMainTeacher)
+	return a, err
+}
+
+func (p *Postgres) StaffAssignments() []domain.StaffAssignment {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+assignmentColumns+` FROM staff_assignments ORDER BY class_id, subject_id, user_id`)
+	if err != nil {
+		p.errLog("StaffAssignments", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.StaffAssignment
+	for rows.Next() {
+		a, err := scanAssignment(rows)
+		if err != nil {
+			p.errLog("StaffAssignments scan", err)
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func (p *Postgres) StaffAssignmentByID(id string) (domain.StaffAssignment, bool) {
+	row := p.db.QueryRowContext(contextTODO(),
+		`SELECT `+assignmentColumns+` FROM staff_assignments WHERE id = $1`, id)
+	a, err := scanAssignment(row)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			p.errLog("StaffAssignmentByID", err)
+		}
+		return domain.StaffAssignment{}, false
+	}
+	return a, true
+}
+
+func (p *Postgres) StaffAssignmentsForUser(userID string) []domain.StaffAssignment {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+assignmentColumns+` FROM staff_assignments WHERE user_id = $1 ORDER BY class_id, subject_id`, userID)
+	if err != nil {
+		p.errLog("StaffAssignmentsForUser", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.StaffAssignment
+	for rows.Next() {
+		a, err := scanAssignment(rows)
+		if err != nil {
+			p.errLog("StaffAssignmentsForUser scan", err)
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func (p *Postgres) SaveStaffAssignment(a domain.StaffAssignment) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO staff_assignments (id, user_id, class_id, subject_id, academic_year_id, term,
+			is_main_teacher, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now())
+		ON CONFLICT (id) DO UPDATE SET
+			user_id = EXCLUDED.user_id, class_id = EXCLUDED.class_id,
+			subject_id = EXCLUDED.subject_id, academic_year_id = EXCLUDED.academic_year_id,
+			term = EXCLUDED.term, is_main_teacher = EXCLUDED.is_main_teacher,
+			updated_at = now()`,
+		a.ID, a.UserID, a.ClassID, a.SubjectID, a.AcademicYearID, a.Term, a.IsMainTeacher)
+	if err != nil {
+		p.errLog("SaveStaffAssignment", err)
+		return err
+	}
+	return nil
+}
+
+func (p *Postgres) DeleteStaffAssignment(id string) error {
+	_, err := p.db.ExecContext(contextTODO(), `DELETE FROM staff_assignments WHERE id = $1`, id)
+	if err != nil {
+		p.errLog("DeleteStaffAssignment", err)
+		return err
+	}
+	return nil
+}
+
+const guardianLinkColumns = `id, parent_user_id, student_id, COALESCE(relation,''), COALESCE(note,''),
+	status, COALESCE(student_found,FALSE), COALESCE(decided_by,''), COALESCE(decided_at,''),
+	created_at::text`
+
+func scanGuardianLink(row interface{ Scan(...any) error }) (domain.GuardianLinkRequest, error) {
+	var r domain.GuardianLinkRequest
+	err := row.Scan(&r.ID, &r.ParentUserID, &r.StudentID, &r.Relation, &r.Note,
+		&r.Status, &r.StudentFound, &r.DecidedBy, &r.DecidedAt, &r.CreatedAt)
+	return r, err
+}
+
+func (p *Postgres) GuardianLinkRequests() []domain.GuardianLinkRequest {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+guardianLinkColumns+` FROM guardian_link_requests ORDER BY created_at DESC, id`)
+	if err != nil {
+		p.errLog("GuardianLinkRequests", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.GuardianLinkRequest
+	for rows.Next() {
+		r, err := scanGuardianLink(rows)
+		if err != nil {
+			p.errLog("GuardianLinkRequests scan", err)
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (p *Postgres) GuardianLinkRequestByID(id string) (domain.GuardianLinkRequest, bool) {
+	row := p.db.QueryRowContext(contextTODO(),
+		`SELECT `+guardianLinkColumns+` FROM guardian_link_requests WHERE id = $1`, id)
+	r, err := scanGuardianLink(row)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			p.errLog("GuardianLinkRequestByID", err)
+		}
+		return domain.GuardianLinkRequest{}, false
+	}
+	return r, true
+}
+
+func (p *Postgres) SaveGuardianLinkRequest(r domain.GuardianLinkRequest) error {
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO guardian_link_requests (id, parent_user_id, student_id, relation, note, status,
+			student_found, decided_by, decided_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT (id) DO UPDATE SET
+			status = EXCLUDED.status, student_found = EXCLUDED.student_found,
+			decided_by = EXCLUDED.decided_by, decided_at = EXCLUDED.decided_at`,
+		r.ID, r.ParentUserID, r.StudentID, nullStr(r.Relation), nullStr(r.Note), r.Status,
+		r.StudentFound, nullStr(r.DecidedBy), nullStr(r.DecidedAt))
+	if err != nil {
+		p.errLog("SaveGuardianLinkRequest", err)
 		return err
 	}
 	return nil
@@ -561,13 +3227,15 @@ func (p *Postgres) SaveClass(c domain.ClassRoom) error {
 
 const studentColumns = `id, first_name, last_name, COALESCE(gender,''), COALESCE(date_of_birth::text,''),
 	COALESCE(admission_date::text,''), COALESCE(admission_no,''), COALESCE(class_id,''),
-	COALESCE(school_id,''), COALESCE(status,''), COALESCE(parent_user_id,''), COALESCE(health::text,'')`
+	COALESCE(school_id,''), COALESCE(status,''), COALESCE(parent_user_id,''), COALESCE(health::text,''),
+	COALESCE(photo_url,'')`
 
 func scanStudent(row interface{ Scan(...any) error }) (domain.Student, error) {
 	var s domain.Student
 	var health string
 	err := row.Scan(&s.ID, &s.FirstName, &s.LastName, &s.Gender, &s.DateOfBirth,
-		&s.AdmissionDate, &s.AdmissionNo, &s.ClassID, &s.SchoolID, &s.Status, &s.ParentUserID, &health)
+		&s.AdmissionDate, &s.AdmissionNo, &s.ClassID, &s.SchoolID, &s.Status, &s.ParentUserID, &health,
+		&s.PhotoURL)
 	if err == nil && health != "" {
 		var h domain.StudentHealth
 		if json.Unmarshal([]byte(health), &h) == nil {
@@ -706,17 +3374,18 @@ func (p *Postgres) SaveStudent(s domain.Student) error {
 
 	if _, err := tx.ExecContext(contextTODO(), `
 		INSERT INTO students (id, first_name, last_name, gender, date_of_birth, admission_date,
-			admission_no, class_id, school_id, status, parent_user_id, health)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)
+			admission_no, class_id, school_id, status, parent_user_id, health, photo_url)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13)
 		ON CONFLICT (id) DO UPDATE SET
 			first_name = EXCLUDED.first_name, last_name = EXCLUDED.last_name, gender = EXCLUDED.gender,
 			date_of_birth = EXCLUDED.date_of_birth, admission_date = EXCLUDED.admission_date,
 			admission_no = EXCLUDED.admission_no, class_id = EXCLUDED.class_id,
 			school_id = EXCLUDED.school_id, status = EXCLUDED.status, parent_user_id = EXCLUDED.parent_user_id,
-			health = EXCLUDED.health`,
+			health = EXCLUDED.health, photo_url = EXCLUDED.photo_url`,
 		s.ID, s.FirstName, s.LastName, nullStr(s.Gender), nullStr(s.DateOfBirth),
 		nullStr(s.AdmissionDate), nullStr(s.AdmissionNo), nullStr(s.ClassID),
-		nullStr(s.SchoolID), firstNonEmpty(s.Status, "active"), nullStr(s.ParentUserID), healthJSON(s.Health)); err != nil {
+		nullStr(s.SchoolID), firstNonEmpty(s.Status, "active"), nullStr(s.ParentUserID), healthJSON(s.Health),
+		nullStr(s.PhotoURL)); err != nil {
 		p.errLog("SaveStudent", err)
 		return err
 	}
@@ -1321,6 +3990,53 @@ func (p *Postgres) SaveAssessment(a domain.Assessment) error {
 	return nil
 }
 
+// SaveAssessmentWithMarks writes a new assessment and its marks in one
+// transaction. Bulk creation reports per row, and this is what makes "one
+// transaction per row" true on Postgres: a failure writing any mark rolls the
+// assessment back too, so a row is all-or-nothing.
+func (p *Postgres) SaveAssessmentWithMarks(a domain.Assessment, subs []domain.Submission) error {
+	tx, err := p.db.BeginTx(contextTODO(), nil)
+	if err != nil {
+		p.errLog("SaveAssessmentWithMarks begin", err)
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(contextTODO(), `
+		INSERT INTO assessments (id, title, type, subject_id, class_id, date, created_by, max_score)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		a.ID, a.Title, a.Type, a.SubjectID, a.ClassID, a.Date, nullStr(a.CreatedBy), nullFloat(a.MaxScore)); err != nil {
+		p.errLog("SaveAssessmentWithMarks assessment", err)
+		return err
+	}
+	for i, q := range a.Questions {
+		if _, err := tx.ExecContext(contextTODO(),
+			`INSERT INTO assessment_questions (assessment_id, question_id, position)
+			 VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, a.ID, q.ID, i); err != nil {
+			p.errLog("SaveAssessmentWithMarks question link", err)
+			return err
+		}
+	}
+	for _, s := range subs {
+		if _, err := tx.ExecContext(contextTODO(), `
+			INSERT INTO submissions (id, assessment_id, student_id, class_id, date, answers, teacher_marks, earned, status,
+				marking_scheme_id, marking_scheme_version, source, remark, absent)
+			VALUES ($1,$2,$3,$4,$5,COALESCE($6::jsonb,'{}'::jsonb),COALESCE($7::jsonb,'{}'::jsonb),$8,'auto_marked',
+				NULLIF($9,''), NULLIF($10,0), NULLIF($11,''), NULLIF($12,''), $13)`,
+			s.ID, s.AssessmentID, s.StudentID, s.ClassID, s.Date,
+			toJSON(s.Answers), toJSON(s.TeacherMarks), s.Earned,
+			s.MarkingSchemeID, s.MarkingSchemeVersion, s.Source, s.Remark, s.Absent); err != nil {
+			p.errLog("SaveAssessmentWithMarks submission", err)
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		p.errLog("SaveAssessmentWithMarks commit", err)
+		return err
+	}
+	return nil
+}
+
 // --- Submissions (doc §26) ---
 
 const submissionColumns = `id, assessment_id, student_id, class_id, date::text,
@@ -1807,7 +4523,8 @@ func (p *Postgres) SaveAssignment(a domain.Assignment) error {
 func (p *Postgres) Invoices() []domain.Invoice {
 	rows, err := p.db.QueryContext(contextTODO(), `
 		SELECT i.id, i.student_id, i.issue_date::text, i.due_date::text,
-		       i.term, COALESCE(i.line_items, '[]'::jsonb), COALESCE(p.paid, 0)
+		       i.term, COALESCE(i.line_items, '[]'::jsonb), COALESCE(p.paid, 0),
+		       COALESCE(i.voided, FALSE), COALESCE(i.voided_at,''), COALESCE(i.void_reason,'')
 		FROM invoices i
 		LEFT JOIN (SELECT invoice_id, SUM(amount) AS paid
 		           FROM payments GROUP BY invoice_id) p
@@ -1824,7 +4541,8 @@ func (p *Postgres) Invoices() []domain.Invoice {
 		var inv domain.Invoice
 		var items string
 		if err := rows.Scan(&inv.ID, &inv.StudentID, &inv.IssueDate, &inv.DueDate,
-			&inv.Term, &items, &inv.AmountPaid); err != nil {
+			&inv.Term, &items, &inv.AmountPaid, &inv.Voided, &inv.VoidedAt,
+			&inv.VoidReason); err != nil {
 			p.errLog("Invoices scan", err)
 			continue
 		}
@@ -1855,14 +4573,17 @@ func (p *Postgres) InvoiceByID(id string) (domain.Invoice, bool) {
 // on read, from payments this server has seen.
 func (p *Postgres) SaveInvoice(inv domain.Invoice) error {
 	_, err := p.db.ExecContext(contextTODO(), `
-		INSERT INTO invoices (id, student_id, issue_date, due_date, term, line_items)
-		VALUES ($1,$2,$3,$4,$5,COALESCE($6::jsonb,'[]'::jsonb))
+		INSERT INTO invoices (id, student_id, issue_date, due_date, term, line_items,
+		                      voided, voided_at, void_reason)
+		VALUES ($1,$2,$3,$4,$5,COALESCE($6::jsonb,'[]'::jsonb),$7,$8,$9)
 		ON CONFLICT (id) DO UPDATE SET
 			student_id = EXCLUDED.student_id, issue_date = EXCLUDED.issue_date,
 			due_date = EXCLUDED.due_date, term = EXCLUDED.term,
-			line_items = EXCLUDED.line_items`,
+			line_items = EXCLUDED.line_items, voided = EXCLUDED.voided,
+			voided_at = EXCLUDED.voided_at, void_reason = EXCLUDED.void_reason`,
 		inv.ID, inv.StudentID, inv.IssueDate, inv.DueDate,
-		nullStr(inv.Term), toJSON(inv.LineItems))
+		nullStr(inv.Term), toJSON(inv.LineItems), inv.Voided,
+		nullStr(inv.VoidedAt), nullStr(inv.VoidReason))
 	if err != nil {
 		p.errLog("SaveInvoice", err)
 		return err

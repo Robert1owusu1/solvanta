@@ -29,6 +29,9 @@ type smsSettings struct {
 	Absences     bool   `json:"absences"`
 	Meetings     bool   `json:"meetings"`
 	FeeReminders bool   `json:"feeReminders"`
+	// Assessments covers an explicit "results are out" release from a
+	// teacher (POST /api/assessments/notify), not every mark as it is entered.
+	Assessments bool `json:"assessments"`
 }
 
 // Kept as internal records: not exposed through /api/records, so only the
@@ -45,6 +48,7 @@ const (
 	smsAbsence     = "absence"
 	smsMeeting     = "meeting"
 	smsFeeReminder = "feeReminder"
+	smsAssessment  = "assessment"
 )
 
 type smsJob struct {
@@ -90,6 +94,8 @@ func (cfg smsSettings) allows(purpose string) bool {
 		return cfg.Meetings
 	case smsFeeReminder:
 		return cfg.FeeReminders
+	case smsAssessment:
+		return cfg.Assessments
 	}
 	return false
 }
@@ -130,6 +136,16 @@ func (s *Server) textFamily(c *gin.Context, studentID, purpose, text string) int
 	n := 0
 	from := settingsOf(st).SenderID
 	for _, to := range familyNumbers(st, student) {
+		// A linked parent's own number follows their per-account SMS setting;
+		// a guardian number with no account has no preference to honour and is
+		// governed by the school's switch alone.
+		if student.ParentUserID != "" {
+			if parent, ok := st.UserByID(student.ParentUserID); ok &&
+				sms.GhanaNumber(parent.Phone) == to &&
+				!s.preferencesFor(c, parent.ID).Allows(purpose, domain.ChannelSMS) {
+				continue
+			}
+		}
 		s.dispatchSMS(smsJob{st: st, from: from, studentID: studentID, purpose: purpose, to: to, text: text})
 		n++
 	}
@@ -179,6 +195,13 @@ func (s *Server) record(j smsJob, status, errText string) {
 		Kind: recordSMSLog, ID: e.ID, StudentID: e.StudentID, UpdatedAt: e.At, Data: data,
 	}); err != nil {
 		log.Printf("sms: could not log %s: %v", e.ID, err)
+		return
+	}
+	// Only a text the provider accepted costs a credit; "logged" means no
+	// provider was configured, and "failed" was never sent. The debit is keyed
+	// off the log row id, so it reconciles with the log and cannot double-charge.
+	if status == "sent" {
+		s.chargeSMSCredit(j.st, e.ID, e.At)
 	}
 }
 

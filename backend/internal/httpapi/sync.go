@@ -18,9 +18,10 @@ import (
 func (s *Server) visibleStudents(c *gin.Context, u domain.User) map[string]bool {
 	switch u.Role {
 	case domain.RoleTeacher:
+		classes := s.teacherClassIDs(c, u)
 		ids := map[string]bool{}
 		for _, st := range s.db(c).Students() {
-			if st.ClassID == u.ClassID {
+			if classes[st.ClassID] {
 				ids[st.ID] = true
 			}
 		}
@@ -33,6 +34,11 @@ func (s *Server) visibleStudents(c *gin.Context, u domain.User) map[string]bool 
 		return ids
 	case domain.RoleStudent:
 		return map[string]bool{stringToStudentID(u.ID): true}
+	case domain.RoleContentEditor:
+		// Content editors write curriculum material only. An explicit empty
+		// map keeps the nil-returning default ("see every student") from
+		// leaking the roster to a role that must never touch pupil data.
+		return map[string]bool{}
 	}
 	return nil
 }
@@ -143,9 +149,29 @@ func (s *Server) saveClass(c *gin.Context) {
 		return
 	}
 	body.ID = c.Param("id")
-	if strings.TrimSpace(body.Name) == "" {
+	body.Name = strings.TrimSpace(body.Name)
+	body.Stream = strings.TrimSpace(body.Stream)
+	if body.Name == "" {
 		fail(c, http.StatusBadRequest, "name is required")
 		return
+	}
+	// A new class may exceed the plan's seat, an update may not: editing a
+	// class in a workspace that is already at its class limit stays possible.
+	if _, exists := s.db(c).ClassByID(body.ID); !exists {
+		if !s.planAllowsMore(c, domain.LimitMaxClasses, len(s.db(c).Classes())) {
+			refusePlanLimit(c, domain.LimitMaxClasses)
+			return
+		}
+		// The id is the class code (NAME+STREAM), so a second class with the
+		// same name and stream under a different id would show the same class
+		// twice. The client checks too; this is the authority.
+		for _, existing := range s.db(c).Classes() {
+			if strings.EqualFold(existing.Name, body.Name) &&
+				strings.EqualFold(existing.Stream, body.Stream) {
+				fail(c, http.StatusConflict, "A class with that name and stream already exists")
+				return
+			}
+		}
 	}
 	if body.TeacherID != "" {
 		if t, ok := s.db(c).UserByID(body.TeacherID); !ok || t.Role != domain.RoleTeacher {

@@ -4,6 +4,7 @@ import '../../../core/models/announcement.dart';
 import '../../../core/models/student.dart';
 import '../../../core/models/subjects.dart';
 import '../../../core/models/user.dart';
+import '../../../core/scope/teacher_scope.dart';
 import '../../../core/sync/server_sync.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/ui/ui_kit.dart';
@@ -12,14 +13,16 @@ import '../../assignments/assignments_repository.dart';
 import '../../communication/announcements_repository.dart';
 import '../../students/students_repository.dart';
 
-/// The students the home dashboard reports on: a teacher's own class, a
-/// parent's children, a student themself, everyone for leaders and staff.
-/// ([StudentsRepository.visibleToUser] counts a teacher as staff, so it
-/// returns the whole school for them.)
+/// The students the home dashboard reports on: a teacher's own classes (main
+/// class plus allocations), a parent's children, a student themself, everyone
+/// for leaders and staff.
 Future<List<Student>> homeScope(User user) async {
   final role = user.role;
   if (role.isTeacher) {
-    return (await StudentsRepository().active()).where((s) => s.classId == user.classId).toList();
+    final ids = await TeacherScope.classIds(user);
+    return (await StudentsRepository().active())
+        .where((s) => ids.contains(s.classId))
+        .toList();
   }
   return StudentsRepository().visibleToUser(user);
 }

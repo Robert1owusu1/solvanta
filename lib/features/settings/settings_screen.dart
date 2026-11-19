@@ -16,6 +16,7 @@ import '../auth/mfa_settings_screen.dart';
 import '../help/help_screen.dart';
 import '../legal/legal_screen.dart';
 import '../security/security.dart';
+import 'my_plan_screen.dart';
 
 /// Appearance, feedback, data, security and accessibility preferences.
 ///
@@ -123,16 +124,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               'Every feature is free while we test. Usage is counted so pricing can be set fairly.',
               AppColors.success);
         }
+        final hint = b.canManagePlan
+            ? 'Manage or upgrade it from My Plan.'
+            : 'Ask your workspace owner to change it.';
         if (!b.liveOn && b.liveStartDate.isNotEmpty) {
           return _badge('Paid billing starts ${b.liveStartDate}',
               'From then, ${b.plan.name} is about ${formatGhs(b.previewMonthPesewas)} / month '
-              'for your ${b.peakStudents} students. Arrange it with sales ($salesContact) — '
-              'SOLVANTA does not take payments in the app.',
+              'for your ${b.peakStudents} students. $hint',
               AppColors.warning);
         }
-        return _badge('${b.plan.name} · contact sales',
+        return _badge('${b.plan.name} · ${b.statusLabel}',
             'About ${formatGhs(b.previewMonthPesewas)} / month (or ${formatGhs(b.previewTermPesewas)} / term) '
-            'for your ${b.peakStudents} students. Arrange payment your own way with sales: $salesContact.',
+            'for your ${b.peakStudents} students. $hint',
             AppColors.brand);
       },
     );
@@ -171,6 +174,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
             padding: const EdgeInsets.only(top: 8, bottom: 32),
             children: [
               _billingBadge(),
+              if (Capabilities.currentKind == SchoolKind.independent) ...[
+                const SvSectionTitle('Plan & billing'),
+                _Card(
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.workspace_premium_outlined,
+                        color: AppColors.brand),
+                    title: const Text('My plan'),
+                    subtitle: Text(Capabilities.currentPlanName ??
+                        'See what you are on and upgrade'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => const MyPlanScreen())),
+                  ),
+                ),
+              ],
               // -------------------------------------------------------------
               const SvSectionTitle('Appearance'),
               _Card(

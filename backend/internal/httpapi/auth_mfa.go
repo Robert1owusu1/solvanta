@@ -110,6 +110,10 @@ func (s *Server) mfaVerify(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, "Two-factor is not active for this account")
 		return
 	}
+	if u.BanActive(today()) {
+		fail(c, http.StatusForbidden, "This account has been suspended. Contact your school administrator.")
+		return
+	}
 	if !security.VerifyTOTP(u.MFASecret, strings.TrimSpace(body.Code), time.Now()) {
 		fail(c, http.StatusUnauthorized, "That code is not valid. Try the current one.")
 		return

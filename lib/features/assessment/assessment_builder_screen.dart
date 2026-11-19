@@ -5,6 +5,7 @@ import '../../core/models/class_room.dart';
 import '../../core/models/question.dart';
 import '../../core/models/subjects.dart';
 import '../../core/models/user.dart';
+import '../../core/scope/teacher_scope.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/ui_kit.dart';
 import '../auth/auth_repository.dart';
@@ -39,7 +40,7 @@ class _AssessmentBuilderScreenState extends State<AssessmentBuilderScreen> {
 
   /// Fetched once: every dropdown change calls setState, and a fresh future
   /// per build blanked the class list (and its picker) on each one.
-  late final Future<List<ClassRoom>> _classes = StudentsRepository().classes();
+  late final Future<List<ClassRoom>> _classes = _loadClasses();
   String _subjectId = 'MATH';
   late AssessmentType _type;
   User? _user;
@@ -59,6 +60,20 @@ class _AssessmentBuilderScreenState extends State<AssessmentBuilderScreen> {
     _title.dispose();
     _maxScore.dispose();
     super.dispose();
+  }
+
+  /// The signed-in teacher's classes (main class plus allocations); an
+  /// owner/leader sees every class. The first visible class becomes the
+  /// default so a save never falls back to a hard-coded class id.
+  Future<List<ClassRoom>> _loadClasses() async {
+    final all = await StudentsRepository().classes();
+    final user = await AuthRepository().currentUser();
+    final visible =
+        user == null ? all : await TeacherScope.classesFor(user, all);
+    if (_classId == null && visible.isNotEmpty) {
+      _classId = visible.first.id;
+    }
+    return visible;
   }
 
   Future<void> _loadUser() async {
@@ -119,6 +134,10 @@ class _AssessmentBuilderScreenState extends State<AssessmentBuilderScreen> {
           const SnackBar(content: Text('Enter a title')));
       return;
     }
+    if (_classId == null || _classId!.isEmpty) {
+      svSnack(context, 'Choose the class this paper is for.', error: true);
+      return;
+    }
     double? maxScore;
     if (_scoreOnly) {
       maxScore = double.tryParse(_maxScore.text.trim().replaceAll(',', '.'));
@@ -159,7 +178,7 @@ class _AssessmentBuilderScreenState extends State<AssessmentBuilderScreen> {
       title: _title.text.trim(),
       type: _type,
       subjectId: _subjectId,
-      classId: _classId ?? 'JHS2A',
+      classId: _classId!,
       date: date,
       createdBy: user.name,
       questions: _scoreOnly ? const [] : _selected,

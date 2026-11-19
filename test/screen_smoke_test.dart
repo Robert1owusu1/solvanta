@@ -23,6 +23,7 @@ const _accounts = <(String, String)>[
   ('ama.owusu@school.gh', 'parent123'),
   ('kojo.owusu@school.gh', 'student123'),
   ('staff@school.gh', 'staff123'),
+  ('bursar@school.gh', 'bursar123'),
 ];
 
 Future<void> _show(WidgetTester tester, double width, Widget home) async {

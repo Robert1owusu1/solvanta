@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -45,7 +46,7 @@ var staffRoles = []string{domain.RoleSuperAdmin, domain.RoleSchoolAdmin,
 
 var recordKinds = map[string]recordKind{
 	domain.RecordLessons:               {scope: scopeSchool, writers: staffRoles},
-	domain.RecordResources:             {scope: scopeClass, writers: staffRoles},
+	domain.RecordResources:             {scope: scopeClass, writers: append(slices.Clone(staffRoles), domain.RoleContentEditor)},
 	domain.RecordSafetyCompletions:     {scope: scopeStudent},
 	domain.RecordCorrections:           {scope: scopeStudent},
 	domain.RecordTargets:               {scope: scopeOwner},
@@ -66,6 +67,10 @@ var recordKinds = map[string]recordKind{
 		domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher},
 		readable: termReportReadable, check: checkTermReport},
 	domain.RecordParentMeetings: {scope: scopeStudent, writers: staffRoles, check: checkParentMeeting},
+	// Cover/substitution: school-scoped reads (the substitute, the class and
+	// leadership all need it), and only leaders assign it.
+	domain.RecordCoverAssignments: {scope: scopeSchool, writers: []string{
+		domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher}},
 	// Any signed-in user registers their own device push tokens.
 	domain.RecordPushTokens: {scope: scopeOwner},
 }
@@ -91,7 +96,8 @@ func (s *Server) recordKindParam(c *gin.Context) (string, recordKind, bool) {
 func (s *Server) recordVisible(c *gin.Context, u domain.User, k recordKind, visible map[string]bool, r domain.Record) bool {
 	switch k.scope {
 	case scopeClass:
-		return u.IsSchoolStaff() || r.ClassID == "" || s.viewsClass(c, u, r.ClassID)
+		return u.IsSchoolStaff() || u.Role == domain.RoleContentEditor ||
+			r.ClassID == "" || s.viewsClass(c, u, r.ClassID)
 	case scopeStudent:
 		return visible == nil || visible[r.StudentID]
 	case scopeOwner:

@@ -30,6 +30,8 @@ var demoAccounts = map[string][2]string{
 	"teacher":     {"efua.mensah@school.gh", "teacher123"},
 	"parent":      {"ama.owusu@school.gh", "parent123"},
 	"student":     {"kojo.owusu@school.gh", "student123"},
+	"staff":       {"staff@school.gh", "staff123"},
+	"accountant":  {"bursar@school.gh", "bursar123"},
 }
 
 func TestRoleEndpointMatrix(t *testing.T) {
@@ -40,8 +42,125 @@ func TestRoleEndpointMatrix(t *testing.T) {
 	for role, acct := range demoAccounts {
 		tokens[role] = login(t, r, acct[0], acct[1])
 	}
+	tokens["contentEditor"] = contentEditorToken(t, r, tokens["schoolAdmin"])
 
 	cases := []rbacCase{
+
+		// Analytics parity (Phase 4). Academic analytics are for the
+		// assessment-facing roles; finance and content seats see no marks.
+		{
+			name: "scoring profiles are readable by academic roles", method: "GET",
+			path: "/api/scoring-profiles", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "scoring profiles are written by leaders", method: "POST",
+			path:    "/api/scoring-profiles",
+			body:    `{"name":"RBAC","components":[{"source":"all","weight":100}]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "scoring weights are leader-only", method: "PUT",
+			path:    "/api/scoring-profiles/SP-GES-3070/weights",
+			body:    `{"components":[{"source":"all","weight":100}]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "accountant", "contentEditor"},
+		},
+		{
+			name: "scoring compute follows analytics read scope", method: "POST",
+			path:    "/api/scoring-profiles/compute",
+			body:    `{"profileId":"SP-GES-3070","studentId":"STU-001"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "department links are leader-only", method: "POST",
+			path:    "/api/scoring-profiles/department-links",
+			body:    `{"profileId":"SP-GES-3070","departmentId":"DEP-X"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "accountant", "contentEditor"},
+		},
+		{
+			name: "mock analysis is academic", method: "GET",
+			path: "/api/mock-analysis/school", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "class analysis overview is academic", method: "GET",
+			path: "/api/class-analysis/overview?classId=JHS2A", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "class analysis rankings are academic", method: "GET",
+			path: "/api/class-analysis/student-rankings?classId=JHS2A", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "student analysis is academic", method: "GET",
+			path: "/api/student-analysis?studentId=STU-001", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "teacher reports are leader-only", method: "GET",
+			path: "/api/teacher-report/overview", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "teacher report CSV export is leader-only", method: "GET",
+			path: "/api/teacher-report/by-teacher/export?teacherId=USR-TCH-001", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "accountant", "contentEditor"},
+		},
+		{
+			name: "activity feed is leaders and support staff", method: "GET",
+			path: "/api/activity", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff"},
+			denied:  []string{"teacher", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "activity analytics is leaders and support staff", method: "GET",
+			path: "/api/activity/analytics", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff"},
+			denied:  []string{"teacher", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "assessment frequency is academic", method: "GET",
+			path: "/api/assessments/analytics/frequency", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "score progress is academic", method: "GET",
+			path: "/api/assessments/score-progress/grouped", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "per-assessment term analysis is academic", method: "GET",
+			path: "/api/assessments/ASSMT-ENG-T1/term-analysis", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "per-assessment student drill-down is academic", method: "GET",
+			path: "/api/assessments/ASSMT-ENG-T1/student/STU-001", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "guardian notify is assessment writers only", method: "POST",
+			path:    "/api/assessments/notify",
+			body:    `{"assessmentId":"ASSMT-ENG-T1"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
 		{
 			name: "create student is admin+head only", method: "POST",
 			path: "/api/students", body: `{"firstName":"Test","lastName":"Child","gender":"M","classId":"JHS1A"}`,
@@ -63,7 +182,7 @@ func TestRoleEndpointMatrix(t *testing.T) {
 		{
 			name: "question bank (with answers) is staff-only", method: "GET",
 			path: "/api/questions", body: ``,
-			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "contentEditor"},
 			denied:  []string{"parent", "student"},
 		},
 		{
@@ -75,20 +194,20 @@ func TestRoleEndpointMatrix(t *testing.T) {
 		{
 			name: "create question is teacher+", method: "POST",
 			path: "/api/questions", body: `{"type":"mcq","subjectId":"MATH","classId":"JHS2A","stem":"1+1?","options":["2","3"],"correctAnswer":"2"}`,
-			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "contentEditor"},
 			denied:  []string{"parent", "student"},
 		},
 		{
 			name: "delete question is admin+head", method: "DELETE",
 			path: "/api/questions/Q-MATH-003", body: ``,
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
-			denied:  []string{"teacher", "parent", "student"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
 		},
 		{
 			name: "create assessment is teacher+", method: "POST",
 			path: "/api/assessments", body: `{"title":"T","type":"classTest","subjectId":"MATH","classId":"JHS2A"}`,
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
-			denied:  []string{"parent", "student"},
+			denied:  []string{"parent", "student", "contentEditor"},
 		},
 		{
 			name: "create exam assessment is school leaders only (midTerm)", method: "POST",
@@ -124,13 +243,13 @@ func TestRoleEndpointMatrix(t *testing.T) {
 			name: "list users is admin+head", method: "GET",
 			path: "/api/users", body: ``,
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
-			denied:  []string{"teacher", "parent", "student"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
 		},
 		{
 			name: "audit log is admin+head", method: "GET",
 			path: "/api/audit", body: ``,
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
-			denied:  []string{"teacher", "parent", "student"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
 		},
 		{
 			name: "mark assessment verdicts is teacher+", method: "POST",
@@ -142,7 +261,7 @@ func TestRoleEndpointMatrix(t *testing.T) {
 			name: "save attendance day is staff+", method: "PUT",
 			path: "/api/attendance/class/JHS2A/date/2026-09-20", body: `{"records":[]}`,
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
-			denied:  []string{"parent", "student"},
+			denied:  []string{"parent", "student", "contentEditor"},
 		},
 		{
 			name: "attendance correction is teacher+", method: "POST",
@@ -167,6 +286,494 @@ func TestRoleEndpointMatrix(t *testing.T) {
 			path: "/api/audit", body: ``,
 			allowed: nil,
 			denied:  []string{"parent", "student", "teacher"},
+		},
+		{
+			name: "structure writes are leaders only", method: "PUT",
+			path: "/api/structure/classes/JHS2A/subjects/ENG", body: `{"academicYearId":""}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "academic year writes are leaders only", method: "POST",
+			path: "/api/academic/years", body: `{"name":"2030/2031"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "staff allocation writes are leaders only", method: "POST",
+			path: "/api/staff/assignments", body: `{"userId":"USR-TCH-001","classId":"JHS2A","subjectId":"SCI"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "guardian link request is parent-only", method: "POST",
+			path: "/api/guardian-link-requests", body: `{"studentId":"STU-002"}`,
+			allowed: []string{"parent"},
+			denied:  []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "student", "contentEditor"},
+		},
+		{
+			name: "guardian queue is leaders only", method: "GET",
+			path: "/api/guardian-link-requests", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "guardian registry is leaders only", method: "GET",
+			path: "/api/students/guardians", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "bulk provisioning is admin-only", method: "POST",
+			path:    "/api/user/register/bulk",
+			body:    `{"users":[{"name":"Bulk","email":"bulk.matrix@school.gh","password":"Strong123","role":"teacher"}]}`,
+			allowed: []string{"superAdmin", "schoolAdmin"},
+			denied:  []string{"headteacher", "teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "resource records accept content editors", method: "PUT",
+			path:    "/api/records/resources/RES-MATRIX-1",
+			body:    `{"id":"RES-MATRIX-1","classId":"JHS2A","title":"Notes"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "contentEditor"},
+			denied:  []string{"parent", "student"},
+		},
+		{
+			name: "record payment includes the bursar", method: "POST",
+			path: "/api/payments",
+			body: `{"id":"PAY-RBAC-BURSAR","invoiceId":"INV-2026T1-STU-004","studentId":"STU-004",` +
+				`"amount":10,"method":"cash","paidAt":"2026-10-01 10:00","recordedBy":"RBAC"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff", "accountant"},
+			denied:  []string{"parent", "student", "contentEditor"},
+		},
+		{
+			name: "transcripts are read by staff", method: "GET",
+			path: "/api/transcripts", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "contentEditor", "accountant"},
+		},
+		{
+			name: "transcript generation is leaders + teacher", method: "POST",
+			path: "/api/transcripts", body: `{"studentId":"STU-002"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "contentEditor", "accountant"},
+		},
+		{
+			name: "transcript batches are leaders-only", method: "GET",
+			path: "/api/transcripts/batches", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor", "accountant"},
+		},
+		{
+			name: "transcript batch generation is leaders-only", method: "POST",
+			path: "/api/transcripts/batches", body: `{"classId":"JHS2A"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor", "accountant"},
+		},
+		{
+			name: "transcript revocation is leaders-only", method: "POST",
+			path: "/api/transcripts/TRN-NOT-A-DOCUMENT/revoke", body: `{"reason":"test"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor", "accountant"},
+		},
+		{
+			name: "report card publish is leaders-only", method: "POST",
+			path: "/api/report-cards/publish", body: `{"studentId":"STU-001"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor", "accountant"},
+		},
+		{
+			name: "published report cards are read by staff", method: "GET",
+			path: "/api/report-cards", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "contentEditor", "accountant"},
+		},
+		{
+			name: "report card batch export is leaders-only", method: "POST",
+			path: "/api/report-cards/batch-pdf", body: `{"classId":"JHS2A"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor", "accountant"},
+		},
+		{
+			name: "report card preview is read by staff", method: "GET",
+			path: "/api/report-cards/preview/pdf?studentId=STU-002", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "contentEditor", "accountant"},
+		},
+		{
+			name: "independent report generator is staff-only", method: "POST",
+			path:    "/api/report-cards/independent/preview",
+			body:    `{"csv":"student,class,subject,score\nAma,JHS1A,MATH,80\n"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "contentEditor", "accountant"},
+		},
+		{
+			name: "report card templates are read by staff", method: "GET",
+			path: "/api/report-card-templates", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "contentEditor", "accountant"},
+		},
+		{
+			name: "report card template writes are leaders-only", method: "POST",
+			path: "/api/report-card-templates", body: `{"name":"Termly","layout":"terminal"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor", "accountant"},
+		},
+		{
+			name: "remarks bank is read by staff", method: "GET",
+			path: "/api/report-card-remarks", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "contentEditor", "accountant"},
+		},
+		{
+			name: "remarks are written by leaders + teachers", method: "POST",
+			path: "/api/report-card-remarks", body: `{"text":"A steady term."}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "contentEditor", "accountant"},
+		},
+
+		// Notifications & platform parity (Phase 5). Preferences and web push
+		// are per-account: every signed-in role may manage its own. These run
+		// before the "account bans" case below, which suspends the teacher.
+		{
+			name: "notification preferences are self-service", method: "GET",
+			path: "/api/notifications/preferences", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+			denied:  nil,
+		},
+		{
+			name: "notification preferences can be changed by their owner", method: "PUT",
+			path:    "/api/notifications/preferences",
+			body:    `{"sms":false}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+			denied:  nil,
+		},
+		{
+			name: "web push status is self-service", method: "GET",
+			path: "/api/notifications/push/status", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+			denied:  nil,
+		},
+		{
+			name: "vapid key is readable by any signed-in account", method: "GET",
+			path: "/api/notifications/push/vapid-key", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+			denied:  nil,
+		},
+		{
+			name: "bulk assessment creation is for assessment writers", method: "POST",
+			path: "/api/assessments/bulk-create-with-marks",
+			body: `{"rows":[{"assessment":{"title":"Bulk RBAC","type":"quiz",` +
+				`"subjectId":"MATH","classId":"JHS2A","maxScore":10},"scores":[]}]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "draft preview links are minted by assessment writers", method: "POST",
+			path: "/api/assessments/ASSMT-MAT-HALF/draft-link", body: `{}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "sms credits are platform-owner only", method: "GET",
+			path: "/api/platform/sms/credits", body: ``,
+			allowed: []string{"superAdmin"},
+			denied:  []string{"schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "sms credits can only be changed by the platform owner", method: "PUT",
+			path:    "/api/platform/sms/credits",
+			body:    `{"topUp":100}`,
+			allowed: []string{"superAdmin"},
+			denied:  []string{"schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "sms activity is platform-owner only", method: "GET",
+			path: "/api/platform/sms/activity", body: ``,
+			allowed: []string{"superAdmin"},
+			denied:  []string{"schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+		},
+
+		// Canteen parity (Phase 6a). The ledger is money: opening a class's
+		// purses, moving a balance and the arrears view belong to the leaders
+		// and the bursar (support staff may take a top-up at the desk). Reads
+		// are per-pupil scoped for every signed-in role, like fees.
+		{
+			name: "canteen account reads are scoped for every role", method: "GET",
+			path: "/api/canteen/accounts", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff", "parent", "student", "accountant"},
+			denied:  []string{"contentEditor"},
+		},
+		{
+			name: "canteen initialisation is finance-only", method: "POST",
+			path: "/api/canteen/accounts/initialize", body: `{"classId":"JHS2A","termFee":10}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "canteen top-ups include canteen staff", method: "POST",
+			path: "/api/canteen/top-ups", body: `{"accountId":"CAN-NOPE","amount":5}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "canteen transaction posting is for money writers", method: "POST",
+			path: "/api/canteen/transactions", body: `{"accountId":"CAN-NOPE","kind":"purchase","amount":5}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "canteen term fees are finance-only", method: "POST",
+			path: "/api/canteen/term-fees", body: `{"classId":"JHS2A","amount":10}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "canteen analytics are finance-only", method: "GET",
+			path: "/api/canteen-analytics/overview", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "canteen account export is finance-only", method: "GET",
+			path: "/api/canteen/accounts/export", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		// Inventory parity (Phase 6b). Stock is money on a shelf: support
+		// staff may read the catalogue and run the counter, but configuring
+		// it, the exports and the school-wide money views stay with leaders
+		// and the bursar. Teachers and families never see the shop ledger.
+		{
+			name: "inventory catalogue reads include counter staff", method: "GET",
+			path: "/api/inventory/products", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "inventory catalogue writes are finance-only", method: "POST",
+			path:    "/api/inventory/products",
+			body:    `{"name":"Exercise book","salePrice":5,"costPrice":3}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "inventory movements include counter staff", method: "POST",
+			path:    "/api/inventory/movements",
+			body:    `{"productId":"IPRD-NOPE","reason":"adjustment","direction":"in","quantity":1}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "inventory sales include counter staff", method: "POST",
+			path:    "/api/inventory/sales",
+			body:    `{"lines":[{"productId":"IPRD-NOPE","quantity":1}]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "inventory analytics are finance-only", method: "GET",
+			path: "/api/inventory-analytics/overview", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "inventory sales export is finance-only", method: "GET",
+			path: "/api/inventory/sales/export", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		// Retail POS parity (Phase 6c). The counter sells from the same stock
+		// ledger but posts money: staff may sell and read the register, while
+		// promotions, the drawer view and exports stay with leaders and the
+		// bursar. Teachers and families never see the shop's takings.
+		{
+			name: "retail sales reads include counter staff", method: "GET",
+			path: "/api/retail/sales", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "retail sales include counter staff", method: "POST",
+			path:    "/api/retail/sales",
+			body:    `{"lines":[{"productId":"IPRD-NOPE","quantity":1}]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "retail discounts are readable at the counter", method: "GET",
+			path: "/api/retail/discounts", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff", "accountant"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "retail discount writes are finance-only", method: "POST",
+			path:    "/api/retail/discounts",
+			body:    `{"name":"Launch","kind":"amount","value":1}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "retail till is finance-only", method: "GET",
+			path: "/api/retail/till", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "retail sales export is finance-only", method: "GET",
+			path: "/api/retail/sales/export", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+
+		// OMR bubble sheets (Phase 6d). Leaders own the shared sheet layouts;
+		// teachers run the paper; support staff may read the results; the
+		// finance and curriculum seats stay out of the exam room entirely.
+		{
+			name: "omr templates are readable by exam-facing roles", method: "GET",
+			path: "/api/omr/templates", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "omr template writes are leader-only", method: "POST",
+			path:    "/api/omr/templates",
+			body:    `{"name":"Matrix","gridConfig":{"rows":5,"cols":4,"bubble_radius_px":10,"start_x":200,"start_y":400,"step_x":60,"step_y":60}}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "omr assessments are readable by support staff", method: "GET",
+			path: "/api/omr/assessments", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher", "staff"},
+			denied:  []string{"parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "omr assessments are written by teachers", method: "POST",
+			path:    "/api/omr/assessments",
+			body:    `{"name":"Matrix","subjectId":"MATH","classId":"JHS2A","maxScore":10}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "omr answer keys are written by teachers", method: "POST",
+			path:    "/api/omr/answer-keys",
+			body:    `{"omrAssessmentId":"NOPE","templateId":"NOPE","answers":{"1":"A"}}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "omr scan uploads are written by teachers", method: "POST",
+			path:    "/api/omr/jobs",
+			body:    `{"omrAssessmentId":"NOPE","imageBase64":""}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "omr review is a teacher action", method: "POST",
+			path:    "/api/omr/results/OMRJ-NOPE/review",
+			body:    `{"corrections":{}}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "omr manual scores are not for support staff", method: "POST",
+			path:    "/api/omr/assessments/NOPE/scores",
+			body:    `{"studentId":"STU-001","score":1}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "teacher"},
+			denied:  []string{"staff", "parent", "student", "accountant", "contentEditor"},
+		},
+
+		// Compliance reports (Phase 6e). A filed return is readable by the
+		// census team (support staff) and a visiting authority; generating it
+		// is a leader's filing. Teachers, families and the finance seat stay
+		// out of it.
+		{
+			name: "compliance reports are readable by the census team", method: "GET",
+			path: "/api/compliance/reports", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff"},
+			denied:  []string{"teacher", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "compliance returns are generated by leaders", method: "POST",
+			path:    "/api/compliance/reports",
+			body:    `{"reportType":"ENROLLMENT"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "staff", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "compliance downloads follow the report read scope", method: "GET",
+			path: "/api/compliance/reports/CMP-NOPE/download", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "staff"},
+			denied:  []string{"teacher", "parent", "student", "accountant", "contentEditor"},
+		},
+		{
+			name: "account bans are leaders only", method: "POST",
+			path: "/api/user/USR-TCH-001/ban", body: `{"reason":"matrix"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "suspended-account register is leaders only", method: "GET",
+			path: "/api/user/banned", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "bulk allocations are leaders only", method: "POST",
+			path: "/api/staff/assignments/bulk", body: `{"assignments":[]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "bulk allocation delete is leaders only", method: "POST",
+			path: "/api/staff/assignments/bulk-delete", body: `{"ids":[]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
+			denied:  []string{"teacher", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "fee type writes are leaders + bursar", method: "POST",
+			path: "/api/fees/types", body: `{"name":"Excursion levy","defaultAmount":50,"appliesTo":"all"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "fee analytics are finance-only", method: "GET",
+			path: "/api/fees-analytics/overview", body: ``,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "bulk invoice generation is finance-only", method: "POST",
+			path: "/api/fees/invoices/bulk-generate",
+			body: `{"classId":"JHS2A","term":"Term 2 · 2026/2027","issueDate":"2027-01-11",` +
+				`"dueDate":"2027-02-10","feeTypeIds":["FEE-EXAM"]}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "bulk invoice void is finance-only", method: "POST",
+			path:    "/api/fees/invoices/bulk-void",
+			body:    `{"invoiceIds":[],"reason":"test"}`,
+			allowed: []string{"superAdmin", "schoolAdmin", "headteacher", "accountant"},
+			denied:  []string{"teacher", "staff", "parent", "student", "contentEditor"},
+		},
+		{
+			name: "accountant can read the ledger", method: "GET",
+			path: "/api/invoices", body: ``,
+			allowed: []string{"accountant"},
+			denied:  nil,
+		},
+		{
+			name: "accountant cannot read the pupil roster", method: "GET",
+			path: "/api/students", body: ``,
+			allowed: nil,
+			denied:  []string{"accountant"},
+		},
+		{
+			name: "accountant cannot read assessments", method: "GET",
+			path: "/api/assessments", body: ``,
+			allowed: nil,
+			denied:  []string{"accountant"},
 		},
 	}
 

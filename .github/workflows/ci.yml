@@ -89,13 +89,19 @@ jobs:
           path: coverage/lcov.info
           if-no-files-found: warn
 
-  # CD: build the production web bundle on main once both check jobs pass, and
-  # keep it as a downloadable artifact ready to deploy (see docs/DEPLOYMENT.md).
+  # CD: build the production web bundle on main once both check jobs pass,
+  # keep it as a downloadable artifact, and deploy it to Firebase Hosting
+  # (project solvedu-36af6 → https://solvedu-36af6.web.app).
   build-web:
-    name: Build web bundle (main)
+    name: Build & deploy web bundle (main)
     needs: [backend, client]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      # Add this repository secret to enable the deploy: a service-account JSON
+      # with the Firebase Hosting Admin role. Until it exists the bundle is
+      # still built and uploaded, and the deploy step is skipped.
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SOLVEDU_36AF6 }}
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -110,3 +116,10 @@ jobs:
           name: solvanta-web
           path: build/web
           if-no-files-found: error
+      - name: Deploy to Firebase Hosting
+        if: env.FIREBASE_SERVICE_ACCOUNT != ''
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          firebaseServiceAccount: ${{ env.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: solvedu-36af6
+          channelId: live

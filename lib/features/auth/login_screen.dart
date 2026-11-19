@@ -5,6 +5,7 @@ import '../../core/api/api_client.dart';
 import '../../core/responsive.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/ui_kit.dart';
+import '../legal/legal_screen.dart';
 import 'auth_repository.dart';
 import 'forgot_password_screen.dart';
 
@@ -24,6 +25,7 @@ const _demoAccounts = <(String, String, String)>[
   ('Parent', 'ama.owusu@school.gh', 'parent123'),
   ('Student', 'kojo.owusu@school.gh', 'student123'),
   ('Staff', 'staff@school.gh', 'staff123'),
+  ('Bursar', 'bursar@school.gh', 'bursar123'),
 ];
 
 class _LoginScreenState extends State<LoginScreen> {
@@ -293,10 +295,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         delay: const Duration(milliseconds: 300),
                         child: Column(
                           children: [
-                            // Against a live backend accounts are created by
-                            // the school (the API has no public sign-up), so
-                            // a device-only account would never sync.
-                            if (ApiClient.isConfigured) ...[
+                            // "Forgot password?" only reaches the server reset
+                            // flow when a backend is configured.
+                            if (ApiClient.isConfigured)
                               TextButton(
                                 onPressed: () => Navigator.of(context).push(
                                     MaterialPageRoute(
@@ -305,20 +306,28 @@ class _LoginScreenState extends State<LoginScreen> {
                                 child: const Text('Forgot password?',
                                     style: TextStyle(color: Colors.white)),
                               ),
-                              Text(
-                                'Need an account? Ask your school administrator.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                    color: Colors.white.withValues(alpha: .8)),
-                              ),
-                            ]
-                            else
-                              TextButton(
-                                onPressed: () =>
-                                    Navigator.of(context).pushNamed('/register'),
-                                child: const Text('Create an account',
-                                    style: TextStyle(color: Colors.white)),
-                              ),
+                            // Public sign-up is always available: offline it
+                            // makes a demo account; against a live backend it
+                            // creates an independent teacher workspace (the one
+                            // server-supported self-registration).
+                            TextButton(
+                              onPressed: () =>
+                                  Navigator.of(context).pushNamed('/register'),
+                              child: const Text('Create an account',
+                                  style: TextStyle(color: Colors.white)),
+                            ),
+                            // A teacher an owner added signs in here with the
+                            // temporary password they were given. The notice
+                            // they are accepting covers the children's data in
+                            // the workspace, so it is readable before sign-in.
+                            TextButton(
+                              onPressed: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                      builder: (_) => const LegalScreen(
+                                          doc: LegalDoc.privacy))),
+                              child: const Text('Privacy & data protection',
+                                  style: TextStyle(color: Colors.white70)),
+                            ),
                             const SizedBox(height: 12),
                             Text('Try a demo account',
                                 style: TextStyle(

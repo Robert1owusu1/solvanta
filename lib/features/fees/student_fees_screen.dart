@@ -59,7 +59,7 @@ class _StudentFeesScreenState extends State<StudentFeesScreen> {
   /// only themselves.
   bool get _allowed {
     final user = widget.user;
-    if (user.isSchoolStaff) return true;
+    if (user.isFinanceStaff) return true;
     if (user.role.isParent) {
       return user.studentIds.contains(widget.student.id) ||
           widget.student.parentUserId == user.id;
@@ -90,7 +90,7 @@ class _StudentFeesScreenState extends State<StudentFeesScreen> {
       MaterialPageRoute<void>(
         builder: (_) => InvoiceDetailScreen(
           invoiceId: invoice.id,
-          canRecord: widget.user.isSchoolStaff,
+          canRecord: widget.user.isFinanceStaff,
           recordedBy: widget.user.name,
         ),
       ),

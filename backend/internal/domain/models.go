@@ -27,6 +27,13 @@ const (
 	RoleStudent      = "student"
 	RoleStaff        = "staff"
 	RoleEduAuthority = "educationAuthority"
+	// RoleContentEditor writes curriculum content (question bank, resources)
+	// and nothing else: no student, attendance, assessment, fee or audit data.
+	RoleContentEditor = "contentEditor"
+	// RoleAccountant is the finance-only seat (parity Phase 2): fees, canteen
+	// and inventory. It is deliberately not "school staff" for academic data,
+	// and sees no assessment, attendance or audit surface.
+	RoleAccountant = "accountant"
 )
 
 // AssessmentType mirrors AssessmentType.name values.
@@ -147,11 +154,48 @@ type User struct {
 	// confirm a code. Both are server-only — never serialised to any client.
 	MFASecret  string `json:"-"`
 	MFAEnabled bool   `json:"-"`
+
+	// Account banning (leaders only). BanExpires is yyyy-mm-dd; empty means
+	// permanent. A ban is enforced at sign-in and on every authenticated
+	// request, so revoking a session is not delayed to token expiry.
+	Banned     bool   `json:"banned,omitempty"`
+	BanReason  string `json:"banReason,omitempty"`
+	BanExpires string `json:"banExpires,omitempty"`
+	BannedAt   string `json:"bannedAt,omitempty"`
+}
+
+// BanActive reports whether the account is banned on the given yyyy-mm-dd
+// date. An expired ban no longer applies (the record is kept for the audit
+// trail until a leader lifts it explicitly or a new ban overwrites it).
+func (u User) BanActive(on string) bool {
+	if !u.Banned {
+		return false
+	}
+	return u.BanExpires == "" || on <= u.BanExpires
 }
 
 func (u User) IsSchoolStaff() bool {
 	switch u.Role {
 	case RoleSuperAdmin, RoleSchoolAdmin, RoleHeadteacher, RoleTeacher, RoleStaff:
+		return true
+	}
+	return false
+}
+
+// IsFinanceStaff reports whether the account may read the money ledger. It is
+// deliberately broader than IsSchoolStaff (the accountant is not academic
+// staff) and narrower than every signed-in user: parents and pupils only reach
+// their own invoices through the per-student scope.
+func (u User) IsFinanceStaff() bool {
+	return u.IsSchoolStaff() || u.Role == RoleAccountant
+}
+
+// IsFinanceManager reports whether the account may configure fees and read
+// analytics. Unlike recording a payment, these are school-wide decisions, so
+// teachers and support staff are excluded.
+func (u User) IsFinanceManager() bool {
+	switch u.Role {
+	case RoleSuperAdmin, RoleSchoolAdmin, RoleHeadteacher, RoleAccountant:
 		return true
 	}
 	return false
@@ -172,17 +216,20 @@ type Person struct {
 
 // Student mirrors the client Student model (doc §10).
 type Student struct {
-	ID                string   `json:"id"`
-	FirstName         string   `json:"firstName"`
-	LastName          string   `json:"lastName"`
-	Gender            string   `json:"gender"`
-	DateOfBirth       string   `json:"dateOfBirth"`
-	AdmissionDate     string   `json:"admissionDate"`
-	AdmissionNo       string   `json:"admissionNo"`
-	ClassID           string   `json:"classId"`
-	SchoolID          string   `json:"schoolId"`
-	Status            string   `json:"status"`
-	ParentUserID      string   `json:"parentUserId,omitempty"`
+	ID            string `json:"id"`
+	FirstName     string `json:"firstName"`
+	LastName      string `json:"lastName"`
+	Gender        string `json:"gender"`
+	DateOfBirth   string `json:"dateOfBirth"`
+	AdmissionDate string `json:"admissionDate"`
+	AdmissionNo   string `json:"admissionNo"`
+	ClassID       string `json:"classId"`
+	SchoolID      string `json:"schoolId"`
+	Status        string `json:"status"`
+	ParentUserID  string `json:"parentUserId,omitempty"`
+	// PhotoURL is the pupil's passport photo for the ID card and report card:
+	// a data URI (data:image/jpeg;base64,...) or an http(s) URL. Empty = none.
+	PhotoURL          string   `json:"photoUrl,omitempty"`
 	Guardians         []Person `json:"guardians"`
 	EmergencyContacts []Person `json:"emergencyContacts"`
 	AuthorizedPickup  []Person `json:"authorizedPickup"`
@@ -643,9 +690,13 @@ type Payment struct {
 }
 
 // FeeLineItem mirrors the client FeeLineItem: one charge on an invoice.
+// FeeTypeID ties the line to the catalogue (FeeType) so bulk generation is
+// idempotent per student+term+type and analytics can group by fee type. It is
+// empty on hand-raised lines and old rows; Name then carries the grouping key.
 type FeeLineItem struct {
-	Name   string `json:"name"`
-	Amount int    `json:"amount"` // GHS
+	FeeTypeID string `json:"feeTypeId,omitempty"`
+	Name      string `json:"name"`
+	Amount    int    `json:"amount"` // GHS
 }
 
 // Invoice status keys, mirroring the client's InvoiceStatus enum.
@@ -672,6 +723,12 @@ type Invoice struct {
 	Term       string        `json:"term"`
 	AmountPaid int           `json:"amountPaid"` // derived: SUM of payments
 	Status     string        `json:"status"`     // derived: see ResolveStatus
+	// Voiding keeps the bill and its history rather than deleting money
+	// records. A voided invoice is excluded from balances and analytics; it is
+	// only offered to finance readers, never to a family.
+	Voided     bool   `json:"voided,omitempty"`
+	VoidedAt   string `json:"voidedAt,omitempty"`
+	VoidReason string `json:"voidReason,omitempty"`
 }
 
 // Total is the sum of the line items (GHS), mirroring Invoice.total.
@@ -785,6 +842,12 @@ const (
 	// held (what was agreed) or cancelled. Staff write; families read their
 	// own child's.
 	RecordParentMeetings = "parent_meetings"
+	// RecordCoverAssignments holds one cover decision: on a given date, a named
+	// absent teacher's timetabled lesson is assigned to a substitute (or left
+	// open). School-scoped reads — cover is operational, not pupil data, and the
+	// substitute, the class and leadership all need to see it — and only school
+	// leaders write it.
+	RecordCoverAssignments = "cover_assignments"
 )
 
 // Record is one entry of a collection the server stores on the client's

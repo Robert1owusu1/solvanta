@@ -9,6 +9,7 @@ import '../../core/models/student.dart';
 import '../../core/models/subjects.dart';
 import '../../core/models/submission.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/ui/ui_kit.dart';
 import '../assessment/assessment_repository.dart';
 import '../attendance/attendance_repository.dart';
 import '../audit/audit_repository.dart';
@@ -17,6 +18,7 @@ import '../interventions/interventions_repository.dart';
 import '../prep/mock_take_screen.dart';
 import '../safety/safety_repository.dart';
 import 'student_editor_screen.dart';
+import 'student_health_editor_screen.dart';
 import 'students_repository.dart';
 
 typedef _Summary = ({int total, int present, int late, int absent, int excused});
@@ -416,6 +418,22 @@ class _StudentProfileScreenState extends State<StudentProfileScreen> {
               },
             ),
             ActionChip(
+              avatar: const Icon(Icons.medical_services_outlined, size: 16),
+              label: Text(s.health != null && !s.health!.isEmpty
+                  ? 'Edit health'
+                  : 'Add health'),
+              onPressed: () async {
+                final saved = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(
+                    builder: (_) => StudentHealthEditorScreen(student: s),
+                  ),
+                );
+                if (saved == true && mounted) {
+                  setState(() => _data = _load());
+                }
+              },
+            ),
+            ActionChip(
               avatar: const Icon(Icons.swap_horiz, size: 16),
               label: const Text('Transfer'),
               onPressed: () => _transferStudent(s),
@@ -530,12 +548,10 @@ class _StudentProfileScreenState extends State<StudentProfileScreen> {
         padding: const EdgeInsets.all(20),
         child: Column(
           children: [
-            CircleAvatar(
-              radius: 32,
-              backgroundColor: AppTheme.brand.withValues(alpha: .14),
-              child: Text(s.initials,
-                  style: TextStyle(
-                      fontSize: 22, fontWeight: .w800, color: AppColors.brand)),
+            SvPhotoAvatar(
+              photoUrl: s.photoUrl,
+              fallbackText: s.initials,
+              size: 72,
             ),
             const SizedBox(height: 10),
             Text(s.fullName,
@@ -594,8 +610,8 @@ class _StudentProfileScreenState extends State<StudentProfileScreen> {
             : phone == 'Check'
                 ? (name == 'Verified'
                     ? AppColors.success
-                    : AppTheme.brand)
-                : AppTheme.brand,
+                    : AppColors.brand)
+                : AppColors.brand,
       ),
       title: Text(name),
       subtitle: Text(detail.isEmpty ? phone : '$phone · $detail'),

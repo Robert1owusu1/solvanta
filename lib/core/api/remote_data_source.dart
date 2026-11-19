@@ -1,10 +1,11 @@
-import '../../core/models/app_notification.dart';
-import '../../core/models/announcement.dart';
-import '../../core/models/assessment.dart';
-import '../../core/models/assignment.dart';
-import '../../core/models/attendance.dart';
-import '../../core/models/audit.dart';
-import '../../core/models/class_room.dart';
+import '../models/app_notification.dart';
+import '../models/announcement.dart';
+import '../models/assessment.dart';
+import '../models/assignment.dart';
+import '../models/attendance.dart';
+import '../models/audit.dart';
+import '../models/billing.dart';
+import '../models/class_room.dart';
 import '../../core/models/gate_event.dart';
 import '../../core/models/grading.dart';
 import '../../core/models/intervention.dart';
@@ -271,6 +272,21 @@ class RemoteDataSource {
   Future<School> school() async =>
       School.fromJson(await client.get('/api/school') as JsonMap);
 
+  /// The signed-in workspace's plan, subscription, usage and available plans.
+  Future<MyBilling> myBilling() async =>
+      MyBilling.fromJson(await client.get('/api/billing/me') as JsonMap);
+
+  /// Lets the owner of an independent workspace choose a plan. The server
+  /// records the change (and, once live, charges through its payment seam).
+  Future<MyBilling> subscribePlan({
+    required String planId,
+    String billingCycle = 'month',
+  }) async =>
+      MyBilling.fromJson(await client.post('/api/billing/subscribe', {
+        'planId': planId,
+        'billingCycle': billingCycle,
+      }) as JsonMap);
+
   Future<GradingConfig> grading() async => GradingConfig.fromJson(
       await client.get('/api/school/grading') as JsonMap);
 
@@ -292,6 +308,62 @@ class RemoteDataSource {
   Future<List<User>> users() async => ((await client.get('/api/users')) as List)
       .map((e) => User.fromJson(e as JsonMap))
       .toList();
+
+  // --- Independent workspace team ------------------------------------------
+
+  /// The owner and every teaching account in an independent workspace.
+  Future<List<User>> team() async => ((await client.get('/api/team')) as List)
+      .map((e) => User.fromJson(e as JsonMap))
+      .toList();
+
+  Future<User> createTeamTeacher({
+    required String name,
+    required String email,
+    required String phone,
+    required String password,
+    String classId = '',
+  }) async =>
+      User.fromJson(await client.post('/api/team', {
+        'name': name,
+        'email': email,
+        'phone': phone,
+        'password': password,
+        'classId': classId,
+      }) as JsonMap);
+
+  Future<User> updateTeamTeacher(
+    String id, {
+    String? name,
+    String? phone,
+    String? classId,
+  }) async =>
+      User.fromJson(await client.patch('/api/team/$id', {
+        'name': ?name,
+        'phone': ?phone,
+        'classId': ?classId,
+      }) as JsonMap);
+
+  Future<void> resetTeamTeacherPassword(String id, String password) =>
+      client.post('/api/team/$id/reset-password', {'new': password});
+
+  Future<User> banTeamTeacher(
+    String id, {
+    required String reason,
+    String expires = '',
+  }) async =>
+      User.fromJson(await client.post('/api/team/$id/ban', {
+        'reason': reason,
+        'expires': expires,
+      }) as JsonMap);
+
+  Future<User> unbanTeamTeacher(String id) async =>
+      User.fromJson(await client.post('/api/team/$id/unban', {}) as JsonMap);
+
+  Future<User> appointCoAdmin(String id) async =>
+      User.fromJson(await client.post('/api/team/$id/co-admin', {}) as JsonMap);
+
+  Future<User> removeCoAdmin(String id) async =>
+      User.fromJson(await client.delete('/api/team/$id/co-admin') as JsonMap);
 
   Future<List<Student>> students() async =>
       ((await client.get('/api/students')) as List)

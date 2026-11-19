@@ -6,12 +6,15 @@ codebase in this repository and talk to the same API and database, so a fix to
 the backend reaches both.
 
 ```
- Browser ──► web app (static files: build/web) ──┐
-                                                 ├──► Go API (backend/) ──► PostgreSQL
- Android ──► app (APK / Play Store) ─────────────┘
+ Browser ──► web app (build/web, Firebase Hosting) ─┐
+                                                    ├──► Go API (backend/) ──► PostgreSQL
+ Android ──► app (APK / Play Store / App Distribution)┘
 ```
 
-No host has been chosen yet. Everything below works with any provider.
+The web app is published to **Firebase Hosting**, project `solvedu-36af6`
+(`firebase.json` / `.firebaserc`). Firebase serves static files only: the Go
+API and PostgreSQL are not Firebase services and run elsewhere — currently
+Render for the API. Everything below also works with any other provider.
 
 ## 1. Database: PostgreSQL
 
@@ -70,22 +73,56 @@ active, e.g. `listening on :8080 (env=production)`. Check it on every deploy.
 Health check: `GET /health` returns `{"status":"ok"}` while the process is up,
 with storage errors reported alongside rather than as "down".
 
-## 3. Web app
+## 3. Web app (Firebase Hosting)
+
+The site is the static output of `build/web`; Firebase serves it from project
+`solvedu-36af6` (`firebase.json`, `.firebaserc`).
 
 ```sh
-scripts/build-web.sh https://api.yourschool.com
+scripts/build-web.sh https://solvedu.onrender.com
+firebase login                       # once per machine
+firebase use solvedu-36af6
+firebase deploy --only hosting
 ```
 
-Upload the contents of `build/web/` to any static host.
+Published at:
 
+- <https://solvedu-36af6.web.app>
+- <https://solvedu-36af6.firebaseapp.com>
+
+- `firebase.json` serves `build/web`, rewrites every path to `index.html`, and
+  sends `no-cache` for `index.html`, `config.json` and the Flutter service
+  worker, so a new release is picked up without a stale shell.
 - The API address lives in `build/web/config.json` (`{"api": "…"}`), which the
   app reads at startup. Change the address by editing that file — no rebuild.
   `{"api": ":8080"}` means the API on the same host as the page, on port 8080.
 - Without `config.json` the app runs as an offline demo in each visitor's
   browser, which is why the script refuses to build without an address.
-- The app uses `#/` links, so the host needs no rewrite rules. For a sub-path
-  (`yourschool.com/portal/`) run with `BASE_HREF=/portal/`.
+- The app uses `#/` links, so Hash routing works without the rewrite. For a
+  sub-path run with `BASE_HREF=/portal/`.
 - Serve it over HTTPS. Browsers block an HTTPS page from calling an HTTP API.
+- A preview deploy (no effect on the live site): `firebase hosting:channel:deploy staging`.
+
+### Publishing from CI
+
+`ci.yml`'s `build-web` job runs on `main` after both check jobs pass, uploads
+the bundle as an artifact, and deploys it to the live channel when the
+repository secret **`FIREBASE_SERVICE_ACCOUNT_SOLVEDU_36AF6`** exists. Without
+the secret the job still builds and uploads the bundle and skips only the
+deploy, so forks stay green. To provision it:
+
+```sh
+gcloud iam service-accounts create firebase-hosting \
+  --display-name "GitHub Firebase Hosting"
+gcloud projects add-iam-policy-binding solvedu-36af6 \
+  --member="serviceAccount:firebase-hosting@solvedu-36af6.iam.gserviceaccount.com" \
+  --role="roles/firebasehosting.admin"
+gcloud iam service-accounts keys create key.json \
+  --iam-account=firebase-hosting@solvedu-36af6.iam.gserviceaccount.com
+# paste key.json as the secret value, then delete the file
+```
+
+The Android app is **not** published by Hosting — see §4.
 
 ### Same site or separate?
 
@@ -100,13 +137,28 @@ Upload the contents of `build/web/` to any static host.
 Build against the same API:
 
 ```sh
-flutter build apk --release --dart-define=SOLVANTA_API=https://api.yourschool.com
+flutter build apk --release --dart-define=SOLVANTA_API=https://solvedu.onrender.com
 ```
 
+Firebase Hosting cannot serve an installable app. For testers, publish the APK
+with **Firebase App Distribution** (project `solvedu-36af6`, Android app
+`com.solvanta.app`):
+
+```sh
+firebase appdistribution:distribute \
+  build/app/outputs/flutter-apk/app-release.apk \
+  --app 1:798998154164:android:46f652a5f3dde466bdc0e1 \
+  --groups testers --release-notes "What changed"
+```
+
+`android/app/google-services.json` and the Google-services Gradle plugin give
+the app Analytics and, when `FCM_SERVER_KEY` is set on the API, push — they do
+not publish or host it.
+
 Release builds are currently signed with the **debug key**
-(`android/app/build.gradle.kts`). That is fine for testing, but the Play Store
-needs a private upload key set up first. Never commit that key: `.gitignore`
-already excludes `*.key` and `*.pem`.
+(`android/app/build.gradle.kts`). That is fine for App Distribution testing, but
+the Play Store needs a private upload key set up first. Never commit that key:
+`.gitignore` already excludes `*.key` and `*.pem`.
 
 The app works offline and syncs when it reaches the API. The web app does the
 same, but browser storage is small (about 5 MB), so photos queued for upload

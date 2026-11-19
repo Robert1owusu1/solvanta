@@ -20,6 +20,10 @@ func (s *Server) attendanceForClassDate(c *gin.Context) {
 		fail(c, http.StatusForbidden, "You may only view your own class attendance")
 		return
 	}
+	if !s.teacherCoversClass(c, u, classID) {
+		fail(c, http.StatusForbidden, "You may only view attendance for your classes")
+		return
+	}
 	date := c.Param("date")
 	days := s.db(c).AttendanceForClassDate(classID, date)
 	name := u.Name
@@ -31,6 +35,12 @@ func (s *Server) attendanceForClassDate(c *gin.Context) {
 func (s *Server) saveAttendanceDay(c *gin.Context) {
 	classID := c.Param("classId")
 	date := c.Param("date")
+	// A teacher marks the classes they are allocated to (main class plus
+	// staff allocations); leaders mark any. This is the same rule marks use.
+	if !s.teacherCoversClass(c, currentUser(c), classID) {
+		fail(c, http.StatusForbidden, "You may only mark attendance for your classes")
+		return
+	}
 
 	var wrapper struct {
 		Records []domain.AttendanceRecord `json:"records"`

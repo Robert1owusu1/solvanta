@@ -23,9 +23,11 @@ import (
 	"solvanta/backend/internal/email"
 	"solvanta/backend/internal/metrics"
 	"solvanta/backend/internal/ocr"
+	"solvanta/backend/internal/payments"
 	"solvanta/backend/internal/push"
 	"solvanta/backend/internal/sms"
 	"solvanta/backend/internal/store"
+	"solvanta/backend/internal/webpush"
 )
 
 // tokenTTL is how long a bearer token stays valid.
@@ -49,6 +51,10 @@ type Server struct {
 	// push delivers remote notifications to registered devices.
 	push push.Sender
 
+	// webPush delivers VAPID notifications to browser endpoints. Nil when no
+	// VAPID key is configured: the in-app feed still works.
+	webPush *webpush.Client
+
 	// ocrs routes a page to Mathpix, Cloud Vision, or the mock. It is built
 	// once at startup from the environment: absent credentials are the normal
 	// state today and must leave the server answering, not failing to boot.
@@ -57,6 +63,10 @@ type Server struct {
 	// platform holds the platform-wide billing data (mode switch, plans,
 	// subscriptions, usage) that lives in `public`, shared by every tenant.
 	platform store.Platform
+
+	// payments collects plan upgrades. The mock provider is the default until
+	// a real mobile-money gateway is wired in; the seam is already here.
+	payments payments.Provider
 
 	// metrics collects request counts/latency for the /metrics endpoint.
 	metrics *metrics.Registry
@@ -102,15 +112,25 @@ func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
 	if pusher == nil {
 		pusher = push.FromEnv()
 	}
+	platform := cfg.Platform
+	if platform == nil {
+		platform = store.NewMemoryPlatform(time.Now().Format("2006-01-02 15:04"))
+	}
+	payer := cfg.Payments
+	if payer == nil {
+		payer = payments.NewMock()
+	}
 	srv := &Server{
 		tenants:  t,
 		sms:      sender,
 		email:    mailer,
 		push:     pusher,
+		webPush:  webpush.FromEnv(),
 		cfg:      cfg,
 		secret:   []byte(cfg.Secret),
 		ocrs:     ocr.NewRouter(ocr.FromEnv()),
-		platform: store.NewMemoryPlatform(time.Now().Format("2006-01-02 15:04")),
+		platform: platform,
+		payments: payer,
 		metrics:  metrics.New(),
 		revoked:  map[string]time.Time{},
 	}
@@ -303,6 +323,12 @@ func (s *Server) requireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		// A ban takes effect on the next request, not at token expiry.
+		if u.BanActive(today()) {
+			fail(c, http.StatusForbidden, "This account has been suspended. Contact your school administrator.")
+			c.Abort()
+			return
+		}
 		// A suspended school's staff and families are signed out everywhere
 		// at once; the platform's super admin can still reach it.
 		if !u.IsSuperAdmin() && s.tenants.Suspended(tc.Sch) {
@@ -398,6 +424,68 @@ func (s *Server) afterSuccess(fn func(*gin.Context)) gin.HandlerFunc {
 		if c.Writer.Status() < 300 {
 			fn(c)
 		}
+	}
+}
+
+// contentEditorScope keeps the curriculum-only role out of pupil, money,
+// marking and audit surfaces. Some of those routes are open to every signed-in
+// user (the roster, assessments and attendance are read-scoped inside their
+// handlers), so the role is refused here rather than relying on an empty
+// result. Question-bank, resources and school-configuration routes stay open.
+func (s *Server) contentEditorScope() gin.HandlerFunc {
+	denied := []string{
+		"/api/students", "/api/attendance", "/api/gate", "/api/assessments",
+		"/api/invoices", "/api/payments", "/api/fees", "/api/fees-analytics",
+		"/api/canteen", "/api/canteen-analytics",
+		"/api/inventory", "/api/inventory-analytics", "/api/retail",
+		"/api/omr", "/api/compliance",
+		"/api/audit", "/api/interventions", "/api/reports", "/api/sync",
+	}
+	return func(c *gin.Context) {
+		if currentUser(c).Role != domain.RoleContentEditor {
+			c.Next()
+			return
+		}
+		path := c.Request.URL.Path
+		for _, prefix := range denied {
+			if path == prefix || strings.HasPrefix(path, prefix+"/") {
+				fail(c, http.StatusForbidden, "This account may only manage curriculum content")
+				c.Abort()
+				return
+			}
+		}
+		c.Next()
+	}
+}
+
+// accountantScope keeps the finance-only seat inside the money surfaces. The
+// role is the inverse of contentEditorScope: an allow-list, because "finance
+// only" is easier to guarantee by naming what is permitted than by trying to
+// enumerate every academic route that will ever exist. Reads and writes inside
+// the allowed prefixes are still gated by their own requireRole, so the
+// accountant cannot configure the school or edit a pupil.
+func (s *Server) accountantScope() gin.HandlerFunc {
+	allowed := []string{
+		"/api/fees", "/api/fees-analytics", "/api/invoices", "/api/payments",
+		"/api/canteen", "/api/canteen-analytics",
+		"/api/inventory", "/api/inventory-analytics", "/api/retail",
+		"/api/subjects", "/api/school", "/api/notifications",
+		"/api/push/register", "/api/billing/me", "/api/me", "/api/me/export",
+	}
+	return func(c *gin.Context) {
+		if currentUser(c).Role != domain.RoleAccountant {
+			c.Next()
+			return
+		}
+		path := c.Request.URL.Path
+		for _, prefix := range allowed {
+			if path == prefix || strings.HasPrefix(path, prefix+"/") {
+				c.Next()
+				return
+			}
+		}
+		fail(c, http.StatusForbidden, "This account may only manage school finances")
+		c.Abort()
 	}
 }
 
@@ -552,6 +640,18 @@ func (s *Server) Router() *gin.Engine {
 		sendJSON(c, body)
 	})
 
+	// Public API reference: GET /openapi.json (the spec) and GET /docs (a Redoc
+	// viewer over it).
+	s.registerDocs(r)
+
+	// Public transcript verification (parity Phase 3): a third party checks a
+	// transcript number without an account. The id is an unguessable token;
+	// the endpoint is rate-limited per client address.
+	public := r.Group("/api/public", limitRequestBody())
+	public.GET("/transcripts/verify/:id", s.publicVerifyRateLimit(), s.publicVerifyTranscript)
+	// Signed, expiring, read-only assessment draft preview (parity Phase 5).
+	public.GET("/assessments/drafts/preview", s.publicVerifyRateLimit(), s.previewDraft)
+
 	auth := r.Group("/auth", limitRequestBody())
 	{
 		auth.POST("/login", s.loginRateLimit(), s.login)
@@ -572,7 +672,8 @@ func (s *Server) Router() *gin.Engine {
 	}
 
 	api := r.Group("/api", limitRequestBody())
-	api.Use(s.requireAuth(), s.apiRateLimit(), s.blockArchivedWrites())
+	api.Use(s.requireAuth(), s.apiRateLimit(), s.blockArchivedWrites(),
+		s.contentEditorScope(), s.accountantScope())
 
 	api.GET("/subjects", func(c *gin.Context) { sendJSON(c, domain.Subjects) })
 
@@ -596,6 +697,11 @@ func (s *Server) Router() *gin.Engine {
 		platform.GET("/billing", s.getBilling)
 		platform.PUT("/billing", s.putBilling)
 		platform.GET("/usage", s.platformUsage)
+		// SMS credit ledger and activity (parity Phase 5): every text the
+		// provider sends is metered here, exactly once.
+		platform.GET("/sms/credits", s.getSMSCredits)
+		platform.PUT("/sms/credits", s.putSMSCredits)
+		platform.GET("/sms/activity", s.getSMSActivity)
 	}
 	plans := api.Group("/plans", requireRole(domain.RoleSuperAdmin))
 	{
@@ -609,6 +715,8 @@ func (s *Server) Router() *gin.Engine {
 	api.POST("/subscriptions", requireRole(domain.RoleSuperAdmin), s.assignPlan)
 	// Any signed-in user can read their own billing status (Account badge/banner).
 	api.GET("/billing/me", s.myBilling)
+	// The owner of an independent workspace can choose their own plan.
+	api.POST("/billing/subscribe", s.subscribePlan)
 
 	// Data-subject rights: export a copy of your own data, or erase your account.
 	api.GET("/me/export", s.meExport)
@@ -616,6 +724,16 @@ func (s *Server) Router() *gin.Engine {
 
 	// Register this device for remote push notifications.
 	api.POST("/push/register", s.registerPushToken)
+
+	// Notification preferences and VAPID web push (parity Phase 5). These are
+	// per-account settings, so they are open to every signed-in role — the
+	// content-editor and accountant scopes already refuse unrelated routes.
+	api.GET("/notifications/preferences", s.getNotificationPreferences)
+	api.PUT("/notifications/preferences", s.putNotificationPreferences)
+	api.GET("/notifications/push/vapid-key", s.webPushVapidKey)
+	api.GET("/notifications/push/status", s.webPushStatus)
+	api.POST("/notifications/push/subscribe", s.subscribeWebPush)
+	api.POST("/notifications/push/unsubscribe", s.unsubscribeWebPush)
 
 	// Outbound webhooks (school leaders): wire SOLVANTA into other systems.
 	webhooks := api.Group("/webhooks", s.schoolScope(),
@@ -646,8 +764,49 @@ func (s *Server) Router() *gin.Engine {
 		school.GET("/term", func(c *gin.Context) { sendJSON(c, s.db(c).Term()) })
 		school.PUT("/term", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.updateTerm)
 		school.GET("/classes", func(c *gin.Context) { sendJSON(c, s.db(c).Classes()) })
-		school.PUT("/classes/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.saveClass)
-		school.DELETE("/classes/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.deleteClass)
+		school.PUT("/classes/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+			s.requirePlanFeature(domain.FeatClassesManage), s.saveClass)
+		school.DELETE("/classes/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+			s.requirePlanFeature(domain.FeatClassesManage), s.deleteClass)
+	}
+
+	// Structure & people (parity Phase 1). Reads are open to every signed-in
+	// user; configuration writes are leadership-only and gated by
+	// structure.manage (an independent workspace buys it separately from the
+	// school-only staff module).
+	structurePlan := s.requirePlanFeature(domain.FeatStructureManage)
+	years := api.Group("/academic/years", s.schoolScope())
+	{
+		years.GET("", s.listAcademicYears)
+		years.POST("", requireRole(structureWriters...), structurePlan, s.createAcademicYear)
+		years.PUT("/:id", requireRole(structureWriters...), structurePlan, s.updateAcademicYear)
+		years.DELETE("/:id", requireRole(structureWriters...), structurePlan, s.deleteAcademicYear)
+		years.POST("/:id/activate", requireRole(structureWriters...), structurePlan, s.activateAcademicYear)
+		years.GET("/:id/current", s.academicYearCurrent)
+		years.POST("/:id/rollover", requireRole(structureWriters...), structurePlan, s.rolloverAcademicYear)
+		years.GET("/:id/terms", s.academicYearTerms)
+	}
+
+	structure := api.Group("/structure", s.schoolScope())
+	{
+		structure.GET("/classes-subjects", s.listClassSubjects)
+		structure.GET("/classes/:id/subjects/:subjectId", s.getClassSubject)
+		structure.PUT("/classes/:id/subjects/:subjectId", requireRole(structureWriters...), structurePlan, s.putClassSubject)
+		structure.DELETE("/classes/:id/subjects/:subjectId", requireRole(structureWriters...), structurePlan, s.deleteClassSubject)
+		structure.GET("/departments", s.listDepartments)
+		structure.POST("/departments", requireRole(structureWriters...), structurePlan, s.saveDepartment)
+		structure.PUT("/departments/:id", requireRole(structureWriters...), structurePlan, s.saveDepartment)
+		structure.DELETE("/departments/:id", requireRole(structureWriters...), structurePlan, s.deleteDepartment)
+	}
+
+	staff := api.Group("/staff", s.schoolScope())
+	{
+		staff.GET("/assignments", s.listStaffAssignments)
+		staff.POST("/assignments", requireRole(structureWriters...), structurePlan, s.createStaffAssignment)
+		staff.POST("/assignments/bulk", requireRole(structureWriters...), structurePlan, s.bulkStaffAssignments)
+		staff.POST("/assignments/bulk-delete", requireRole(structureWriters...), structurePlan, s.bulkDeleteStaffAssignments)
+		staff.PUT("/assignments/:id", requireRole(structureWriters...), structurePlan, s.updateStaffAssignment)
+		staff.DELETE("/assignments/:id", requireRole(structureWriters...), structurePlan, s.deleteStaffAssignment)
 	}
 
 	users := api.Group("/users", s.schoolScope())
@@ -661,10 +820,44 @@ func (s *Server) Router() *gin.Engine {
 		users.PATCH("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin), s.updateUser)
 	}
 
+	// Account lifecycle keeps the singular /user paths the contract names:
+	// a suspended-account register, ban/unban, and bulk provisioning (gated
+	// exactly like single-account creation, not the headteacher).
+	user := api.Group("/user", s.schoolScope())
+	{
+		user.GET("/banned", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.listBannedUsers)
+		user.POST("/register/bulk", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin),
+			s.requireFeature(domain.FeatStaffManage), s.bulkCreateUsers)
+		user.POST("/:id/ban", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.banUser)
+		user.POST("/:id/unban", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.unbanUser)
+	}
+
+	// An independent workspace's teaching team: the owner (plus the one
+	// co-admin they appoint) adds and manages teachers here. Reads stay open
+	// to the leaders even when a plan omits the feature; only writes are gated.
+	// Normal schools keep using /users behind staff.manage.
+	team := api.Group("/team", s.schoolScope(), s.requireIndependent(),
+		requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin))
+	{
+		team.GET("", s.listTeam)
+		team.POST("", s.requirePlanFeature(domain.FeatTeamManage),
+			s.requirePlanLimit(domain.LimitMaxTeachers, s.seatCount), s.createTeamTeacher)
+		team.PATCH("/:id", s.requirePlanFeature(domain.FeatTeamManage), s.updateTeamTeacher)
+		team.POST("/:id/reset-password", s.requirePlanFeature(domain.FeatTeamManage), s.resetTeamTeacherPassword)
+		team.POST("/:id/ban", s.requirePlanFeature(domain.FeatTeamManage), s.banTeamTeacher)
+		team.POST("/:id/unban", s.requirePlanFeature(domain.FeatTeamManage), s.unbanTeamTeacher)
+		team.POST("/:id/co-admin", s.requirePlanFeature(domain.FeatTeamManage), s.appointCoAdmin)
+		team.DELETE("/:id/co-admin", s.requirePlanFeature(domain.FeatTeamManage), s.removeCoAdmin)
+	}
+
 	students := api.Group("/students", s.schoolScope())
 	{
 		students.GET("", s.listStudents)
+		// The guardian registry is a static path under /students, so it is
+		// registered before the :id wildcard.
+		students.GET("/guardians", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.listGuardians)
 		students.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+			s.requirePlanFeature(domain.FeatStudentsRegister),
 			s.requirePlanLimit(domain.LimitMaxStudents, func(c *gin.Context) int { return len(s.db(c).Students()) }),
 			s.afterSuccess(s.recordTenantUsage), s.createStudent)
 		students.GET("/:id", s.studentDetail)
@@ -673,6 +866,24 @@ func (s *Server) Router() *gin.Engine {
 		students.POST("/:id/graduate", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.graduateStudent)
 		students.POST("/:id/pickup/authorize", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.authorizePickup)
 		students.POST("/:id/pickup/revoke", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.revokePickup)
+	}
+
+	guardians := api.Group("/guardians", s.schoolScope())
+	{
+		guardians.GET("/me", s.myGuardian)
+		guardians.POST("/bulk", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin),
+			s.requireFeature(domain.FeatStaffManage), s.bulkGuardians)
+	}
+
+	links := api.Group("/guardian-link-requests", s.schoolScope())
+	{
+		links.POST("", requireRole(domain.RoleParent), s.createGuardianLinkRequest)
+		links.GET("/me", s.myGuardianLinkRequests)
+		links.GET("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.listGuardianLinkRequests)
+		links.POST("/:id/approve", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+			func(c *gin.Context) { s.decideGuardianLinkRequest(c, true) })
+		links.POST("/:id/reject", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+			func(c *gin.Context) { s.decideGuardianLinkRequest(c, false) })
 	}
 
 	attendance := api.Group("/attendance", s.schoolScope())
@@ -695,30 +906,42 @@ func (s *Server) Router() *gin.Engine {
 
 	questions := api.Group("/questions", s.schoolScope())
 	{
-		questions.GET("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff),
+		questions.GET("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff, domain.RoleContentEditor),
 			func(c *gin.Context) { sendJSON(c, s.db(c).Questions()) })
-		questions.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createQuestion)
-		questions.PATCH("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.updateQuestion)
-		questions.DELETE("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher), s.deleteQuestion)
+		questions.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleContentEditor),
+			s.requirePlanFeature(domain.FeatQuestionBank), s.createQuestion)
+		questions.PATCH("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleContentEditor),
+			s.requirePlanFeature(domain.FeatQuestionBank), s.updateQuestion)
+		questions.DELETE("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher),
+			s.requirePlanFeature(domain.FeatQuestionBank), s.deleteQuestion)
 		// AI capture/generation: closed on the API for a school in `manual`
 		// marking mode (requireAIMarkingAllowed), the same way the UI hides it.
 		ai := questions.Group("/ai", s.requireAIMarkingAllowed())
 		ai.GET("/requests", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.aiRequests)
-		ai.POST("/requests", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.aiRequest)
+		ai.POST("/requests", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
+			s.requirePlanFeature(domain.FeatAIQuestionGen), s.aiRequest)
 		ai.POST("/requests/:id/generate", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
 			s.requirePlanFeature(domain.FeatMarkingAI),
 			s.afterSuccess(func(c *gin.Context) { s.recordAIUsage(c, 1, 0) }), s.aiGenerate)
 		ai.GET("/requests/:id/ocr", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.aiRequestOCR)
-		ai.POST("/requests/:id/publish", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.aiPublish)
-		ai.POST("/requests/:id/reject", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.aiReject)
+		ai.POST("/requests/:id/publish", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
+			s.requirePlanFeature(domain.FeatAIQuestionGen), s.aiPublish)
+		ai.POST("/requests/:id/reject", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
+			s.requirePlanFeature(domain.FeatAIQuestionGen), s.aiReject)
 	}
 
 	assessments := api.Group("/assessments", s.schoolScope())
 	{
 		assessments.GET("", s.listAssessments)
-		assessments.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createAssessment)
+		assessments.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
+			s.requirePlanFeature(domain.FeatAssessmentsCreate), s.createAssessment)
+		// Bulk create with marks (parity Phase 5): many papers, each with its
+		// class's marks, one transaction per row and a per-row report.
+		assessments.POST("/bulk-create-with-marks", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.requireManualScoresAllowed(), s.bulkCreateAssessmentsWithMarks)
 		assessments.PUT("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.updateAssessment)
 		assessments.GET("/:id", s.assessmentDetail)
+		// Mint a signed, expiring read-only preview link for a draft paper.
+		assessments.POST("/:id/draft-link", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createDraftPreviewLink)
 		assessments.POST("/:id/blueprint", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.blueprintGenerate)
 		assessments.POST("/:id/submit", s.submitAssessment)
 		assessments.POST("/:id/verdicts", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.markVerdicts)
@@ -726,8 +949,10 @@ func (s *Server) Router() *gin.Engine {
 		// Manual score entry (schools that mark on paper). Same RBAC as marking;
 		// closed on the API for a school whose markingMode is `ai`.
 		scoreWriters := requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher)
-		assessments.PUT("/:id/scores/:studentId", scoreWriters, s.requireManualScoresAllowed(), s.putScore)
-		assessments.POST("/:id/scores/bulk", scoreWriters, s.requireManualScoresAllowed(), s.bulkScores)
+		assessments.PUT("/:id/scores/:studentId", scoreWriters, s.requireManualScoresAllowed(),
+			s.requirePlanFeature(domain.FeatScoresManual), s.putScore)
+		assessments.POST("/:id/scores/bulk", scoreWriters, s.requireManualScoresAllowed(),
+			s.requirePlanFeature(domain.FeatScoresBulkUpload), s.bulkScores)
 		assessments.GET("/:id/results", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.assessmentResults)
 
 		// Marking schemes for this assessment
@@ -758,10 +983,12 @@ func (s *Server) Router() *gin.Engine {
 		requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
 		s.requireAIMarkingAllowed())
 	{
-		drafts.POST("", s.createMarkingDraft)
+		// The plan gates new marking work, but never the drafts a teacher
+		// already has: reads stay open so a downgrade cannot hide their data.
+		drafts.POST("", s.requirePlanFeature(domain.FeatMarkingAI), s.createMarkingDraft)
 		drafts.GET("", s.listMarkingDrafts)
 		drafts.GET("/:id", s.getMarkingDraft)
-		drafts.POST("/:id/finalize", s.finalizeMarkingDraft)
+		drafts.POST("/:id/finalize", s.requirePlanFeature(domain.FeatMarkingAI), s.finalizeMarkingDraft)
 	}
 
 	api.GET("/submissions", s.schoolScope(), s.listSubmissions)
@@ -770,9 +997,74 @@ func (s *Server) Router() *gin.Engine {
 	{
 		analytics.GET("/students/:studentId/results", s.studentResults)
 		analytics.GET("/students/:studentId/weak-topics", s.studentWeakTopics)
-		analytics.GET("/classes/:classId/gaps", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.classGaps)
-		analytics.GET("/at-risk", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.atRisk)
+		analytics.GET("/classes/:classId/gaps", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff),
+			s.requirePlanFeature(domain.FeatAnalyticsClass), s.classGaps)
+		analytics.GET("/at-risk", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff),
+			s.requirePlanFeature(domain.FeatAnalyticsClass), s.atRisk)
 	}
+
+	// Analytics parity (Phase 4). Everything below is a read-only projection
+	// of the gradebook, attendance ledger, staffing and audit chain, except
+	// the scoring-profile catalogue (school configuration) and the guarded
+	// guardian notification.
+	scoring := api.Group("/scoring-profiles", s.schoolScope())
+	{
+		scoring.GET("", requireRole(analyticsReaders...), s.listScoringProfiles)
+		scoring.POST("", requireRole(analyticsManagers...), s.saveScoringProfile)
+		scoring.PUT("/:id", requireRole(analyticsManagers...), s.saveScoringProfile)
+		scoring.DELETE("/:id", requireRole(analyticsManagers...), s.deleteScoringProfile)
+		scoring.PUT("/:id/weights", requireRole(analyticsManagers...), s.updateScoringWeights)
+		scoring.POST("/compute", requireRole(analyticsReaders...), s.computeScoringProfile)
+		scoring.GET("/department-links", requireRole(analyticsReaders...), s.listScoringLinks)
+		scoring.POST("/department-links", requireRole(analyticsManagers...), s.saveScoringLink)
+		scoring.PUT("/department-links/:id", requireRole(analyticsManagers...), s.saveScoringLink)
+		scoring.DELETE("/department-links/:id", requireRole(analyticsManagers...), s.deleteScoringLink)
+	}
+
+	mock := api.Group("/mock-analysis", s.schoolScope(), requireRole(analyticsReaders...))
+	{
+		mock.GET("/school", s.mockAnalysisSchool)
+		mock.GET("/classes/:id", s.mockAnalysisClass)
+		mock.GET("/students/:id", s.mockAnalysisStudent)
+	}
+
+	classAnalysis := api.Group("/class-analysis", s.schoolScope(), requireRole(analyticsReaders...))
+	{
+		classAnalysis.GET("/overview", s.classAnalysisOverview)
+		classAnalysis.GET("/assessment-statistics", s.classAssessmentStatistics)
+		classAnalysis.GET("/attendance-breakdown", s.classAttendanceBreakdown)
+		classAnalysis.GET("/attendance-trends", s.classAttendanceTrends)
+		classAnalysis.GET("/performance-trends", s.classPerformanceTrends)
+		classAnalysis.GET("/student-rankings", s.classStudentRankings)
+	}
+
+	api.GET("/student-analysis", s.schoolScope(),
+		requireRole(analyticsReaders...), s.studentAnalysis)
+
+	teacherReport := api.Group("/teacher-report", s.schoolScope(),
+		requireRole(analyticsManagers...))
+	{
+		teacherReport.GET("/overview", s.teacherReportOverview)
+		teacherReport.GET("/teachers", s.teacherReportTeachers)
+		teacherReport.GET("/by-teacher", s.teacherReportByTeacher)
+		teacherReport.GET("/by-teacher/export", s.teacherReportExport)
+	}
+
+	api.GET("/activity", s.schoolScope(),
+		requireRole(activityReaders...), s.activityFeed)
+	api.GET("/activity/analytics", s.schoolScope(),
+		requireRole(activityReaders...), s.activityAnalytics)
+
+	// Assessment analytics live under /assessments; Gin orders the static
+	// segments above the /:id parameter route.
+	assessmentsAnalytics := requireRole(analyticsReaders...)
+	assessments.GET("/analytics/frequency", assessmentsAnalytics, s.assessmentFrequency)
+	assessments.GET("/score-progress/grouped", assessmentsAnalytics, s.assessmentScoreProgress)
+	assessments.GET("/:id/term-analysis", assessmentsAnalytics, s.assessmentTermAnalysis)
+	assessments.GET("/:id/student/:studentId", assessmentsAnalytics, s.assessmentStudentAnalysis)
+	assessments.POST("/notify",
+		requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
+		s.notifyGuardians)
 
 	interventions := api.Group("/interventions", s.schoolScope())
 	{
@@ -834,7 +1126,7 @@ func (s *Server) Router() *gin.Engine {
 	payments := api.Group("/payments", s.schoolScope(), s.requireFeature(domain.FeatFees))
 	{
 		payments.GET("", s.listPayments)
-		payments.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.createPayment)
+		payments.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff, domain.RoleAccountant), s.createPayment)
 	}
 
 	// Invoices are the bill, payments against it are the money — the two
@@ -844,7 +1136,223 @@ func (s *Server) Router() *gin.Engine {
 	{
 		invoices.GET("", s.listInvoices)
 		invoices.GET("/:id", s.invoiceDetail)
-		invoices.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.createInvoice)
+		invoices.POST("", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff, domain.RoleAccountant), s.createInvoice)
+	}
+
+	// Finance configuration (parity Phase 2): the fee type catalogue and the
+	// published fee structures, plus bulk invoice generation/voiding. Leaders
+	// and the bursar may write; teachers and support staff may read the
+	// catalogue so a payment screen can name a charge.
+	fees := api.Group("/fees", s.schoolScope(), s.requireFeature(domain.FeatFees))
+	{
+		fees.GET("/types", requireRole(financeReaders...), s.listFeeTypes)
+		fees.POST("/types", requireRole(financeManagers...), s.saveFeeType)
+		fees.PUT("/types/:id", requireRole(financeManagers...), s.saveFeeType)
+		fees.DELETE("/types/:id", requireRole(financeManagers...), s.deleteFeeType)
+
+		fees.GET("/structures", requireRole(financeReaders...), s.listFeeStructures)
+		fees.POST("/structures", requireRole(financeManagers...), s.saveFeeStructure)
+		fees.POST("/structures/bulk", requireRole(financeManagers...), s.bulkFeeStructures)
+		fees.PUT("/structures/:id", requireRole(financeManagers...), s.saveFeeStructure)
+		fees.DELETE("/structures/:id", requireRole(financeManagers...), s.deleteFeeStructure)
+
+		fees.POST("/invoices/bulk-generate", requireRole(financeManagers...), s.bulkGenerateInvoices)
+		fees.POST("/invoices/bulk-void", requireRole(financeManagers...), s.bulkVoidInvoices)
+	}
+
+	// Fee analytics (parity Phase 2): read-only projections of the same
+	// ledger. Teachers and support staff are excluded — this is a school-wide
+	// money view, not a classroom one.
+	feeAnalytics := api.Group("/fees-analytics", s.schoolScope(), s.requireFeature(domain.FeatFees))
+	{
+		feeAnalytics.GET("/overview", requireRole(financeManagers...), s.feesOverview)
+		feeAnalytics.GET("/by-class", requireRole(financeManagers...), s.feesByClass)
+		feeAnalytics.GET("/by-fee-type", requireRole(financeManagers...), s.feesByType)
+		feeAnalytics.GET("/outstanding-balances", requireRole(financeManagers...), s.feesOutstandingBalances)
+		feeAnalytics.GET("/payment-trends", requireRole(financeManagers...), s.feesPaymentTrends)
+	}
+
+	// Canteen (parity Phase 6a). A prepaid purse per pupil per term with an
+	// append-only ledger; balance is always derived. Reads follow the fees
+	// per-pupil scope (staff see all, a family sees its own), while moving
+	// money and the school-wide arrears view are finance actions. Static
+	// routes are registered before /:id so /exports and /initialize are not
+	// read as an account id.
+	canteen := api.Group("/canteen", s.schoolScope(), s.requireFeature(domain.FeatFees))
+	{
+		canteen.GET("/accounts", s.listCanteenAccounts)
+		canteen.GET("/accounts/export", requireRole(canteenManagers...), s.exportCanteenAccounts)
+		canteen.POST("/accounts", requireRole(canteenWriters...), s.saveCanteenAccount)
+		canteen.POST("/accounts/initialize", requireRole(canteenManagers...), s.initializeCanteenAccounts)
+		canteen.GET("/accounts/:id", s.canteenAccountDetail)
+
+		canteen.GET("/term-fees", requireRole(canteenManagers...), s.listCanteenTermFees)
+		canteen.POST("/term-fees", requireRole(canteenManagers...), s.saveCanteenTermFee)
+		canteen.DELETE("/term-fees/:id", requireRole(canteenManagers...), s.deleteCanteenTermFee)
+
+		canteen.POST("/top-ups", requireRole(canteenWriters...), s.canteenTopUp)
+
+		canteen.GET("/transactions", s.listCanteenTransactions)
+		canteen.GET("/transactions/export", requireRole(canteenManagers...), s.exportCanteenTransactions)
+		canteen.POST("/transactions", requireRole(canteenWriters...), s.createCanteenTransaction)
+		canteen.POST("/transactions/bulk", requireRole(canteenWriters...), s.bulkCanteenTransactions)
+	}
+
+	// Canteen analytics (parity Phase 6a): thirteen read-only projections of
+	// the same ledger. Leaders and the bursar only — arrears across classes
+	// is a school-wide money view.
+	canteenAnalytics := api.Group("/canteen-analytics", s.schoolScope(),
+		s.requireFeature(domain.FeatFees), requireRole(canteenManagers...))
+	{
+		canteenAnalytics.GET("/overview", s.canteenOverview)
+		canteenAnalytics.GET("/by-class", s.canteenByClass)
+		canteenAnalytics.GET("/by-payment-method", s.canteenByPaymentMethod)
+		canteenAnalytics.GET("/owing-by-group", s.canteenOwingByGroup)
+		canteenAnalytics.GET("/owing-report", s.canteenOwingReport)
+		canteenAnalytics.GET("/owing-students", s.canteenOwingStudents)
+		canteenAnalytics.GET("/owing-summary", s.canteenOwingSummary)
+		canteenAnalytics.GET("/top-funded-students", s.canteenTopFundedStudents)
+		canteenAnalytics.GET("/transaction-trends", s.canteenTransactionTrends)
+		canteenAnalytics.GET("/summary-by-term", s.canteenSummaryByTerm)
+		canteenAnalytics.GET("/student-term-report", s.canteenStudentTermReport)
+		canteenAnalytics.GET("/batch-student-report", s.canteenBatchStudentReport)
+		canteenAnalytics.GET("/by-status", s.canteenByStatus)
+	}
+
+	// Inventory (parity Phase 6b). The catalogue, batches, movements,
+	// discounts and sales of the school shop. Stock is only ever the fold of
+	// append-only movements; a sale writes its stock-out rows in the same
+	// transaction. Support staff may read the catalogue and run the counter;
+	// configuring it and reading the school-wide money views stay with
+	// leaders and the bursar. Static routes precede /:id so /export and
+	// /reports are not read as a product id.
+	inventory := api.Group("/inventory", s.schoolScope(), s.requireFeature(domain.FeatFees))
+	{
+		inventory.GET("/categories", requireRole(inventoryReaders...), s.listInventoryCategories)
+		inventory.POST("/categories", requireRole(inventoryManagers...), s.saveInventoryCategory)
+		inventory.PUT("/categories/:id", requireRole(inventoryManagers...), s.saveInventoryCategory)
+		inventory.DELETE("/categories/:id", requireRole(inventoryManagers...), s.deleteInventoryCategory)
+
+		inventory.GET("/products", requireRole(inventoryReaders...), s.listInventoryProducts)
+		inventory.GET("/products/export", requireRole(inventoryManagers...), s.exportInventoryProducts)
+		inventory.POST("/products", requireRole(inventoryManagers...), s.saveInventoryProduct)
+		inventory.GET("/products/:id", requireRole(inventoryReaders...), s.inventoryProductDetail)
+		inventory.PUT("/products/:id", requireRole(inventoryManagers...), s.saveInventoryProduct)
+		inventory.DELETE("/products/:id", requireRole(inventoryManagers...), s.deleteInventoryProduct)
+
+		inventory.GET("/batches", requireRole(inventoryReaders...), s.listInventoryBatches)
+		inventory.POST("/batches", requireRole(inventoryWriters...), s.saveInventoryBatch)
+
+		inventory.GET("/movements", requireRole(inventoryReaders...), s.listInventoryMovements)
+		inventory.GET("/movements/export", requireRole(inventoryManagers...), s.exportInventoryMovements)
+		inventory.POST("/movements", requireRole(inventoryWriters...), s.createInventoryMovement)
+
+		inventory.GET("/groups", requireRole(inventoryReaders...), s.listInventoryGroups)
+		inventory.POST("/groups", requireRole(inventoryManagers...), s.saveInventoryGroup)
+		inventory.PUT("/groups/:id", requireRole(inventoryManagers...), s.saveInventoryGroup)
+		inventory.DELETE("/groups/:id", requireRole(inventoryManagers...), s.deleteInventoryGroup)
+
+		inventory.GET("/discounts", requireRole(inventoryReaders...), s.listInventoryDiscounts)
+		inventory.POST("/discounts", requireRole(inventoryManagers...), s.saveInventoryDiscount)
+		inventory.PUT("/discounts/:id", requireRole(inventoryManagers...), s.saveInventoryDiscount)
+		inventory.DELETE("/discounts/:id", requireRole(inventoryManagers...), s.deleteInventoryDiscount)
+
+		inventory.GET("/sales", requireRole(inventoryReaders...), s.listInventorySales)
+		inventory.GET("/sales/export", requireRole(inventoryManagers...), s.exportInventorySales)
+		inventory.POST("/sales", requireRole(inventoryWriters...), s.sellInventory)
+		inventory.GET("/sales/:id", requireRole(inventoryReaders...), s.inventorySaleDetail)
+
+		inventory.GET("/reports/stock", requireRole(inventoryManagers...), s.inventoryStockReport)
+		inventory.GET("/reports/low-stock", requireRole(inventoryManagers...), s.inventoryLowStockReport)
+	}
+
+	// Inventory analytics (parity Phase 6b): four read-only projections of
+	// the same catalogue, movement fold and sales. Leaders and the bursar only.
+	inventoryAnalytics := api.Group("/inventory-analytics", s.schoolScope(),
+		s.requireFeature(domain.FeatFees), requireRole(inventoryManagers...))
+	{
+		inventoryAnalytics.GET("/overview", s.inventoryOverview)
+		inventoryAnalytics.GET("/by-category", s.inventoryByCategory)
+		inventoryAnalytics.GET("/sales-trends", s.inventorySalesTrends)
+		inventoryAnalytics.GET("/top-products", s.inventoryTopProducts)
+	}
+
+	// Retail POS (parity Phase 6c). The counter sells from the Phase 6b
+	// catalogue but posts money as well as stock: a sale writes its stock-out
+	// rows and its till movement in one transaction. Support staff may run the
+	// counter and read the register; promotions, the drawer view and exports
+	// stay with leaders and the bursar. Static routes precede /:id so /export
+	// is not read as a sale id.
+	retail := api.Group("/retail", s.schoolScope(), s.requireFeature(domain.FeatFees))
+	{
+		retail.GET("/discounts", requireRole(retailWriters...), s.listRetailDiscounts)
+		retail.POST("/discounts", requireRole(retailManagers...), s.saveRetailDiscount)
+		retail.PUT("/discounts/:id", requireRole(retailManagers...), s.saveRetailDiscount)
+		retail.DELETE("/discounts/:id", requireRole(retailManagers...), s.deleteRetailDiscount)
+
+		retail.GET("/sales", requireRole(retailReaders...), s.listRetailSales)
+		retail.GET("/sales/export", requireRole(retailManagers...), s.exportRetailSales)
+		retail.POST("/sales", requireRole(retailWriters...), s.sellRetail)
+		retail.GET("/sales/:id", requireRole(retailReaders...), s.retailSaleDetail)
+
+		retail.GET("/till", requireRole(retailManagers...), s.retailTill)
+	}
+
+	// OMR bubble sheets (parity Phase 6d). Templates are shared document
+	// layouts, so leaders own them; teachers run the paper — create the
+	// assessment, key it, scan sheets and review the readings; support staff
+	// assist exams and the education authority observes, so both may read the
+	// results but not change them. The feature gate is the academic one: a
+	// school that cannot create assessments cannot scan them either.
+	// `/jobs` is a list rather than an assessment sub-resource because a sheet
+	// is uploaded against a key, not a paper.
+	omrGroup := api.Group("/omr", s.schoolScope(),
+		s.requireFeature(domain.FeatAssessmentsCreate))
+	{
+		omrGroup.GET("/templates", requireRole(omrReaders...), s.listOmrTemplates)
+		omrGroup.POST("/templates", requireRole(omrManagers...), s.saveOmrTemplate)
+		omrGroup.GET("/templates/:id", requireRole(omrReaders...), s.omrTemplateDetail)
+		omrGroup.PUT("/templates/:id", requireRole(omrManagers...), s.saveOmrTemplate)
+		omrGroup.DELETE("/templates/:id", requireRole(omrManagers...), s.deactivateOmrTemplate)
+		omrGroup.GET("/templates/:id/sheet", requireRole(omrReaders...), s.omrTemplateSheet)
+
+		omrGroup.GET("/assessments", requireRole(omrReaders...), s.listOmrAssessments)
+		omrGroup.POST("/assessments", requireRole(omrWriters...), s.saveOmrAssessment)
+		omrGroup.GET("/assessments/:id", requireRole(omrReaders...), s.omrAssessmentDetail)
+		omrGroup.PUT("/assessments/:id", requireRole(omrWriters...), s.saveOmrAssessment)
+		omrGroup.DELETE("/assessments/:id", requireRole(omrWriters...), s.deleteOmrAssessment)
+		omrGroup.GET("/assessments/:id/roster", requireRole(omrReaders...), s.omrRoster)
+		omrGroup.POST("/assessments/:id/scores", requireRole(omrWriters...), s.saveOmrScore)
+		omrGroup.POST("/assessments/:id/scores/bulk", requireRole(omrWriters...), s.saveOmrScoresBulk)
+		omrGroup.GET("/assessments/:id/analytics", requireRole(omrReaders...), s.omrAnalytics)
+
+		omrGroup.GET("/answer-keys", requireRole(omrReaders...), s.listOmrAnswerKeys)
+		omrGroup.POST("/answer-keys", requireRole(omrWriters...), s.saveOmrAnswerKey)
+		omrGroup.PUT("/answer-keys/:id", requireRole(omrWriters...), s.saveOmrAnswerKey)
+		omrGroup.DELETE("/answer-keys/:id", requireRole(omrWriters...), s.deleteOmrAnswerKey)
+
+		omrGroup.GET("/jobs", requireRole(omrReaders...), s.listOmrJobs)
+		omrGroup.POST("/jobs", requireRole(omrWriters...), s.createOmrJob)
+		omrGroup.GET("/jobs/:id", requireRole(omrReaders...), s.omrJobDetail)
+		omrGroup.POST("/jobs/:id/retry", requireRole(omrWriters...), s.retryOmrJob)
+
+		omrGroup.GET("/results/:id", requireRole(omrReaders...), s.omrResultDetail)
+		omrGroup.POST("/results/:id/review", requireRole(omrWriters...), s.reviewOmrJob)
+	}
+
+	// Compliance reports (parity Phase 6e). A report is a stored snapshot of
+	// data the school already holds, and its CSV download is the one export
+	// path — the GES EMIS return is a report type, not a second endpoint.
+	// Generating a return is a leader's filing; support staff prepare the
+	// census and the education authority inspects it, so both may read.
+	// School-wide, so it is gated like the other school projections.
+	compliance := api.Group("/compliance", s.schoolScope(),
+		s.requireFeature(domain.FeatAnalyticsSchool))
+	{
+		compliance.GET("/reports", requireRole(complianceReaders...), s.listComplianceReports)
+		compliance.POST("/reports", requireRole(complianceManagers...), s.generateComplianceReport)
+		compliance.GET("/reports/:id", requireRole(complianceReaders...), s.complianceReportDetail)
+		compliance.GET("/reports/:id/download", requireRole(complianceReaders...), s.downloadComplianceReport)
 	}
 
 	reports := api.Group("/reports", s.schoolScope())
@@ -852,13 +1360,63 @@ func (s *Server) Router() *gin.Engine {
 		reports.GET("/students/:studentId/report-card", s.studentReportCard)
 		reports.GET("/assessments/:id/class-results", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.classResultsReport)
 		// Score sheet (gradebook) for a class + subject in a term; same RBAC.
-		reports.GET("/score-sheet", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.scoreSheetReport)
+		reports.GET("/score-sheet", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff),
+			s.requirePlanFeature(domain.FeatScoreSheet), s.scoreSheetReport)
 		// Feedback from finalized AI-assisted marking (marking_reports.go):
 		// a student's own report follows the report card's visibility, a
 		// class aggregate the class-results roles; a teacher sees only their
 		// own class in both.
 		reports.GET("/marking/students/:studentId", s.studentMarkingFeedback)
 		reports.GET("/marking/classes/:classId", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher, domain.RoleStaff), s.classMarkingFeedback)
+	}
+
+	// Records, report cards & transcripts (parity Phase 3).
+	//
+	// A transcript is an official document: teachers generate and read their
+	// own class's, while batch generation and revocation are release decisions
+	// left to leaders. Publishing a report card and a class batch export are
+	// likewise leaders-only; reading a published card follows the usual staff
+	// read scope. Templates are shared configuration, remarks are shared
+	// content a teacher may add to.
+	transcripts := api.Group("/transcripts", s.schoolScope())
+	{
+		transcripts.GET("", requireRole(reportReaders...), s.listTranscripts)
+		transcripts.POST("", requireRole(reportWriters...), s.generateTranscript)
+		transcripts.GET("/preview", requireRole(reportReaders...), s.transcriptPreview)
+		transcripts.GET("/batches", requireRole(reportManagers...), s.listTranscriptBatches)
+		transcripts.POST("/batches", requireRole(reportManagers...), s.generateTranscriptBatch)
+		transcripts.GET("/batches/:id/zip", requireRole(reportManagers...), s.transcriptBatchZIP)
+		transcripts.GET("/:id", requireRole(reportReaders...), s.getTranscript)
+		transcripts.GET("/:id/pdf", requireRole(reportReaders...), s.transcriptPDF)
+		transcripts.POST("/:id/revoke", requireRole(reportManagers...), s.revokeTranscript)
+	}
+
+	reportCards := api.Group("/report-cards", s.schoolScope())
+	{
+		reportCards.GET("", requireRole(reportReaders...), s.listPublishedReportCards)
+		reportCards.POST("/publish", requireRole(reportManagers...), s.publishReportCard)
+		reportCards.POST("/batch-pdf", requireRole(reportManagers...), s.batchReportCardPDF)
+		reportCards.GET("/preview/pdf", requireRole(reportReaders...), s.previewReportCardPDF)
+		reportCards.POST("/independent/preview", requireRole(reportReaders...), s.independentReportPreview)
+		reportCards.POST("/independent/pdf", requireRole(reportReaders...), s.independentReportPDF)
+		reportCards.GET("/:id", requireRole(reportReaders...), s.getPublishedReportCard)
+		reportCards.GET("/:id/pdf", requireRole(reportReaders...), s.publishedReportCardPDF)
+	}
+
+	cardTemplates := api.Group("/report-card-templates", s.schoolScope())
+	{
+		cardTemplates.GET("", requireRole(reportReaders...), s.listReportCardTemplates)
+		cardTemplates.POST("", requireRole(reportManagers...), s.saveReportCardTemplate)
+		cardTemplates.PUT("/:id", requireRole(reportManagers...), s.saveReportCardTemplate)
+		cardTemplates.DELETE("/:id", requireRole(reportManagers...), s.deleteReportCardTemplate)
+	}
+
+	cardRemarks := api.Group("/report-card-remarks", s.schoolScope())
+	{
+		cardRemarks.GET("", requireRole(reportReaders...), s.listReportCardRemarks)
+		cardRemarks.POST("", requireRole(reportWriters...), s.saveReportCardRemark)
+		cardRemarks.PUT("/:id", requireRole(reportWriters...), s.saveReportCardRemark)
+		cardRemarks.DELETE("/:id", requireRole(reportWriters...), s.deleteReportCardRemark)
 	}
 
 	audit := api.Group("/audit", s.schoolScope(), s.requireFeature(domain.FeatAudit))

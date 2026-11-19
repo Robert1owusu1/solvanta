@@ -42,10 +42,19 @@ class _SolvantaAppState extends State<SolvantaApp> with WidgetsBindingObserver {
 
   StreamSubscription<String>? _rejections;
 
+  /// True while a dead session is being torn down, so concurrent 401s from a
+  /// screenful of requests sign out once instead of racing each other.
+  bool _expiringSession = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // A 401 on a request that carried a token means the saved session is dead
+    // (expired, revoked, or its school/user is gone). Without this the app
+    // keeps pulling and retrying a token the server will never accept, while
+    // the operator sees stale local data. ApiClient calls this once.
+    ApiClient.onSessionExpired = _onSessionExpired;
     // Fire-and-forget: defaults render first, then persisted preferences
     // arrive and the ListenableBuilder below rebuilds with them.
     _settings.load();
@@ -96,6 +105,30 @@ class _SolvantaAppState extends State<SolvantaApp> with WidgetsBindingObserver {
     }
   }
 
+  /// Ends a session the server no longer honours and returns to sign-in.
+  ///
+  /// `ApiClient` has already dropped the bearer token and latched the expiry,
+  /// so this cannot loop on the same dead session. Signing out clears the
+  /// persisted token and (in API mode) the school's cached data, then the
+  /// navigation stack is replaced so Back cannot return to a signed-in screen.
+  Future<void> _onSessionExpired() async {
+    if (_expiringSession) return;
+    _expiringSession = true;
+    try {
+      await _auth.logout();
+    } catch (e) {
+      // A missing plugin (tests/web) must not block the return to sign-in.
+      debugPrint('[App] session expiry sign-out failed: $e');
+    } finally {
+      _expiringSession = false;
+    }
+    if (!mounted) return;
+    navigatorKey.currentState?.pushNamedAndRemoveUntil('/login', (_) => false);
+    messengerKey.currentState?.showSnackBar(
+      const SnackBar(content: Text('Your session expired. Please sign in again.')),
+    );
+  }
+
   /// Route a tapped notification payload to its destination in-app.
   ///
   /// Payloads are notification ids (`NOTIF-*`). The kind of the tapped
@@ -144,6 +177,9 @@ class _SolvantaAppState extends State<SolvantaApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     _rejections?.cancel();
+    if (ApiClient.onSessionExpired == _onSessionExpired) {
+      ApiClient.onSessionExpired = null;
+    }
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

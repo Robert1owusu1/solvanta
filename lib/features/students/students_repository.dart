@@ -1,6 +1,7 @@
 import '../../core/models/class_room.dart';
 import '../../core/models/student.dart';
 import '../../core/models/user.dart';
+import '../../core/scope/teacher_scope.dart';
 import '../../core/storage/local_store.dart';
 import '../../core/sync/server_sync.dart';
 
@@ -26,10 +27,11 @@ class StudentsRepository {
     final all = await active();
     final role = user?.role;
     if (role == null) return all;
-    if (role.canViewAllStudents) return all;
     if (role.isTeacher) {
-      return all.where((s) => s.classId == user!.classId).toList();
+      final ids = await TeacherScope.classIds(user!);
+      return all.where((s) => ids.contains(s.classId)).toList();
     }
+    if (role.canViewAllStudents) return all;
     if (role.isParent) {
       return all.where((s) => user!.studentIds.contains(s.id)).toList();
     }

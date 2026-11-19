@@ -63,10 +63,11 @@ func TestPostgresSeedRoundTrip(t *testing.T) {
 	if len(pg.Classes()) != 6 {
 		t.Fatalf("classes: got %d, want 6", len(pg.Classes()))
 	}
-	if len(pg.Users()) != 14 {
+	if len(pg.Users()) != 15 {
 		// 6 founding accounts + 7 linked parent accounts (USR-PRN-002..008)
-		// + 1 support-staff account, matching seed_test.go.
-		t.Fatalf("users: got %d, want 14", len(pg.Users()))
+		// + 1 support-staff account + the bursar (accountant), matching
+		// seed_test.go.
+		t.Fatalf("users: got %d, want 15", len(pg.Users()))
 	}
 
 	kojo, ok := pg.StudentByID("STU-001")

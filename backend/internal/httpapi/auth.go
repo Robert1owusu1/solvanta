@@ -42,6 +42,10 @@ func (s *Server) login(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, "Invalid email or password")
 		return
 	}
+	if u.BanActive(today()) {
+		fail(c, http.StatusForbidden, "This account has been suspended. Contact your school administrator.")
+		return
+	}
 	if !u.IsSuperAdmin() && s.tenants.Suspended(u.SchoolID) {
 		fail(c, http.StatusForbidden, suspendedMessage)
 		return

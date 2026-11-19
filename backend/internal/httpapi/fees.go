@@ -37,6 +37,13 @@ func (s *Server) createPayment(c *gin.Context) {
 		return
 	}
 	u := currentUser(c)
+	// A voided bill no longer exists as money owed, so it must not accept a
+	// payment. An invoice the server has not seen is still accepted: the
+	// offline-first client may know a bill this server has not received yet.
+	if inv, ok := s.db(c).InvoiceByID(body.InvoiceID); ok && inv.Voided {
+		fail(c, http.StatusBadRequest, "This invoice has been voided")
+		return
+	}
 	p := domain.Payment{
 		// Honour a client-supplied id so a retried push is idempotent, the
 		// same contract as POST /api/gate/events.
@@ -75,7 +82,7 @@ func studentVisible(u domain.User, studentID, want string) bool {
 		return false
 	}
 	switch {
-	case u.IsSchoolStaff():
+	case u.IsFinanceStaff():
 		return true
 	case u.Role == domain.RoleParent:
 		for _, id := range u.StudentIDs {
@@ -100,6 +107,11 @@ func (s *Server) listInvoices(c *gin.Context) {
 	all := s.db(c).Invoices()
 	out := make([]domain.Invoice, 0, len(all))
 	for _, inv := range all {
+		// A voided bill is history for finance readers only; a family should
+		// not be shown a charge the school has cancelled.
+		if inv.Voided && !u.IsFinanceManager() {
+			continue
+		}
 		if studentVisible(u, inv.StudentID, want) {
 			out = append(out, inv)
 		}
@@ -116,7 +128,14 @@ func (s *Server) invoiceDetail(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Invoice not found")
 		return
 	}
-	if !studentVisible(currentUser(c), inv.StudentID, "") {
+	u := currentUser(c)
+	// A cancelled bill is 404 to a family rather than "forbidden": it is no
+	// longer part of the money they owe, and naming it would only confuse.
+	if inv.Voided && !u.IsFinanceManager() {
+		fail(c, http.StatusNotFound, "Invoice not found")
+		return
+	}
+	if !studentVisible(u, inv.StudentID, "") {
 		fail(c, http.StatusForbidden, "Not your student")
 		return
 	}
@@ -147,6 +166,12 @@ func (s *Server) createInvoice(c *gin.Context) {
 	}
 	if !isISODate(body.IssueDate) || !isISODate(body.DueDate) {
 		fail(c, http.StatusBadRequest, "issueDate and dueDate must be yyyy-MM-dd")
+		return
+	}
+	// A void is a recorded decision: replaying the original raise must not
+	// resurrect a cancelled bill.
+	if existing, ok := s.db(c).InvoiceByID(body.ID); ok && existing.Voided {
+		fail(c, http.StatusConflict, "This invoice has been voided")
 		return
 	}
 	inv := domain.Invoice{

@@ -8,6 +8,308 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Multi-class teaching scope (workflow IT-3). A teacher now follows their main
+  class **plus every class they are allocated to in Staff Allocations**, so a
+  teacher timetabled for JHS1A and JHS2B sees both rosters, marks attendance
+  and enters marks for both, and is refused JHS1C. The student list, attendance
+  picker, bulk assessments, assessment builder and dashboard panels all use the
+  same scope; a teacher with no allocation behaves exactly as before. Leaders
+  and the workspace owner are never narrowed. On the API the rule is one helper
+  (`teacherClassIDs` / `teacherCoversClass`) reused by marks, analytics,
+  reports, score sheets, transcripts, marking schemes and assignment/question
+  writes. Structure and staff-allocation **writes** are now gated by the new
+  `structure.manage` feature (separate from the school-only `staff.manage`),
+  while reads stay open; the independent owner keeps the Academic Years, School
+  Structure and Staff Allocations screens.
+
+- Independent-workspace teaching team (workflow IT-2). The teacher who owns an
+  independent workspace now has a **My Team** module: they add a teacher with
+  name, email, phone, a temporary password and a main class; edit the name,
+  phone or main class; reset a password (which signs the teacher out
+  everywhere); suspend and reinstate an account; and appoint exactly one
+  co-admin who can run the team while the owner is away. Seats count the owner,
+  so a 5-seat plan is the owner plus four teachers, and the screen says
+  "Seats include you, the owner"; going over the plan's `max_teachers` returns
+  the shared `403 {"upgrade": true}` prompt. New API routes live under
+  `/api/team` and are available only in an independent workspace (a normal
+  school keeps `staff.manage` and `POST /api/users`); a teammate cannot reach
+  them, and no team action can target or demote the owner. The sign-in screen
+  now links to the privacy/data-protection notice for a teacher's first
+  sign-in.
+
+- Independent-teacher classes and streams (workflow IT-1). An independent
+  workspace now has a **My Classes** module that lists classes grouped with
+  their streams and active student counts, adds a class with several streams in
+  one save (`JHS2` + `A, B`), adds streams to an existing class, edits a stream
+  without changing the class code, deletes only empty classes, renames the
+  workspace, and keeps the grading route that used to live on the school
+  screen. `School & Classes` is hidden in this workspace and a teammate never
+  sees My Classes. On the API, `PUT /api/school/classes/:id` now enforces the
+  plan's `max_classes` for **new** rows only (an update at the limit still
+  works) and refuses a second row with the same name and stream under a
+  different id with `409`. Two streams on one class are two rows (`JHS1A`,
+  `JHS1B`), so attendance, marks and reports keep their existing class
+  semantics. The phased plan for the rest of the workflow (team accounts,
+  co-admin, seats, multi-class scope, uploader-only assessment edits and
+  subject scoping, transfer) is in
+  `docs/INDEPENDENT_TEACHER_WORKSPACES.md`.
+
+- Firebase Hosting for the web app. `firebase.json` / `.firebaserc` publish
+  `build/web` to project `solvedu-36af6` (`https://solvedu-36af6.web.app`) with
+  a `no-cache` shell so a new release is picked up immediately. The CI
+  `build-web` job on `main` now deploys the bundle it already builds, once the
+  `FIREBASE_SERVICE_ACCOUNT_SOLVEDU_36AF6` secret exists; without it the job
+  stays green and only skips the deploy. `docs/DEPLOYMENT.md` documents the
+  one-command deploy and Firebase App Distribution for Android testers.
+
+- Compliance reports (EduMetrics parity, Phase 6e). `compliance/reports` stores
+  a snapshot of what the school already holds: enrolment per class by gender
+  and age band, attendance compliance over a window (the last 90 days by
+  default), recorded assessment outcomes, the fee ledger by term, and the
+  **GES EMIS** return. A report is filed once and never edited — re-generating
+  writes a new row — so a return sent to the district keeps the enrolment it
+  was built from even after a pupil transfers. There is one export path:
+  `GET /api/compliance/reports/:id/download` formats the stored snapshot's own
+  columns and rows as CSV, and the EMIS return is a report type with the
+  national enrolment columns (`domain.EMISColumns`), not a second endpoint.
+  Nothing is invented: a pupil with no birth date counts as `ageUnknown`, a
+  cell the school does not hold is blank, and a report with nothing to report
+  is refused with a message instead of being stored as a page of zeros. This
+  resolves the deferred "GES EMIS export" (ROADMAP #6). Generating a return is
+  a leader's filing; support staff preparing the census and the education
+  authority may read and download it, while teachers, families, the bursar and
+  the curriculum seat are refused. Schema in `026_compliance.sql`; the client
+  renders the snapshot's table without a second schema, the module is
+  registered for leaders and support staff (hidden from independent
+  workspaces), and both RBAC matrices cover the new routes.
+
+- OMR bubble sheets (EduMetrics parity, Phase 6d). Answer keys, assessments,
+  scan jobs, results and reusable templates under `/api/omr`. A job uploads a
+  page as bytes (`imageBase64`); the server refuses an `imageUrl` so the API
+  never becomes an outbound request proxy. The detector in `internal/omr` is a
+  geometry reader, not the handwriting OCR pipeline: it samples the printed
+  circles from the template's A4/200-DPI grid, flags a row with two competing
+  marks as ambiguous and refuses a page whose proportions are not a portrait
+  A4 sheet. The answer key grades the reading (`correct × maxScore ÷
+  questions`, blanks are blank, never wrong) and the detector never records a
+  mark by itself: a person assigns the pupil (the index box is handwriting)
+  and reviews anything ambiguous. One current score row per pupil per paper,
+  marked `omr`/`review`/`manual` so a mark always says how it was produced.
+  `GET /api/omr/templates/:id/sheet` prints the matching bubble sheet as a
+  PDF. Leaders own the shared layouts; leaders and teachers run papers, keys
+  and reviews; support staff and the education authority may read results.
+  A template whose bubbles run off the page is refused when saved, not
+  misread later. Schema in `025_omr.sql`; the paper, answer-key, scan, review
+  and template screens are registered for the roles the server admits, and
+  both RBAC matrices cover the new routes.
+
+- Retail POS (EduMetrics parity, Phase 6c). The shop counter sells from the
+  Phase 6b catalogue and stock ledger, but posts money too: one sale writes its
+  stock-out movements and its till movement in a single transaction
+  (`POST /api/retail/sales`), so the shelf and the drawer can never disagree.
+  A replayed sale id returns the original receipt; an oversell rolls the whole
+  sale back with 409 and leaves the till untouched. Line prices and line
+  discounts remain the catalogue's; `retail/discounts` adds basket promotions
+  (a percentage or a flat GHS amount, with a minimum subtotal and an optional
+  date window) and the server applies the best live one after the line
+  discounts. `GET /api/retail/till` derives the drawer balance, per-method
+  totals and the append-only entries from the ledger — nothing is stored
+  twice. Staff may run the counter and read its register; promotions, the
+  drawer view and exports stay with leaders and the bursar. Schema in
+  `024_retail.sql`; the counter, register, promotions and drawer screens are
+  registered for the roles the server admits, and both RBAC matrices cover the
+  new routes.
+
+- Inventory (EduMetrics parity, Phase 6b). The school shop's catalogue, stock
+  and sales. On-hand stock is never a stored number: `inventory_movements` is
+  append-only and every read folds it, so a product's `stock`, `stockValue`,
+  low/out status and a batch's remaining `quantity` are always derived. A batch
+  and its opening receipt are one write (`POST /api/inventory/batches`); a
+  counter sale and its stock-out rows are one transaction
+  (`POST /api/inventory/sales`), so a replayed sale id returns the original
+  sale instead of taking the goods twice and a line that would oversell rolls
+  the whole sale back with 409. The client sends only a product and a
+  quantity: unit price comes from the catalogue and the best active discount
+  (a product, category or product-group rule with an optional date window, or
+  a group's own standing percentage) is applied server-side. Catalogue CRUD
+  for products, categories, batches, groups and discounts; a stock and
+  low-stock report, CSV exports for stock, movements and sales, and four
+  read-only analytics projections
+  (`/api/inventory-analytics/{overview,by-category,sales-trends,top-products}`).
+  Support staff may read the catalogue and run the counter; configuring it,
+  exports and the school-wide money views stay with leaders and the bursar.
+  Schema in `023_inventory.sql`; the catalogue, product, counter, sales and
+  analytics screens are registered for the roles the server admits, and both
+  RBAC matrices cover the new routes.
+
+- Canteen (EduMetrics parity, Phase 6a). Every pupil gets one prepaid purse
+  per term (`/api/canteen/accounts`, idempotent per pupil + term) and an
+  append-only ledger (`/api/canteen/transactions`): a term fee is posted once
+  as a debit, top-ups and refunds credit, purchases and adjustments debit, and
+  the balance is always `SUM(signed amount)` — never a stored figure a second
+  write could disagree with. A class can be opened in one step
+  (`POST /api/canteen/accounts/initialize`) with its term fee
+  (`/api/canteen/term-fees`, one row per class + term), a top-up or purchase
+  replayed with the client's id is the same row rather than the family's money
+  twice, and bulk posting reports each row separately so one unknown purse
+  cannot lose a good one. Reads follow the fee per-pupil scope (staff see all,
+  a family sees its own and gets 403 for another purse); moving money also
+  admits support staff at the canteen desk, while term fees, initialisation
+  and the school-wide arrears view stay with leaders and the bursar. Thirteen
+  read-only projections (`/api/canteen-analytics/*`) cover the overview,
+  class and payment-method mix, owing pupils by group/report/summary, top
+  funded pupils, daily trends, term summaries, one pupil's term report, a
+  batch report and status counts — all from the same ledger. Purse and
+  transaction exports are CSV. Schema in `022_canteen.sql`; the register,
+  purse ledger and analytics screens are registered for every role the server
+  admits, and both RBAC matrices cover the new routes.
+
+- Notifications & platform (EduMetrics parity, Phase 5). Notification
+  preferences are now per account and server-stored
+  (`GET/PUT /api/notifications/preferences`): four channel switches — in-app,
+  push, email, SMS — plus optional per-kind overrides, defaulting to on so an
+  existing account sees no change until it opts out. The fan-out honours them:
+  a disabled channel is skipped for the in-app row, the device push and the
+  guardian text alike, while a school-wide broadcast (addressed to no single
+  account) still reaches its readers. Web push is real VAPID delivery
+  (`/api/notifications/push/{vapid-key,status,subscribe,unsubscribe}`): the
+  server signs an ES256 JWT, encrypts the payload with RFC 8291 aes128gcm and
+  stores one endpoint per browser per account, never echoing the
+  capability URL back; keys come from `VAPID_PRIVATE_KEY`/`VAPID_SUBJECT` and
+  the feature stays off, not broken, when unset. Bulk assessment creation
+  (`POST /api/assessments/bulk-create-with-marks`) validates every row first
+  and writes each paper with its marks as one all-or-nothing transaction,
+  returning a per-row report (200 when anything landed, 422 when nothing did).
+  Draft papers can be shared through a signed, expiring, read-only link
+  (`POST /api/assessments/:id/draft-link`,
+  `GET /api/public/assessments/drafts/preview`) whose public response always
+  redacts the answer key and every pupil field. The platform's SMS credit
+  ledger (`GET/PUT /api/platform/sms/credits`, `GET /api/platform/sms/activity`,
+  super-admin only) is append-only: balance is `SUM(delta)`, every accepted
+  send debits exactly one credit keyed by its SMS log id, so a retry cannot
+  charge twice, while failed or unconfigured sends cost nothing. Schema in
+  `021_notifications_platform.sql`; four new screens are registered in the
+  dashboard, notification settings for every role and SMS credits for the
+  platform owner, and both RBAC matrices cover every new route.
+
+- Analytics (EduMetrics parity, Phase 4). A scoring-profile catalogue
+  (`/api/scoring-profiles`, leaders write, academic roles read) defines named
+  final-score compositions from weighted components — continuous assessment,
+  examinations, all graded work, attendance or a concrete paper type — with
+  weights required to total 100; `POST /api/scoring-profiles/compute` shows its
+  working per component, excludes components with no recorded work and reports
+  `coverage`/`complete` instead of scoring unrecorded work as zero. A class
+  analysis suite (`/api/class-analysis/*`) projects the overview, per-paper
+  statistics, attendance breakdown and trends, performance by paper and term,
+  and pupil rankings from the same gradebook and attendance ledger the report
+  cards use; a teacher is scoped by the server to their own class. Mock
+  analysis, whole-pupil term-by-term analysis, and per-assessment frequency,
+  score progress, term analysis and pupil drill-down reuse the Phase 3
+  aggregation helpers. Guarded result release
+  (`POST /api/assessments/notify`, explicit `confirm: true`) queues an in-app
+  notification and, where the new `assessments` SMS purpose is on, a text to
+  each guardian number, and refuses to announce a pupil with no recorded
+  script. Teacher reports (`/api/teacher-report/*`, leaders only) attribute
+  papers to the creating account, state unattributed papers rather than
+  guessing, and export the same table as CSV. The activity feed
+  (`/api/activity`, leaders and support staff) is a read-only, categorised
+  projection of the existing tamper-evident audit chain — not a second log.
+  Reports project recorded marks only; empty mocks and unmarked pupils show no
+  invented average. Schema in `020_analytics.sql`; six new screens are
+  registered in the dashboard and are server-only; RBAC matrices on both sides
+  cover every new route, including teacher class scoping and the leaders-only
+  release actions.
+
+- Records, report cards & transcripts (EduMetrics parity, Phase 3). A
+  transcript is issued from the marks and attendance already in the ledger and
+  frozen at generation time, so a later mark correction never rewrites a
+  document that has left school; it can be revoked (the document stays in the
+  history with a reason, but public verification reports it as revoked) and
+  verified by number without an account at
+  `GET /api/public/transcripts/verify/:id` (rate-limited; only school, pupil,
+  year and validity are exposed, never marks). Class batches issue one
+  transcript per pupil with marked work, report pupils without graded work as
+  skipped rather than inventing an empty record, and keep a downloadable ZIP
+  that omits revoked documents. Report cards now have a deliberate publish step
+  (`POST /api/report-cards/publish`): each publication is an immutable version
+  per pupil and term, re-publishing creates version+1, and every earlier
+  version re-downloads byte-identically. A class batch exports only the latest
+  published card per pupil (`POST /api/report-cards/batch-pdf`), a preview
+  renders without writing, and the server-managed template catalogue
+  (`/api/report-card-templates`, leaders only) plus a shared remarks bank
+  (`/api/report-card-remarks`, teachers may edit their own) keep layout and
+  wording with the school instead of one browser. The independent CSV → PDF
+  generator accepts a long (one row per subject) or wide (one column per
+  subject) sheet and creates no students and no published cards, so a CSV-only
+  school gets report cards before importing its roster. PDFs are rendered by a
+  dependency-free paginated writer. Schema in `019_records_reports.sql`; the
+  four new client screens are registered in the dashboard and are server-only
+  (never the offline outbox); RBAC matrices on both sides cover every new
+  route, including teacher class scoping and the leaders-only release actions.
+
+- Fees & finance (EduMetrics parity, Phase 2). A reusable fee-type catalogue
+  (tuition, feeding, PTA levy, exam fee…, scoped to everyone, one class or one
+  student) and per-class, per-term fee structures priced from it, published
+  singly or in bulk (`POST /api/fees/structures/bulk`). Bulk invoicing raises
+  one invoice per pupil for a whole class in a single action
+  (`POST /api/fees/invoices/bulk-generate`, with a dry-run preview), billing
+  only charges that pupil has not already been billed for that term, and
+  append-only voids with a mandatory reason
+  (`POST /api/fees/invoices/bulk-void`) that refuse any invoice with money
+  recorded. Five fee-analytics projections read the same invoice/payment ledger
+  — `overview`, `by-class`, `by-fee-type` (collected allocated per line in
+  proportion to its share), `outstanding-balances` with ageing buckets and
+  `payment-trends` by month and channel — and voided invoices are excluded from
+  every figure. A finance-only `accountant` role (bursar) reaches fees, the
+  catalogue, bulk invoicing, analytics, subjects, the school profile and its own
+  billing/export, and no pupil, mark, roster or audit surface. Fee/structure
+  writes and voids are audited. Schema in `018_fees.sql`; the three new screens
+  are registered in the dashboard and are server-only (never the offline
+  outbox); RBAC matrices on both sides cover every new route, and the seeded
+  bursar demo account is `bursar@school.gh`.
+
+- Structure & people (EduMetrics parity, Phase 1). Academic years with terms
+  and an explicit current year; an academic-year rollover that copies
+  class-subject and staff-allocation configuration only (never promoting a
+  pupil); class↔subject allocation; departments with an optional head of
+  department; and an explicit staff-allocation register (teacher × class ×
+  subject × year/term, one class teacher per class/year/term). A new
+  `contentEditor` role writes the question bank and resource library and is
+  refused every pupil, money, marking, audit and account surface. Guardian
+  linking now has a parent request form (`POST /api/guardian-link-requests`,
+  unknown student ids accepted but flagged and unapprovable so the roster
+  cannot be enumerated), a leader decision queue, a family registry
+  (`GET /api/students/guardians`) and a bulk import that creates parents or
+  adds children to an existing account. Accounts can be suspended with a
+  reason and optional expiry, enforced at sign-in and on every authenticated
+  request, with a suspended-account register and one-call lift; bulk account
+  provisioning (`POST /api/user/register/bulk`) reports per-row failures
+  instead of discarding good rows. Class-subject, department, allocation,
+  academic-year, guardian and ban writes are audited. Schema in
+  `017_people_structure.sql`; the six new screens are server-only (never the
+  offline outbox) and registered in the dashboard; RBAC matrices on both sides
+  cover every new route.
+
+- Teacher cover & substitution: a new "Cover & substitution" planner (reached
+  from the Timetable header) shows a chosen date's lessons and, per lesson, lets
+  school leaders record an absence and assign a substitute (or leave it open),
+  with "covered" / "needs cover" badges so the substitute and class know who is
+  teaching. Backed by a new `cover_assignments` record kind — school-scoped
+  reads, leaders-only writes — that syncs offline-first like the timetable.
+
+- In-app student health editor: staff can add or edit a pupil's emergency
+  medical record (blood group, allergies, conditions, medications,
+  immunizations, notes) directly from the student profile ("Add/Edit health"),
+  closing the earlier follow-up where the data was only settable via the API.
+  List fields accept one item per line; saving is audited.
+
+- Public API reference: the REST contract is described in an OpenAPI 3.0.3 spec
+  embedded in the server (`backend/internal/httpapi/openapi.json`) and served at
+  `GET /openapi.json`, with a rendered Redoc viewer at `GET /docs`. Both are
+  public (the spec describes the contract, not data) and cover auth, students,
+  assessments/scores, reports, fees, webhooks, account self-service, billing and
+  ops endpoints. Embedding keeps the spec from drifting from the build.
+
 - Outbound webhooks: school leaders can register URLs
   (`GET/POST/DELETE /api/webhooks`) that receive a signed JSON event
   (`X-Solvanta-Signature: sha256=HMAC(secret, body)`) when a student is
@@ -121,7 +423,12 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   "Testing — free access" badge (and a pre-live warning) in Settings. A
   `PaymentProvider` interface with a mock implementation stands in for the real
   mobile-money gateway. New endpoints under `/api/platform/*`, `/api/plans`,
-  `/api/subscriptions` and `/api/billing/me`.
+  `/api/subscriptions` and `/api/billing/me`. Platform billing data — the mode
+  switch, plans, price history, subscriptions and usage counters — lives in
+  `public` (`027_platform_billing.sql`) instead of server memory, so a restart
+  no longer reverts live billing or plan assignments; a self-registered
+  independent teacher gets an explicit subscription to the free plan, and the
+  independent workspace's **My Plan** screen lets them see and change it.
 
 - Independent teacher workspaces (Phase 3). A teacher whose school is not on
   SOLVANTA can self-register an **independent workspace** — a tenant of their
@@ -227,6 +534,24 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A session the server no longer honours (expired, revoked, signed with another
+  secret, or naming a school/user that no longer exists) kept the app
+  "signed in": every background pull and screen retried the dead bearer token,
+  logging 401 forever while the operator saw stale local data with no way back
+  to the sign-in form. A 401 on any request that carried a token now drops the
+  token once, signs out, and returns to sign-in with a notice. Credential
+  checks (`/auth/*`, `DELETE /api/me`, password changes) are excluded, and a
+  client left over from before a re-login cannot end the new session. The
+  Schools screen also shares one in-flight read, so a burst of retries cannot
+  stack `/api/schools` calls.
+- PostgreSQL: the seed wrote `fee_structures.academic_year_id` as `NULL` into a
+  `NOT NULL` column, so the demo fee structures were logged and dropped on a
+  real database. The empty id is now written as `''`, matching the schema's
+  default and the memory store.
+- PostgreSQL: migration 017 recreated `users_role_check` without `accountant`,
+  so an upgrade over a database that already had a bursar failed to boot. The
+  check now lists every role in `domain`, including `contentEditor` and
+  `accountant`.
 - Accessibility: menu section labels and the menu filter's placeholder
   were below 4.5:1 against the sidebar; both now pass in light and dark.
   Main lists and the dashboard show content-shaped placeholders while

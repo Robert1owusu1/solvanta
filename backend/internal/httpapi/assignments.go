@@ -37,6 +37,11 @@ func (s *Server) createAssignment(c *gin.Context) {
 		CreatedBy:    firstNonEmpty(body.CreatedBy, u.Name),
 		CreatedAt:    today(),
 	}
+	if u.Role == domain.RoleTeacher && a.ClassID != "" &&
+		!s.teacherCoversClass(c, u, a.ClassID) {
+		fail(c, http.StatusForbidden, "You may only set work for your classes")
+		return
+	}
 	if writeFailed(c, s.db(c).SaveAssignment(a)) {
 		return
 	}

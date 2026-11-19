@@ -12,8 +12,10 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"solvanta/backend/internal/email"
+	"solvanta/backend/internal/payments"
 	"solvanta/backend/internal/push"
 	sec "solvanta/backend/internal/security"
+	"solvanta/backend/internal/store"
 
 	"solvanta/backend/internal/sms"
 )
@@ -58,6 +60,12 @@ type Config struct {
 	// MetricsToken, when set (METRICS_TOKEN env), gates the /metrics endpoint
 	// behind a bearer token. Empty leaves it open (dev / private network).
 	MetricsToken string
+	// Platform holds the platform-wide billing catalogue and subscriptions.
+	// nil uses the in-memory platform (development/tests); the PostgreSQL
+	// server passes a persistent one so plans survive a restart.
+	Platform store.Platform
+	// Payments collects paid plan upgrades; nil uses the deterministic mock.
+	Payments payments.Provider
 }
 
 // sharedPasswordHashes precomputes bcrypt hashes once per process so repeated
@@ -144,7 +152,7 @@ func checkPasswordPolicy(pw string) string {
 
 func validRole(role string) bool {
 	switch role {
-	case "superAdmin", "schoolAdmin", "headteacher", "teacher", "parent", "student", "staff", "educationAuthority":
+	case "superAdmin", "schoolAdmin", "headteacher", "teacher", "parent", "student", "staff", "educationAuthority", "contentEditor":
 		return true
 	}
 	return false
