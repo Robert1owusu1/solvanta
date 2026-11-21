@@ -88,8 +88,8 @@ class _HomeChartsState extends State<HomeCharts> {
     final scored = <String, List<double>>{};
     for (final s in subs) {
       final a = byId[s.assessmentId];
-      if (a == null || a.totalMarks <= 0) continue;
-      scored.putIfAbsent(a.id, () => []).add(100 * s.earned / a.totalMarks);
+      if (a == null || a.effectiveTotal <= 0) continue;
+      scored.putIfAbsent(a.id, () => []).add(100 * s.earned / a.effectiveTotal);
     }
     final marked = scored.keys.map((id) => byId[id]!).toList()..sort((a, b) => a.date.compareTo(b.date));
     final resultPoints = [
@@ -253,7 +253,7 @@ class _ChartCardState extends State<ChartCard> {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: AppColors.surface,
+      color: AppColors.elevated,
       borderRadius: BorderRadius.circular(16),
       child: Container(
         padding: const EdgeInsets.fromLTRB(14, 10, 6, 12),
@@ -516,7 +516,7 @@ class _LineChartState extends State<LineChart> {
                             painter: _LinePainter(
                               values: [for (final p in points) p.value / widget.max],
                               colour: AppColors.chart,
-                              ring: AppColors.surface,
+                              ring: AppColors.elevated,
                               guide: AppColors.muted,
                               active: active,
                             ),
@@ -535,7 +535,7 @@ class _LineChartState extends State<LineChart> {
                               ),
                               child: Text(points[active].detail,
                                   textAlign: TextAlign.center,
-                                  style: TextStyle(fontSize: 11, color: AppColors.surface)),
+                                  style: TextStyle(fontSize: 11, color: AppColors.elevated)),
                             ),
                           ),
                       ],

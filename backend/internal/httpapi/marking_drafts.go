@@ -329,6 +329,26 @@ func (s *Server) finalizeMarkingDraft(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Draft not found")
 		return
 	}
+	// Authorization comes first: finalizing writes the marks, so it is scoped
+	// by the assessment type as well as by class — classroom work stays with
+	// its owning teacher (canFinalizeDraft), exam work stays with the leaders
+	// who may create it.
+	scheme, ok := s.db(c).MarkingSchemeByID(d.SchemeID)
+	if !ok {
+		fail(c, http.StatusConflict, "The scheme this draft used no longer exists")
+		return
+	}
+	_, assessmentType := s.schemeTarget(c, scheme)
+	if !canFinalizeDraft(u, d.ClassID, assessmentType) {
+		if assessmentType == "" {
+			fail(c, http.StatusForbidden,
+				"Classroom work is finalized by the teacher whose class it is")
+		} else {
+			fail(c, http.StatusForbidden,
+				"Only the teacher whose class this is can finalize a "+assessmentType+" draft")
+		}
+		return
+	}
 	if d.Status != domain.DraftStatusDraft {
 		fail(c, http.StatusConflict, "Only a current draft can be finalized (this one is "+d.Status+")")
 		return
@@ -368,11 +388,6 @@ func (s *Server) finalizeMarkingDraft(c *gin.Context) {
 		a.TeacherNote = strings.TrimSpace(m.Note)
 	}
 
-	scheme, ok := s.db(c).MarkingSchemeByID(d.SchemeID)
-	if !ok {
-		fail(c, http.StatusConflict, "The scheme this draft used no longer exists")
-		return
-	}
 	d.Status = domain.DraftStatusFinalized
 	d.FinalizedBy = u.ID
 	d.FinalizedAt = now()

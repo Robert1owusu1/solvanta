@@ -16,8 +16,8 @@ import 'message_receipt.dart';
 import 'messages_repository.dart';
 
 /// Friendly failure feedback that never surfaces as an unhandled exception:
-/// a SnackBar on the brand danger surface (`AppColors.dangerSolid`) with
-/// white text.
+/// a SnackBar on the brand danger surface (`AppColors.dangerSolid`) with the
+/// spec text colour for that fill.
 void messagesFailSnack(BuildContext context, String message) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
@@ -25,8 +25,8 @@ void messagesFailSnack(BuildContext context, String message) {
       SnackBar(
         content: Text(
           message,
-          style: const TextStyle(
-              color: Colors.white, fontWeight: FontWeight.w600),
+          style: TextStyle(
+              color: AppColors.onIncorrect, fontWeight: FontWeight.w600),
         ),
         backgroundColor: AppColors.dangerSolid,
         duration: const Duration(seconds: 3),
@@ -558,7 +558,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
         constraints: BoxConstraints(
             maxWidth: MediaQuery.of(context).size.width * .78),
         decoration: BoxDecoration(
-          color: mine ? AppTheme.brand : AppColors.surface,
+          color: mine ? AppTheme.brand : AppColors.elevated,
           borderRadius: BorderRadius.circular(12),
           border: mine ? null : Border.all(color: AppColors.border),
         ),
@@ -567,7 +567,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
           children: [
             Text(m.body,
                 style: TextStyle(
-                    color: mine ? Colors.white : AppColors.ink,
+                    color: mine ? AppColors.onPrimary : AppColors.ink,
                     fontSize: 14,
                     height: 1.35)),
             const SizedBox(height: 3),
@@ -577,7 +577,9 @@ class _ThreadScreenState extends State<ThreadScreen> {
                 Text(_bubbleTime(m.timestamp),
                     style: TextStyle(
                         fontSize: 10,
-                        color: mine ? Colors.white70 : AppColors.muted)),
+                        color: mine
+                            ? AppColors.onPrimary.withValues(alpha: .7)
+                            : AppColors.muted)),
                 if (mine) ...[
                   const SizedBox(width: 6),
                   MessageReceipt(

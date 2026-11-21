@@ -162,7 +162,7 @@ class _PaletteState extends State<_Palette> {
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: 600, maxHeight: MediaQuery.sizeOf(context).height * .7),
           child: Material(
-            color: AppColors.surface,
+            color: AppColors.elevated,
             borderRadius: BorderRadius.circular(16),
             clipBehavior: Clip.antiAlias,
             elevation: 12,

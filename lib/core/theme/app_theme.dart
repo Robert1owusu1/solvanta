@@ -14,6 +14,10 @@ class AppTheme {
   static const brandLight = Color(0xFF2E5C9A);
 
   /// Accent gold — highlights, progress gains (sparingly).
+  ///
+  /// This is the *light* value and the only one safe for print/PDF (always on
+  /// white paper). On-screen code should use [AppColors.gold], which lifts to
+  /// the brighter spec gold (#F2B705) in dark mode.
   static const gold = Color(0xFFE3A008);
 
   /// Backwards-compatible alias (used across prep/study screens for highlights).
@@ -72,8 +76,24 @@ class AppTheme {
 
     final scheme = ColorScheme.fromSeed(
       seedColor: brand,
-      primary: brand,
-      secondary: gold,
+      // Spec: interactive primary (buttons/active controls) lifts in dark,
+      // with near-black text on it; secondary is the spec gold fill.
+      primary: c.interactive,
+      onPrimary: c.onInteractive,
+      secondary: c.goldFill,
+      onSecondary: c.onGold,
+      surface: c.surface,
+      onSurface: c.ink,
+      outline: c.border,
+      // Spec surfaces mapped onto M3's container levels, so menus, popups
+      // and anything else not themed explicitly still land on the brand
+      // colours: dark walks background → surface → elevated; light is white
+      // all the way (elevation there reads as a shadow, not a step).
+      surfaceContainerLowest: isDark ? c.background : c.elevated,
+      surfaceContainerLow: isDark ? c.background : c.elevated,
+      surfaceContainer: c.surface,
+      surfaceContainerHigh: c.elevated,
+      surfaceContainerHighest: c.elevated,
       brightness: brightness,
     );
 
@@ -102,7 +122,7 @@ class AppTheme {
             ? Colors.black.withValues(alpha: .4)
             : c.ink.withValues(alpha: .18),
         surfaceTintColor: Colors.transparent,
-        color: c.surface,
+        color: c.elevated,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
         ),
@@ -141,10 +161,10 @@ class AppTheme {
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: brand,
-          foregroundColor: Colors.white,
+          backgroundColor: c.interactive,
+          foregroundColor: c.onInteractive,
           elevation: 0,
-          shadowColor: brand.withValues(alpha: .35),
+          shadowColor: c.interactive.withValues(alpha: .35),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
           ),
@@ -183,7 +203,7 @@ class AppTheme {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: isDark ? const Color(0xFF232B3D) : null,
+        backgroundColor: isDark ? c.elevated : null,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
         ),
@@ -226,7 +246,7 @@ class AppTheme {
         }),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: c.surface,
+        backgroundColor: c.elevated,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
@@ -243,7 +263,7 @@ class AppTheme {
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: c.surface,
+        backgroundColor: c.elevated,
         surfaceTintColor: Colors.transparent,
         showDragHandle: true,
         shape: const RoundedRectangleBorder(
@@ -272,8 +292,14 @@ class AppPalette {
     required this.border,
     required this.background,
     required this.surface,
+    required this.elevated,
     required this.brandFg,
+    required this.interactive,
+    required this.onInteractive,
+    required this.onPrimary,
     required this.goldFg,
+    required this.goldFill,
+    required this.onGold,
     required this.info,
     required this.successBg,
     required this.warningBg,
@@ -283,6 +309,10 @@ class AppPalette {
     required this.needsReview,
     required this.incorrect,
     required this.notAttempted,
+    required this.onCorrect,
+    required this.onNeedsReview,
+    required this.onIncorrect,
+    required this.onNotAttempted,
     required this.dangerSolid,
   });
 
@@ -301,16 +331,42 @@ class AppPalette {
   /// Cards, sheets, dialogs, inputs.
   final Color surface;
 
+  /// A surface that sits *above* the page — cards, dialogs, sheets, menus.
+  /// Light mode is white with a shadow (as [surface]); dark mode lifts one
+  /// step so elevation reads by contrast, not by a halo.
+  final Color elevated;
+
   /// Brand navy when it acts as a *foreground* (icons, links, focus rings,
   /// selected nav). Deep navy is unreadable on a dark surface, so dark mode
-  /// lifts it to a pale navy of the same hue.
+  /// lifts it to the interactive navy of the same hue.
   final Color brandFg;
+
+  /// Fill of interactive primary elements (buttons, active controls).
+  /// Light stays brand navy; dark lifts to a brighter blue so a primary
+  /// action is distinguishable from the dark surface — with [onInteractive]
+  /// as the text colour on it.
+  final Color interactive;
+
+  /// Text/icon colour on an [interactive] fill.
+  final Color onInteractive;
+
+  /// Text on a large solid [AppTheme.brand] fill (headers, hero surfaces).
+  /// Near-white in light; a pale navy tint in dark per the brand spec.
+  final Color onPrimary;
 
   /// Accent gold when it acts as a *foreground* (small labels, markers).
   /// [AppTheme.gold] on white is only 2.3:1 — unreadable as text — so light
   /// mode uses a deep gold of the same hue (5.1:1 on white and on gold
   /// tints); dark mode lifts it, where the brand gold already passes.
   final Color goldFg;
+
+  /// Gold as a *fill*. Constant in light (the brand gold); dark lifts it to
+  /// the brighter spec gold so accents keep their punch on a dark surface.
+  /// Print/PDF output keeps [AppTheme.gold] — it is always on white paper.
+  final Color goldFill;
+
+  /// Text on a solid gold fill.
+  final Color onGold;
 
   /// Informational foreground (the light-navy "info" accent).
   final Color info;
@@ -321,16 +377,23 @@ class AppPalette {
   final Color dangerBg;
   final Color infoBg;
 
-  // Marking / status foregrounds, lifted in dark so they stay AA on their
-  // own tinted backgrounds.
+  // Marking / status fills, per the brand spec. Always paired with a glyph
+  // (✓ ⚠ ✗ ○) — never colour alone. In dark mode these invert to the
+  // brighter spec steps with near-black text on them.
   final Color correct;
   final Color needsReview;
   final Color incorrect;
   final Color notAttempted;
 
-  /// Solid danger background for surfaces that carry white text (e.g. the
-  /// error SnackBar). Kept dark-on-white readable in *both* modes, unlike
-  /// [incorrect] which is tuned for text-on-tint.
+  // Text on a solid fill of each marking state (badges, chips, banners).
+  final Color onCorrect;
+  final Color onNeedsReview;
+  final Color onIncorrect;
+  final Color onNotAttempted;
+
+  /// Solid danger surface carrying [onIncorrect] text (error SnackBars).
+  /// Equals the [incorrect] fill in both brightnesses — dark mode reads it
+  /// as a bright salmon with near-black text, per the brand spec.
   final Color dangerSolid;
 
   static const light = AppPalette(
@@ -339,8 +402,14 @@ class AppPalette {
     border: Color(0xFFD0D5DD),
     background: Color(0xFFF9FAFB),
     surface: Colors.white,
+    elevated: Colors.white,
     brandFg: Color(0xFF1B3B6F),
+    interactive: Color(0xFF1B3B6F),
+    onInteractive: Color(0xFFEAF0F9),
+    onPrimary: Color(0xFFEAF0F9),
     goldFg: Color(0xFF8A6100),
+    goldFill: Color(0xFFE3A008),
+    onGold: Color(0xFF412402),
     info: Color(0xFF2E5C9A),
     successBg: Color(0xFFF1F7F5),
     warningBg: Color(0xFFFFF6E0),
@@ -350,27 +419,41 @@ class AppPalette {
     needsReview: Color(0xFFB45309),
     incorrect: Color(0xFFB42318),
     notAttempted: Color(0xFF667085),
+    onCorrect: Color(0xFFE1F5EE),
+    onNeedsReview: Color(0xFFFAEEDA),
+    onIncorrect: Color(0xFFFCEBEB),
+    onNotAttempted: Color(0xFFF1EFE8),
     dangerSolid: Color(0xFFB42318),
   );
 
   static const dark = AppPalette(
-    ink: Color(0xFFE9EDF5),
-    body: Color(0xFFA6B1C4),
-    border: Color(0xFF2B3345),
-    background: Color(0xFF0E1424),
-    surface: Color(0xFF161C2B),
-    brandFg: Color(0xFF8FB3E0),
-    goldFg: Color(0xFFF5C24B),
+    ink: Color(0xFFE6E9F0),
+    body: Color(0xFF9AA4B8),
+    border: Color(0xFF2A3347),
+    background: Color(0xFF0B1220),
+    surface: Color(0xFF141B2C),
+    elevated: Color(0xFF1C2438),
+    brandFg: Color(0xFF6E9BEE),
+    interactive: Color(0xFF6E9BEE),
+    onInteractive: Color(0xFF0B1220),
+    onPrimary: Color(0xFFC4D6EE),
+    goldFg: Color(0xFFF2B705),
+    goldFill: Color(0xFFF2B705),
+    onGold: Color(0xFF412402),
     info: Color(0xFF7FB0E8),
     successBg: Color(0xFF0F2A21),
     warningBg: Color(0xFF2A1F0D),
     dangerBg: Color(0xFF2C1310),
     infoBg: Color(0xFF101F3A),
-    correct: Color(0xFF3DBE95),
-    needsReview: Color(0xFFE9A23B),
-    incorrect: Color(0xFFF2857A),
-    notAttempted: Color(0xFF98A2B3),
-    dangerSolid: Color(0xFF7A1810),
+    correct: Color(0xFF34D399),
+    needsReview: Color(0xFFF59E0B),
+    incorrect: Color(0xFFF87171),
+    notAttempted: Color(0xFF94A3B8),
+    onCorrect: Color(0xFF0B1220),
+    onNeedsReview: Color(0xFF0B1220),
+    onIncorrect: Color(0xFF0B1220),
+    onNotAttempted: Color(0xFF0B1220),
+    dangerSolid: Color(0xFFF87171),
   );
 
   static AppPalette forBrightness(Brightness brightness) =>
@@ -407,9 +490,6 @@ class AppColors {
   /// Primary light (hover, secondary surfaces, chart ramp top).
   static const primaryLight = AppTheme.brandLight;
 
-  /// Accent gold — highlights, progress gains.
-  static const accent = AppTheme.gold;
-
   // ---------------------------------------------------------------------
   // Brand foreground — resolves per brightness.
   // ---------------------------------------------------------------------
@@ -424,9 +504,33 @@ class AppColors {
   static Color get info => palette.info;
 
   /// Accent gold as a *foreground* (text-sized labels, meaningful dots) —
-  /// AA on white and on gold tints in both brightnesses. Use [AppTheme.gold]
-  /// only for decorative hairlines and large glyphs.
+  /// AA on white and on gold tints in both brightnesses. Decorative hairlines
+  /// and large glyphs can use [AppColors.gold] instead, which follows the
+  /// spec fill per brightness.
   static Color get goldFg => palette.goldFg;
+
+  /// Accent gold as a *fill* — brand gold in light, the brighter spec gold
+  /// in dark. Print/PDF output must keep [AppTheme.gold] (always on white).
+  static Color get gold => palette.goldFill;
+
+  /// Text on a solid [gold] fill.
+  static Color get onGold => palette.onGold;
+
+  /// Backwards-compatible alias for [gold].
+  static Color get accent => palette.goldFill;
+
+  // ---------------------------------------------------------------------
+  // Primary / interactive — resolves per brightness.
+  // ---------------------------------------------------------------------
+
+  /// Fill of interactive primary elements (buttons, active controls).
+  static Color get interactive => palette.interactive;
+
+  /// Text on an [interactive] fill.
+  static Color get onInteractive => palette.onInteractive;
+
+  /// Text on a large solid [AppTheme.brand] fill (headers, hero surfaces).
+  static Color get onPrimary => palette.onPrimary;
 
   // ---------------------------------------------------------------------
   // Marking / status states — always paired with a glyph.
@@ -444,6 +548,12 @@ class AppColors {
   /// Marking state: Not attempted — always paired with a ○ glyph.
   static Color get notAttempted => palette.notAttempted;
 
+  // Text on a solid fill of each marking state (badges, chips, banners).
+  static Color get onCorrect => palette.onCorrect;
+  static Color get onNeedsReview => palette.onNeedsReview;
+  static Color get onIncorrect => palette.onIncorrect;
+  static Color get onNotAttempted => palette.onNotAttempted;
+
   /// Legacy semantic aliases (success/warning/danger now map to the marking
   /// states so any existing screen picks up the brand values automatically).
   static Color get success => palette.correct;
@@ -453,7 +563,7 @@ class AppColors {
   static Color get danger => palette.incorrect;
   static Color get dangerBg => palette.dangerBg;
 
-  /// Solid danger surface carrying white text (error SnackBars).
+  /// Solid danger surface carrying [onIncorrect] text (error SnackBars).
   static Color get dangerSolid => palette.dangerSolid;
 
   static Color get infoBg => palette.infoBg;
@@ -469,7 +579,8 @@ class AppColors {
   static Color get body => palette.body; // secondary text
   static Color get border => palette.border; // hairlines, dividers
   static Color get background => palette.background; // page background
-  static Color get surface => palette.surface; // cards
+  static Color get surface => palette.surface; // flat surfaces, inputs
+  static Color get elevated => palette.elevated; // cards, dialogs, sheets
 
   /// Brand navy read as a foreground — alias of [brandFg] semantics.
   static Color get brandFg => palette.brandFg;

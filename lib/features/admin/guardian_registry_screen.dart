@@ -227,7 +227,7 @@ class _GuardianRegistryScreenState extends State<GuardianRegistryScreen> {
           color: r.isApproved
               ? AppColors.success
               : r.isPending
-              ? AppTheme.gold
+              ? AppColors.gold
               : AppColors.danger,
         ),
         title: Text(

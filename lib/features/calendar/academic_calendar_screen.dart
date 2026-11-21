@@ -272,7 +272,7 @@ class _AcademicCalendarScreenState extends State<AcademicCalendarScreen> {
               children: [
                 _legendDot(AppTheme.brand, 'Assessment'),
                 const SizedBox(width: 12),
-                _legendDot(AppTheme.gold, 'Assignment due'),
+                _legendDot(AppColors.gold, 'Assignment due'),
               ],
             ),
           ],
@@ -376,7 +376,7 @@ class _AcademicCalendarScreenState extends State<AcademicCalendarScreen> {
               width: 3,
               height: 16,
               decoration: BoxDecoration(
-                color: AppTheme.gold,
+                color: AppColors.gold,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -408,7 +408,7 @@ class _DayItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final brand = it.isAssessment;
-    final color = brand ? AppTheme.brand : AppTheme.gold;
+    final color = brand ? AppTheme.brand : AppColors.gold;
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 3),
       child: ListTile(

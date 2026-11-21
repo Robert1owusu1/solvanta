@@ -129,7 +129,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
         ? (bg: AppColors.warningBg, fg: AppColors.warning, ic: Icons.warning_amber_rounded)
         : a.audience == AnnouncementAudience.classes
             ? (bg: AppColors.infoBg, fg: AppColors.info, ic: Icons.groups_outlined)
-            : (bg: AppTheme.gold.withValues(alpha: .14), fg: AppTheme.gold, ic: Icons.campaign_outlined);
+            : (bg: AppColors.gold.withValues(alpha: .14), fg: AppColors.gold, ic: Icons.campaign_outlined);
     return SvEntrance(
       delay: Duration(milliseconds: 40 * i.clamp(0, 10)),
       child: SvPressScale(

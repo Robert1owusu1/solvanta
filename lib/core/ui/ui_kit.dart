@@ -324,7 +324,7 @@ class SvSectionTitle extends StatelessWidget {
             width: 3,
             height: 16,
             decoration: BoxDecoration(
-              color: AppTheme.gold,
+              color: AppColors.gold,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -350,8 +350,18 @@ void svSnack(BuildContext context, String message, {bool error = false}) {
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
-        content: Text(message),
-        backgroundColor: error ? AppColors.danger : null,
+        content: Text(
+          message,
+          // Spec pairs the solid incorrect fill with its own text colour —
+          // near-white on the light red, near-black on the dark salmon.
+          style: error
+              ? TextStyle(
+                  color: AppColors.onIncorrect,
+                  fontWeight: FontWeight.w600,
+                )
+              : null,
+        ),
+        backgroundColor: error ? AppColors.dangerSolid : null,
         duration: const Duration(seconds: 3),
       ),
     );
@@ -379,7 +389,10 @@ Future<bool> svConfirm(
         ),
         FilledButton(
           style: destructive
-              ? FilledButton.styleFrom(backgroundColor: AppColors.danger)
+              ? FilledButton.styleFrom(
+                  backgroundColor: AppColors.dangerSolid,
+                  foregroundColor: AppColors.onIncorrect,
+                )
               : null,
           onPressed: () => Navigator.of(context).pop(true),
           child: Text(confirmLabel),
@@ -1055,7 +1068,7 @@ class SvCardSkeleton extends StatelessWidget {
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: AppColors.elevated,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: AppColors.border),
       ),
@@ -1109,7 +1122,7 @@ class SvGridSkeleton extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(13),
             decoration: BoxDecoration(
-              color: AppColors.surface,
+              color: AppColors.elevated,
               borderRadius: BorderRadius.circular(18),
               border: Border.all(color: AppColors.border),
             ),

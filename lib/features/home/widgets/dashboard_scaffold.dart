@@ -683,7 +683,7 @@ class _NavPanel extends StatelessWidget {
       width: 32,
       height: 32,
       decoration: BoxDecoration(
-        color: AppTheme.gold,
+        color: AppColors.gold,
         borderRadius: BorderRadius.circular(9),
       ),
       alignment: Alignment.center,
@@ -715,7 +715,7 @@ class _NavPanel extends StatelessWidget {
           focusNode: searchFocus,
           onChanged: onQuery,
           style: const TextStyle(color: Colors.white, fontSize: 14),
-          cursorColor: AppTheme.gold,
+          cursorColor: AppColors.gold,
           decoration: InputDecoration(
             isDense: true,
             hintText: 'Filter menu',
@@ -842,7 +842,7 @@ class _NavItemState extends State<_NavItem> {
                         iconSize: 18,
                         onPressed: w.onPin,
                         icon: Icon(pinned ? Icons.star_rounded : Icons.star_outline_rounded,
-                            color: pinned ? AppTheme.gold : Colors.white.withValues(alpha: .7)),
+                            color: pinned ? AppColors.gold : Colors.white.withValues(alpha: .7)),
                       ),
                   ],
                 ),
@@ -1408,7 +1408,7 @@ class _ShellHeader extends StatelessWidget {
             height: 3,
             width: 56,
             decoration: BoxDecoration(
-              color: AppTheme.gold,
+              color: AppColors.gold,
               borderRadius: BorderRadius.circular(3),
             ),
           ),
@@ -1599,7 +1599,7 @@ class _AccountAction extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
       child: Material(
-        color: AppColors.surface,
+        color: AppColors.elevated,
         borderRadius: BorderRadius.circular(18),
         child: Semantics(
           button: true,

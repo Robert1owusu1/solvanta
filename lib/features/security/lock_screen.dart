@@ -327,9 +327,9 @@ class _LockScreenState extends State<LockScreen> with SingleTickerProviderStateM
         Container(
           width: 72,
           height: 2,
-          decoration: const BoxDecoration(
-            color: AppTheme.gold,
-            borderRadius: BorderRadius.all(Radius.circular(1)),
+          decoration: BoxDecoration(
+            color: AppColors.gold,
+            borderRadius: const BorderRadius.all(Radius.circular(1)),
           ),
         ),
         const SizedBox(height: 12),
@@ -383,13 +383,13 @@ class _LockScreenState extends State<LockScreen> with SingleTickerProviderStateM
               ? SvStatusBadge(
                   label: message,
                   icon: Icons.warning_amber_rounded,
-                  color: Colors.white,
+                  color: AppColors.onIncorrect,
                   backgroundColor: AppColors.dangerSolid,
                 )
               : SvStatusBadge(
                   label: message,
                   icon: Icons.info_outline,
-                  color: AppTheme.gold,
+                  color: AppColors.gold,
                   backgroundColor: Colors.white.withValues(alpha: .14),
                 ),
         ),
@@ -415,8 +415,8 @@ class _LockScreenState extends State<LockScreen> with SingleTickerProviderStateM
                 foregroundColor: Colors.white,
                 disabledForegroundColor: Colors.white.withValues(alpha: .45),
                 // Gold hairline circle — key accent, used sparingly.
-                shape: const CircleBorder(
-                  side: BorderSide(color: AppTheme.gold, width: 1.3),
+                shape: CircleBorder(
+                  side: BorderSide(color: AppColors.gold, width: 1.3),
                 ),
               ),
               child: Icon(_bioIcon, size: 40, color: Colors.white),

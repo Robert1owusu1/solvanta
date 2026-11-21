@@ -263,7 +263,7 @@ class _FeesScreenState extends State<FeesScreen> {
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: AppColors.elevated,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: AppColors.border),
       ),

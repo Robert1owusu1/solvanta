@@ -206,7 +206,7 @@ class _LockSettingsSectionState extends State<LockSettingsSection> {
             onPressed: () => Navigator.pop(dialogContext, true),
             style: FilledButton.styleFrom(
               backgroundColor: AppColors.dangerSolid,
-              foregroundColor: Colors.white,
+              foregroundColor: AppColors.onIncorrect,
             ),
             child: const Text('Remove'),
           ),

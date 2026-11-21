@@ -186,7 +186,7 @@ class _ActivityFeedScreenState extends State<ActivityFeedScreen> {
       orElse: () => ('other', 'Other', Icons.more_horiz),
     );
     final color = e.category == 'fees'
-        ? AppTheme.gold
+        ? AppColors.gold
         : e.category == 'attendance'
         ? AppColors.success
         : AppTheme.brand;

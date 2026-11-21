@@ -46,6 +46,33 @@ func canCreateAssessmentType(role string, typ string) bool {
 		role == domain.RoleTeacher
 }
 
+// canFinalizeDraft reports who may turn a reviewed marking draft into recorded
+// marks. Finalizing writes the grade, so it follows the same split that
+// decides who may create the assessment in the first place (adminOnlyAssessmentTypes):
+//
+//   - Classroom work — quiz, class test, exercise, homework, vacation — is the
+//     owning teacher's alone. School leaders still read the draft for oversight
+//     (teacherCoversClass), but may not commit marks on somebody else's class.
+//   - Exam work — Mid-Term, End-of-Term, Mock, Diagnostic, Remedial — is
+//     created by school leaders under that same rule, so they retain the
+//     right to finalize it.
+//
+// superAdmin is a named case rather than an accident of the boolean: it acts
+// in every school and is not a school-level role, so it may finalize anywhere
+// (subject, as always, to the route's school scoping).
+func canFinalizeDraft(u domain.User, classID, assessmentType string) bool {
+	switch u.Role {
+	case domain.RoleSuperAdmin:
+		return true
+	case domain.RoleTeacher:
+		return classID != "" && classID == u.ClassID
+	case domain.RoleSchoolAdmin, domain.RoleHeadteacher:
+		return adminOnlyAssessmentTypes[assessmentType]
+	default:
+		return false
+	}
+}
+
 // listAssessments returns assessments, scoped for students/parents to their
 // own class and for teachers to their class (doc §16).
 func (s *Server) listAssessments(c *gin.Context) {

@@ -54,7 +54,7 @@ class StudentQrCard extends StatelessWidget {
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: AppColors.elevated,
         borderRadius: BorderRadius.circular(24),
         border: Border.all(color: AppColors.border),
         boxShadow: [
@@ -85,7 +85,7 @@ class StudentQrCard extends StatelessWidget {
                   height: 48,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    border: Border.all(color: AppTheme.gold, width: 1.5),
+                    border: Border.all(color: AppColors.gold, width: 1.5),
                     color: Colors.white.withValues(alpha: .12),
                   ),
                   alignment: Alignment.center,
@@ -131,7 +131,7 @@ class StudentQrCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Icon(
                   Icons.verified,
-                  color: AppTheme.gold,
+                  color: AppColors.gold,
                   size: 26,
                   semanticLabel: 'Verified student identity',
                 ),
@@ -140,7 +140,7 @@ class StudentQrCard extends StatelessWidget {
           ),
 
           // --- Gold hairline (the ~10% accent, one gesture) ---------
-          Container(height: 2, color: AppTheme.gold),
+          Container(height: 2, color: AppColors.gold),
 
           // --- QR on pure white + identity facts --------------------
           Padding(

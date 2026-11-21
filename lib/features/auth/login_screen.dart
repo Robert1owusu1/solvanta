@@ -168,27 +168,29 @@ class _LoginScreenState extends State<LoginScreen> {
                                 color: Colors.white.withValues(alpha: .14),
                                 borderRadius: BorderRadius.circular(24),
                               ),
-                              child: const Icon(Icons.auto_awesome,
-                                  size: 38, color: AppTheme.gold),
+                              child: Icon(Icons.auto_awesome,
+                                  size: 38, color: AppColors.gold),
                             ),
                             const SizedBox(height: 18),
-                            const Text('SOLVANTA',
+                            Text('SOLVANTA',
                                 style: TextStyle(
                                     fontSize: 32,
                                     fontWeight: .w800,
                                     letterSpacing: 6,
-                                    color: Colors.white)),
+                                    color: AppColors.onPrimary)),
                             const SizedBox(height: 8),
-                            const Text('Intelligence that illuminates possibility.',
+                            Text('Intelligence that illuminates possibility.',
                                 textAlign: TextAlign.center,
-                                style: TextStyle(color: Colors.white70)),
+                                style: TextStyle(
+                                    color: AppColors.onPrimary
+                                        .withValues(alpha: .7))),
                             const SizedBox(height: 6),
                             // Gold accent hairline under the wordmark.
                             Container(
                               height: 3,
                               width: 54,
                               decoration: BoxDecoration(
-                                color: AppTheme.gold,
+                                color: AppColors.gold,
                                 borderRadius: BorderRadius.circular(3),
                               ),
                             ),
@@ -361,11 +363,13 @@ class _LoginScreenState extends State<LoginScreen> {
                                           fontSize: 12.5,
                                           fontWeight: .w700,
                                           color: _email.text == a.$2
-                                              ? AppTheme.navy900
+                                              // Spec: text on a solid gold
+                                              // fill is #412402 in both modes.
+                                              ? AppColors.onGold
                                               : Colors.white,
                                         ),
                                         backgroundColor: _email.text == a.$2
-                                            ? AppTheme.gold
+                                            ? AppColors.gold
                                             : Colors.white.withValues(alpha: .12),
                                         side: BorderSide(
                                             color:

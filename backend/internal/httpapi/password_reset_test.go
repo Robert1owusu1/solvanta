@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"net/http"
 	"strings"
 	"testing"
@@ -75,5 +77,59 @@ func TestPasswordResetFlow(t *testing.T) {
 	if rec := do(r, "POST", "/auth/password/reset",
 		`{"token":"`+token+`","newPassword":"Another#12345"}`, nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("token reuse: got %d want 400", rec.Code)
+	}
+}
+
+// TestPasswordResetNeedsAnExplicitDevFlag pins the fix for the log-fallback
+// risk: with no mailer configured the only way to hand over a reset code is to
+// write it to the process log, so it must never happen just because SMTP is
+// absent — an unconfigured production looks exactly like an unconfigured dev
+// box. Only ENV=development (or "dev") may open that path; otherwise the
+// request fails loudly. The refusal must be identical for registered and
+// unregistered addresses, so it cannot double as an account oracle.
+func TestPasswordResetNeedsAnExplicitDevFlag(t *testing.T) {
+	t.Setenv("SMTP_HOST", "") // log-only provider: nothing is ever sent
+	t.Setenv("ENV", "")       // not an explicit development environment
+	r, _ := newTestServerWithStore(t, Config{})
+
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(prev)
+
+	// A registered address must not be accepted — and must not leak a code.
+	known := do(r, "POST", "/auth/password/forgot", `{"email":"efua.mensah@school.gh"}`, nil)
+	if known.Code < http.StatusBadRequest {
+		t.Fatalf("reset accepted with no mail service and no dev flag: %d (%s)",
+			known.Code, known.Body.String())
+	}
+	if tokenFromEmail(known.Body.String()) != "" {
+		t.Error("reset code handed back in the response while no mail service is configured")
+	}
+	// The actual leak: the code reaching the process log.
+	if strings.Contains(buf.String(), "password reset code") {
+		t.Error("reset code written to the log without an explicit development environment")
+	}
+
+	// The same refusal for an unknown address — no account enumeration.
+	unknown := do(r, "POST", "/auth/password/forgot", `{"email":"nobody@nowhere.gh"}`, nil)
+	if unknown.Code != known.Code {
+		t.Errorf("registered vs unregistered address answered differently: %d vs %d — enumeration",
+			known.Code, unknown.Code)
+	}
+	if tokenFromEmail(unknown.Body.String()) != "" {
+		t.Error("reset code handed back for an unregistered address")
+	}
+
+	// ENV is what opens the path, not the absence of SMTP (still unset).
+	buf.Reset()
+	t.Setenv("ENV", "development")
+	rec := do(r, "POST", "/auth/password/forgot", `{"email":"efua.mensah@school.gh"}`, nil)
+	if rec.Code != http.StatusOK {
+		t.Errorf("development flag should restore the reset path: got %d (%s)",
+			rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(buf.String(), "password reset code") {
+		t.Error("development environment should record the code it cannot send")
 	}
 }
