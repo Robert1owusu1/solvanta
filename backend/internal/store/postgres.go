@@ -3852,12 +3852,12 @@ func (p *Postgres) SaveAIRequest(r domain.GenRequest) error {
 
 // --- Assessments (doc §16) ---
 
-const assessmentColumns = `id, title, type, subject_id, class_id, date::text, COALESCE(created_by,''), max_score`
+const assessmentColumns = `id, title, type, subject_id, class_id, date::text, COALESCE(created_by,''), COALESCE(created_by_id,''), max_score`
 
 func scanAssessment(row interface{ Scan(...any) error }) (domain.Assessment, error) {
 	var a domain.Assessment
 	var maxScore sql.NullFloat64
-	err := row.Scan(&a.ID, &a.Title, &a.Type, &a.SubjectID, &a.ClassID, &a.Date, &a.CreatedBy, &maxScore)
+	err := row.Scan(&a.ID, &a.Title, &a.Type, &a.SubjectID, &a.ClassID, &a.Date, &a.CreatedBy, &a.CreatedByID, &maxScore)
 	if maxScore.Valid {
 		v := maxScore.Float64
 		a.MaxScore = &v
@@ -3959,13 +3959,14 @@ func (p *Postgres) SaveAssessment(a domain.Assessment) error {
 	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(contextTODO(), `
-		INSERT INTO assessments (id, title, type, subject_id, class_id, date, created_by, max_score)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		INSERT INTO assessments (id, title, type, subject_id, class_id, date, created_by, created_by_id, max_score)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 		ON CONFLICT (id) DO UPDATE SET
 			title = EXCLUDED.title, type = EXCLUDED.type, subject_id = EXCLUDED.subject_id,
 			class_id = EXCLUDED.class_id, date = EXCLUDED.date, created_by = EXCLUDED.created_by,
-			max_score = EXCLUDED.max_score`,
-		a.ID, a.Title, a.Type, a.SubjectID, a.ClassID, a.Date, nullStr(a.CreatedBy), nullFloat(a.MaxScore)); err != nil {
+			created_by_id = EXCLUDED.created_by_id, max_score = EXCLUDED.max_score`,
+		a.ID, a.Title, a.Type, a.SubjectID, a.ClassID, a.Date, nullStr(a.CreatedBy),
+		nullStr(a.CreatedByID), nullFloat(a.MaxScore)); err != nil {
 		p.errLog("SaveAssessment", err)
 		return err
 	}
@@ -4003,9 +4004,10 @@ func (p *Postgres) SaveAssessmentWithMarks(a domain.Assessment, subs []domain.Su
 	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(contextTODO(), `
-		INSERT INTO assessments (id, title, type, subject_id, class_id, date, created_by, max_score)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		a.ID, a.Title, a.Type, a.SubjectID, a.ClassID, a.Date, nullStr(a.CreatedBy), nullFloat(a.MaxScore)); err != nil {
+		INSERT INTO assessments (id, title, type, subject_id, class_id, date, created_by, created_by_id, max_score)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		a.ID, a.Title, a.Type, a.SubjectID, a.ClassID, a.Date, nullStr(a.CreatedBy),
+		nullStr(a.CreatedByID), nullFloat(a.MaxScore)); err != nil {
 		p.errLog("SaveAssessmentWithMarks assessment", err)
 		return err
 	}

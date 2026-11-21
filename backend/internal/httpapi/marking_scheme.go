@@ -152,6 +152,15 @@ func (s *Server) createMarkingScheme(c *gin.Context) {
 			fail(c, http.StatusForbidden, "You may only create schemes for your own class")
 			return
 		}
+		// Same subject rule as the paper itself: a science teacher cannot write
+		// the answer key for a mathematics paper. The paper's uploader is
+		// always allowed, so a legacy paper stays maintainable.
+		if !s.teacherTeachesSubject(c, u, a.SubjectID, a.ClassID) &&
+			!assessmentAuthoredBy(a, u) {
+			fail(c, http.StatusForbidden,
+				"You may only create schemes for the subjects you teach")
+			return
+		}
 	} else {
 		a, ok := s.db(c).AssignmentByID(body.AssignmentID)
 		if !ok {
@@ -526,6 +535,17 @@ func (s *Server) canWriteScheme(c *gin.Context, u domain.User, ms domain.Marking
 	if !canWriteSchemeFor(u, classID) {
 		fail(c, http.StatusForbidden, "You may only "+verb+" schemes for your own class")
 		return false
+	}
+	// An assessment scheme also inherits the paper's subject rule. An
+	// assignment has no subject gate here: it follows the class rule only.
+	if ms.AssessmentID != "" {
+		if a, ok := s.db(c).AssessmentByID(ms.AssessmentID); ok &&
+			!s.teacherTeachesSubject(c, u, a.SubjectID, a.ClassID) &&
+			!assessmentAuthoredBy(a, u) {
+			fail(c, http.StatusForbidden,
+				"You may only "+verb+" schemes for the subjects you teach")
+			return false
+		}
 	}
 	return true
 }

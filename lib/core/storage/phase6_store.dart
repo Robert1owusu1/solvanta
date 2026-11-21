@@ -9,6 +9,9 @@ class Phase6Store {
   static const _safetyPacksKey = 'solvanta.safety_packs_v1';
   static const _safetyCompletionsKey = 'solvanta.safety_completions_v1';
   static const _coverKey = 'solvanta.cover_assignments_v1';
+  static const _roomsKey = 'solvanta.rooms_v1';
+  static const _roomBookingsKey = 'solvanta.room_bookings_v1';
+  static const _seatingPlansKey = 'solvanta.seating_plans_v1';
 
   Future<List<Map<String, dynamic>>> loadLessonsJson() async {
     final prefs = await DataStore.instance();
@@ -40,6 +43,39 @@ class Phase6Store {
   Future<void> saveCoverJson(List<Map<String, dynamic>> list) async {
     final prefs = await DataStore.instance();
     await prefs.setString(_coverKey, jsonEncode(list));
+  }
+
+  // Rooms, bookings and exam seating are server-authoritative school
+  // collections. A fresh install starts empty; nothing is invented.
+  Future<List<Map<String, dynamic>>> loadRoomsJson() =>
+      _loadList(_roomsKey);
+
+  Future<void> saveRoomsJson(List<Map<String, dynamic>> list) =>
+      _saveList(_roomsKey, list);
+
+  Future<List<Map<String, dynamic>>> loadRoomBookingsJson() =>
+      _loadList(_roomBookingsKey);
+
+  Future<void> saveRoomBookingsJson(List<Map<String, dynamic>> list) =>
+      _saveList(_roomBookingsKey, list);
+
+  Future<List<Map<String, dynamic>>> loadSeatingPlansJson() =>
+      _loadList(_seatingPlansKey);
+
+  Future<void> saveSeatingPlansJson(List<Map<String, dynamic>> list) =>
+      _saveList(_seatingPlansKey, list);
+
+  Future<List<Map<String, dynamic>>> _loadList(String key) async {
+    final prefs = await DataStore.instance();
+    final raw = prefs.getString(key);
+    if (raw == null) return <Map<String, dynamic>>[];
+    final list = jsonDecode(raw) as List;
+    return list.cast<Map<String, dynamic>>();
+  }
+
+  Future<void> _saveList(String key, List<Map<String, dynamic>> list) async {
+    final prefs = await DataStore.instance();
+    await prefs.setString(key, jsonEncode(list));
   }
 
   Future<List<Map<String, dynamic>>> loadResourcesJson() async {

@@ -4,6 +4,7 @@ import '../../features/admin/structure_repository.dart';
 import '../api/api_client.dart';
 import '../models/class_room.dart';
 import '../models/role.dart';
+import '../models/structure.dart';
 import '../models/user.dart';
 
 /// The classes a signed-in teacher may work in (workflow IT-3).
@@ -53,6 +54,60 @@ abstract final class TeacherScope {
   static Future<Set<String>> _cached(String userId) async {
     final prefs = await SharedPreferences.getInstance();
     return (prefs.getStringList(_key(userId)) ?? const []).toSet();
+  }
+
+  /// The subjects [user] may upload a paper for in [classId], mirroring the
+  /// API's `teacherTeachesSubject` (IT-4).
+  ///
+  /// `null` means "no restriction": a leader, or a workspace with no staff or
+  /// class-subject configuration so far. A teacher's own papers count too, so a
+  /// legacy paper stays editable even if the subject was never allocated.
+  static Set<String>? allowedSubjects({
+    required User user,
+    required String classId,
+    required List<StaffAssignment> allocations,
+    required List<ClassSubject> classSubjects,
+    Set<String> owned = const {},
+  }) {
+    if (user.role != AppRole.teacher) return null;
+    final mine = allocations.where((a) => a.userId == user.id).toList();
+    if (mine.isNotEmpty) {
+      return {...mine.map((a) => a.subjectId), ...owned};
+    }
+    final configured = {
+      for (final cs in classSubjects)
+        if (cs.classId == classId) cs.subjectId,
+    };
+    if (configured.isEmpty) return null;
+    return {...configured, ...owned};
+  }
+
+  /// Loads the real allocation/configuration rows for [user].
+  ///
+  /// Offline, or with no backend, this returns `null` (no client-side
+  /// restriction): the server remains the enforcement point, and a refusal is
+  /// surfaced by the app's rejection SnackBar.
+  static Future<Set<String>?> subjectsFor(
+    User user,
+    String classId, {
+    Set<String> owned = const {},
+  }) async {
+    if (user.role != AppRole.teacher) return null;
+    if (!ApiClient.isConfigured) return null;
+    try {
+      final repo = StructureRepository();
+      final allocations = await repo.staffAssignments();
+      final classSubjects = await repo.classSubjects();
+      return allowedSubjects(
+        user: user,
+        classId: classId,
+        allocations: allocations,
+        classSubjects: classSubjects,
+        owned: owned,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<void> _save(String userId, Set<String> ids) async {

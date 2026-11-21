@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"net/http"
+	"sort"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -42,9 +44,44 @@ type transferCounts struct {
 	Students       int `json:"students"`
 	Assessments    int `json:"assessments"`
 	Scores         int `json:"scores"`
+	Teachers       int `json:"teachers"`
 	MarkingDrafts  int `json:"markingDrafts"`
 	MarkingSchemes int `json:"markingSchemes"`
 	ScanImages     int `json:"scanImages"`
+}
+
+// teachingAccounts lists every account a workspace transfer must move: the
+// owner, the one co-admin and the teachers, owner first then by name.
+func teachingAccounts(src store.Store) []domain.User {
+	owner := src.School().OwnerUserID
+	var out []domain.User
+	for _, u := range src.Users() {
+		switch u.Role {
+		case domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher:
+			out = append(out, u)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if (out[i].ID == owner) != (out[j].ID == owner) {
+			return out[i].ID == owner
+		}
+		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+	})
+	return out
+}
+
+// emailTaken reports whether email already belongs to another tenant or to an
+// account in the destination. The source workspace's own directory entry is
+// not a clash: it is the one being moved.
+func emailTaken(s *Server, dst store.Store, email, srcID, dstID string) bool {
+	if email == "" {
+		return false
+	}
+	if _, found := dst.UserByEmail(email); found {
+		return true
+	}
+	home, found := s.tenants.SchoolForEmail(email)
+	return found && home != srcID && home != dstID
 }
 
 // transferSource validates the request and returns the source (independent) and
@@ -89,7 +126,7 @@ func transferBody(c *gin.Context) transferRequest {
 
 // countsAndConflicts tallies what would move and the conflicts the super admin
 // must resolve. Shared by preview and execute (execute re-checks).
-func countsAndConflicts(src, dst store.Store, ownerEmail string, emailHome string) (transferCounts, []transferConflict) {
+func (s *Server) countsAndConflicts(src, dst store.Store, srcID, dstID string) (transferCounts, []transferConflict) {
 	var counts transferCounts
 	var conflicts []transferConflict
 
@@ -97,7 +134,9 @@ func countsAndConflicts(src, dst store.Store, ownerEmail string, emailHome strin
 	for _, c := range dst.Classes() {
 		targetClasses[c.ID] = true
 	}
+	sourceClasses := map[string]bool{}
 	for _, sc := range src.Classes() {
+		sourceClasses[sc.ID] = true
 		counts.Classes++
 		if targetClasses[sc.ID] {
 			conflicts = append(conflicts, transferConflict{
@@ -123,6 +162,34 @@ func countsAndConflicts(src, dst store.Store, ownerEmail string, emailHome strin
 		}
 	}
 
+	// Each teacher either moves (keeping their class) or is skipped on an email
+	// clash. A dangling class reference cannot be carried over, so it is
+	// reported instead of silently dropped.
+	seenUnassignable := map[string]bool{}
+	for _, t := range teachingAccounts(src) {
+		counts.Teachers++
+		if emailTaken(s, dst, t.Email, srcID, dstID) {
+			conflicts = append(conflicts, transferConflict{
+				Kind: "emailClash", ID: t.Email,
+				Detail: t.Name + " (" + t.Email + ") already has an account; this teacher will be skipped"})
+		}
+		addUnassignable := func(classID string) {
+			if classID == "" || sourceClasses[classID] || seenUnassignable[t.ID+"/"+classID] {
+				return
+			}
+			seenUnassignable[t.ID+"/"+classID] = true
+			conflicts = append(conflicts, transferConflict{
+				Kind: "unassignableClass", ID: classID,
+				Detail: t.Name + " is assigned to class " + classID + ", which does not exist in the workspace"})
+		}
+		addUnassignable(t.ClassID)
+		for _, a := range src.StaffAssignments() {
+			if a.UserID == t.ID {
+				addUnassignable(a.ClassID)
+			}
+		}
+	}
+
 	counts.Assessments = len(src.Assessments())
 	subs := src.Submissions()
 	counts.Scores = len(subs)
@@ -130,15 +197,6 @@ func countsAndConflicts(src, dst store.Store, ownerEmail string, emailHome strin
 	for _, sub := range subs {
 		counts.MarkingDrafts += len(src.MarkingDraftsForSubmission(sub.ID))
 		counts.ScanImages += len(src.ScanPages(sub.ID))
-	}
-
-	// The owner's sign-in email clashes when the destination already holds it.
-	if ownerEmail != "" && emailHome != "" {
-		if _, found := dst.UserByEmail(ownerEmail); found {
-			conflicts = append(conflicts, transferConflict{
-				Kind: "emailClash", ID: ownerEmail,
-				Detail: "the school already has an account with this email"})
-		}
 	}
 	return counts, conflicts
 }
@@ -152,14 +210,23 @@ func (s *Server) transferPreview(c *gin.Context) {
 	}
 	owner := src.School().OwnerUserID
 	ownerUser, _ := src.UserByID(owner)
-	emailHome, _ := s.tenants.SchoolForEmail(ownerUser.Email)
-	counts, conflicts := countsAndConflicts(src, dst, ownerUser.Email, emailHome)
+	counts, conflicts := s.countsAndConflicts(src, dst, srcID, dstID)
+	teachers := []gin.H{}
+	for _, u := range teachingAccounts(src) {
+		teachers = append(teachers, gin.H{
+			"id": u.ID, "name": u.Name, "email": u.Email,
+			"classId": u.ClassID, "role": u.Role,
+		})
+	}
 	sendJSON(c, gin.H{
 		"sourceSchoolId": srcID,
 		"targetSchoolId": dstID,
-		"teacher":        gin.H{"id": ownerUser.ID, "name": ownerUser.Name, "email": ownerUser.Email},
-		"counts":         counts,
-		"conflicts":      conflicts,
+		"teacher": gin.H{
+			"id": ownerUser.ID, "name": ownerUser.Name, "email": ownerUser.Email,
+		},
+		"teachers":  teachers,
+		"counts":    counts,
+		"conflicts": conflicts,
 	})
 }
 
@@ -208,7 +275,85 @@ func (s *Server) transferExecute(c *gin.Context) {
 		}
 	}
 
-	// 2. Students.
+	// 2. Teaching accounts: the owner, the co-admin and every teacher. Each
+	// becomes a normal teacher in the school, keeps their main class, and gets
+	// an id remap when the destination already uses theirs. A destination email
+	// clash marks only that account as skipped — it never fails the whole move.
+	userMap := map[string]string{}
+	movedTeachers := []gin.H{}
+	skipped := []gin.H{}
+	for _, t := range teachingAccounts(src) {
+		if emailTaken(s, dst, t.Email, srcID, dstID) {
+			skipped = append(skipped, gin.H{
+				"id": t.ID, "name": t.Name, "email": t.Email,
+				"reason": "an account with this email already exists in the school",
+			})
+			continue
+		}
+		newUID := t.ID
+		if _, ex := dst.UserByID(newUID); ex {
+			newUID = newID("USR")
+		}
+		moved := t
+		moved.ID = newUID
+		moved.Role = domain.RoleTeacher
+		moved.SchoolID = dstID
+		moved.ClassID = ""
+		if mapped, okc := classMap[t.ClassID]; okc {
+			moved.ClassID = mapped
+		}
+		if moved.Email != "" {
+			if err := s.tenants.ReassignEmail(moved.Email, srcID, dstID, newUID); err != nil {
+				skipped = append(skipped, gin.H{
+					"id": t.ID, "name": t.Name, "email": t.Email,
+					"reason": "the email directory could not be moved",
+				})
+				continue
+			}
+		}
+		if writeFailed(c, dst.SaveUser(moved)) {
+			return
+		}
+		userMap[t.ID] = newUID
+		idMap[t.ID] = newUID
+		movedTeachers = append(movedTeachers, gin.H{
+			"id": newUID, "name": moved.Name, "email": moved.Email,
+			"classId": moved.ClassID,
+		})
+	}
+
+	// 3. Staff allocations follow their teacher and class, so a moved teacher
+	// keeps the classes and subjects they taught. An academic year that does
+	// not exist in the destination is cleared rather than left dangling.
+	for _, a := range src.StaffAssignments() {
+		newUID, moved := userMap[a.UserID]
+		if !moved {
+			continue
+		}
+		newCID, okc := classMap[a.ClassID]
+		if !okc {
+			continue
+		}
+		newAID := a.ID
+		if _, ex := dst.StaffAssignmentByID(newAID); ex {
+			newAID = newID("SAS")
+		}
+		na := a
+		na.ID = newAID
+		na.UserID = newUID
+		na.ClassID = newCID
+		if na.AcademicYearID != "" {
+			if _, ok := dst.AcademicYearByID(na.AcademicYearID); !ok {
+				na.AcademicYearID = ""
+			}
+		}
+		if writeFailed(c, dst.SaveStaffAssignment(na)) {
+			return
+		}
+		idMap[a.ID] = newAID
+	}
+
+	// 4. Students.
 	studentMap := map[string]string{}
 	for _, ss := range src.Students() {
 		newSID := remapped("STU", ss.ID, func(id string) bool { _, ex := dst.StudentByID(id); return ex })
@@ -226,7 +371,7 @@ func (s *Server) transferExecute(c *gin.Context) {
 		}
 	}
 
-	// 3. Assessments.
+	// 5. Assessments.
 	assessmentMap := map[string]string{}
 	for _, sa := range src.Assessments() {
 		newAID := remapped("ASSMT", sa.ID, func(id string) bool { _, ex := dst.AssessmentByID(id); return ex })
@@ -236,12 +381,22 @@ func (s *Server) transferExecute(c *gin.Context) {
 		if mapped, okc := classMap[sa.ClassID]; okc {
 			na.ClassID = mapped
 		}
+		// Point the author at the moved account. When the author was skipped (or
+		// cannot be found), clear the id rather than risk matching a different
+		// destination user with the same id; the name fallback still applies.
+		if na.CreatedByID != "" {
+			if mapped, okc := idMap[na.CreatedByID]; okc {
+				na.CreatedByID = mapped
+			} else if _, inSource := src.UserByID(na.CreatedByID); inSource {
+				na.CreatedByID = ""
+			}
+		}
 		if writeFailed(c, dst.SaveAssessment(na)) {
 			return
 		}
 	}
 
-	// 4. Submissions (scores).
+	// 6. Submissions (scores).
 	for _, sub := range src.Submissions() {
 		ns := sub
 		ns.ID = idMap[sub.ID] // usually fresh; keep map complete
@@ -263,29 +418,7 @@ func (s *Server) transferExecute(c *gin.Context) {
 		}
 	}
 
-	// 5. The teacher becomes a normal teacher in the school. Re-point the email
-	// directory first so SaveUser's claim sees the destination, not the source.
-	newOwnerID := owner.ID
-	if _, ex := dst.UserByID(owner.ID); ex {
-		newOwnerID = newID("USR")
-	}
-	idMap[owner.ID] = newOwnerID
-	if owner.Email != "" {
-		if err := s.tenants.ReassignEmail(owner.Email, srcID, dstID, newOwnerID); err != nil {
-			fail(c, http.StatusInternalServerError, "Could not move the teacher's account")
-			return
-		}
-	}
-	movedOwner := owner
-	movedOwner.ID = newOwnerID
-	movedOwner.Role = domain.RoleTeacher
-	movedOwner.SchoolID = dstID
-	movedOwner.ClassID = ""
-	if writeFailed(c, dst.SaveUser(movedOwner)) {
-		return
-	}
-
-	// 6. Archive the workspace read-only and suspend its subscription. It is
+	// 7. Archive the workspace read-only and suspend its subscription. It is
 	// never deleted automatically.
 	srcSchool.Archived = true
 	if writeFailed(c, src.SaveSchool(srcSchool)) {
@@ -293,9 +426,10 @@ func (s *Server) transferExecute(c *gin.Context) {
 	}
 	_ = s.tenants.SetSuspended(srcID, true)
 
-	// 7. Audit in both tenants.
+	// 8. Audit in both tenants.
 	detail := "Transferred workspace " + srcID + " into school " + dstID +
-		" (" + itoa(len(src.Students())) + " students)"
+		" (" + itoa(len(src.Students())) + " students, " +
+		itoa(len(movedTeachers)) + " teachers, " + itoa(len(skipped)) + " skipped)"
 	src.AddAudit(domain.AuditEntry{ID: newID("AUD"), Action: "workspace.transfer.out",
 		Actor: currentUser(c).Name, Target: srcID, Detail: detail, Timestamp: now()})
 	dst.AddAudit(domain.AuditEntry{ID: newID("AUD"), Action: "workspace.transfer.in",
@@ -304,7 +438,10 @@ func (s *Server) transferExecute(c *gin.Context) {
 	sendJSON(c, gin.H{
 		"sourceSchoolId": srcID,
 		"targetSchoolId": dstID,
-		"teacherUserId":  newOwnerID,
+		"teacherUserId":  userMap[owner.ID],
+		"teacherUserIds": userMap,
+		"teachers":       movedTeachers,
+		"skipped":        skipped,
 		"idMap":          idMap,
 		"archived":       true,
 	})

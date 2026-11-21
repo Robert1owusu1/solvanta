@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -131,6 +132,15 @@ func (s *Server) createAssessment(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "classId does not exist")
 		return
 	}
+	if !s.teacherCoversClass(c, u, body.ClassID) {
+		fail(c, http.StatusForbidden, "You may only create papers for your classes")
+		return
+	}
+	if !s.teacherTeachesSubject(c, u, body.SubjectID, body.ClassID) {
+		fail(c, http.StatusForbidden,
+			"You may only create papers for the subjects you teach")
+		return
+	}
 	// A "score-only" assessment carries an explicit max score and no questions
 	// (a school marks it on paper and records only the final mark). Otherwise at
 	// least one question is required, as before.
@@ -151,15 +161,16 @@ func (s *Server) createAssessment(c *gin.Context) {
 		}
 	}
 	a := domain.Assessment{
-		ID:        firstNonEmpty(body.ID, newID("ASSMT")),
-		Title:     body.Title,
-		Type:      body.Type,
-		SubjectID: body.SubjectID,
-		ClassID:   body.ClassID,
-		Date:      firstNonEmpty(body.Date, today()),
-		CreatedBy: firstNonEmpty(body.CreatedBy, u.Name),
-		Questions: body.Questions,
-		MaxScore:  body.MaxScore,
+		ID:          firstNonEmpty(body.ID, newID("ASSMT")),
+		Title:       body.Title,
+		Type:        body.Type,
+		SubjectID:   body.SubjectID,
+		ClassID:     body.ClassID,
+		Date:        firstNonEmpty(body.Date, today()),
+		CreatedBy:   u.Name,
+		CreatedByID: u.ID,
+		Questions:   body.Questions,
+		MaxScore:    body.MaxScore,
 	}
 	if writeFailed(c, s.db(c).SaveAssessment(a)) {
 		return
@@ -493,6 +504,54 @@ func (s *Server) assessmentResults(c *gin.Context) {
 }
 
 // --- helpers ---
+
+// assessmentAuthoredBy reports whether u uploaded a paper. CreatedByID is the
+// stable identity; legacy rows (no id) fall back to the display name, which is
+// the only thing older papers stored.
+func assessmentAuthoredBy(a domain.Assessment, u domain.User) bool {
+	if a.CreatedByID != "" {
+		return a.CreatedByID == u.ID
+	}
+	return strings.EqualFold(strings.TrimSpace(a.CreatedBy), strings.TrimSpace(u.Name))
+}
+
+// teacherTeachesSubject is the subject half of the assessment rule: a teacher
+// may upload a paper only for a subject they are allocated to. When the
+// workspace has no allocation for them, the subjects configured for the paper's
+// class decide; when neither exists, the old behaviour (any subject) is kept so
+// an unconfigured school does not lose the feature.
+func (s *Server) teacherTeachesSubject(c *gin.Context, u domain.User, subjectID, classID string) bool {
+	if u.Role != domain.RoleTeacher {
+		return true
+	}
+	if subjectID == "" {
+		return false
+	}
+	allocated := false
+	for _, a := range s.db(c).StaffAssignments() {
+		if a.UserID != u.ID {
+			continue
+		}
+		allocated = true
+		if a.SubjectID == subjectID {
+			return true
+		}
+	}
+	if allocated {
+		return false
+	}
+	configured := false
+	for _, cs := range s.db(c).ClassSubjects() {
+		if cs.ClassID != classID {
+			continue
+		}
+		configured = true
+		if cs.SubjectID == subjectID {
+			return true
+		}
+	}
+	return !configured
+}
 
 // formatMarks prints a mark without dropping a half: 7.5 stays 7.5 rather
 // than truncating to 7, and whole marks print without a trailing ".0".

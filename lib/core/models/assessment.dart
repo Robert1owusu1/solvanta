@@ -28,6 +28,11 @@ class Assessment {
   final String classId;
   final String date;
   final String createdBy;
+
+  /// The uploader's `USR-…` id. What authorises an edit server-side: display
+  /// names are not unique. Empty on legacy papers, which fall back to a
+  /// case-insensitive [createdBy] name match.
+  final String createdById;
   final List<Question> questions;
 
   /// Explicit total for a "score-only" assessment (marked on paper, no
@@ -42,6 +47,7 @@ class Assessment {
     required this.classId,
     required this.date,
     required this.createdBy,
+    this.createdById = '',
     required this.questions,
     this.maxScore,
   });
@@ -64,6 +70,7 @@ class Assessment {
         classId: json['classId'] as String,
         date: (json['date'] ?? '') as String,
         createdBy: (json['createdBy'] ?? '') as String,
+        createdById: (json['createdById'] ?? '') as String,
         questions: ((json['questions'] ?? const []) as List)
             .map((e) => Question.fromJson(e as Map<String, dynamic>))
             .toList(),
@@ -78,6 +85,7 @@ class Assessment {
         'classId': classId,
         'date': date,
         'createdBy': createdBy,
+        if (createdById.isNotEmpty) 'createdById': createdById,
         'questions': questions.map((e) => e.toJson()).toList(),
         if (maxScore != null) 'maxScore': maxScore,
       };

@@ -70,20 +70,55 @@ class _WorkspaceTransferScreenState extends State<WorkspaceTransferScreen> {
       context,
       title: 'Transfer into ${widget.target.name}?',
       message:
-          'This moves the workspace’s classes, students, assessments and '
-          'scores into ${widget.target.name}, makes the teacher one of its '
-          'teachers, and archives the workspace read-only. It cannot be undone.',
+          'This moves the workspace’s classes, students, teachers, assessments '
+          'and scores into ${widget.target.name}, keeps each teacher’s class, '
+          'and archives the workspace read-only. A teacher whose email already '
+          'exists is skipped and reported. It cannot be undone.',
       confirmLabel: 'Transfer',
     );
     if (!ok) return;
     setState(() => _busy = true);
     try {
-      await _api.post('/api/schools/${widget.target.id}/transfers', {
+      final res = await _api.post('/api/schools/${widget.target.id}/transfers', {
         'sourceSchoolId': source.id,
         'classDecisions': {for (final id in _merge) id: 'merge'},
-      });
+      }) as Map<String, dynamic>?;
       if (!mounted) return;
-      svSnack(context, 'Workspace transferred into ${widget.target.name}.');
+      final skipped = ((res?['skipped'] ?? const []) as List)
+          .cast<Map<String, dynamic>>();
+      if (skipped.isEmpty) {
+        svSnack(context, 'Workspace transferred into ${widget.target.name}.');
+      } else {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Transferred, with teachers skipped'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${skipped.length} teacher account(s) could not move:'),
+                const SizedBox(height: 8),
+                for (final t in skipped)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      '${t['name']} (${t['email']}): ${t['reason']}',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                  ),
+              ],
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
+      }
+      if (!mounted) return;
       Navigator.of(context).pop(true);
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -177,6 +212,7 @@ class _WorkspaceTransferScreenState extends State<WorkspaceTransferScreen> {
           children: [
             _stat('Classes', n('classes')),
             _stat('Students', n('students')),
+            _stat('Teachers', n('teachers')),
             _stat('Assessments', n('assessments')),
             _stat('Scores', n('scores')),
             _stat('Marking drafts', n('markingDrafts')),

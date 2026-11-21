@@ -429,14 +429,18 @@ func (q Question) IsObjective() bool {
 // Read the total through EffectiveTotal, never TotalMarks directly, so a
 // score-only paper is never treated as being out of 0.
 type Assessment struct {
-	ID        string     `json:"id"`
-	Title     string     `json:"title"`
-	Type      string     `json:"type"`
-	SubjectID string     `json:"subjectId"`
-	ClassID   string     `json:"classId"`
-	Date      string     `json:"date"`
-	CreatedBy string     `json:"createdBy"`
-	Questions []Question `json:"questions"`
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Type      string `json:"type"`
+	SubjectID string `json:"subjectId"`
+	ClassID   string `json:"classId"`
+	Date      string `json:"date"`
+	CreatedBy string `json:"createdBy"`
+	// CreatedByID is the uploader's user id. It is what authorises an edit:
+	// created_by holds the display name, which is not unique. Legacy rows have
+	// an empty id and fall back to a case-insensitive name match.
+	CreatedByID string     `json:"createdById,omitempty"`
+	Questions   []Question `json:"questions"`
 	// MaxScore is the explicit total for a score-only assessment. Nullable: a
 	// nil pointer means "derive from the questions", a set one wins.
 	MaxScore *float64 `json:"maxScore,omitempty"`
@@ -848,6 +852,22 @@ const (
 	// substitute, the class and leadership all need to see it — and only school
 	// leaders write it.
 	RecordCoverAssignments = "cover_assignments"
+	// RecordRooms is the school's physical-space registry: name, building,
+	// capacity and the examination grid (rows × columns). School-scoped reads;
+	// only leaders configure rooms. Exam seating and conflict-free bookings
+	// build on it.
+	RecordRooms = "rooms"
+	// RecordRoomBookings holds one reservation of a room for a date and time
+	// window. The server refuses an overlapping reservation of the same room,
+	// so a hall cannot be double-booked by ordinary saves. School-scoped; any
+	// staff member may book, with the booker stamped from the session.
+	RecordRoomBookings = "room_bookings"
+	// RecordSeatingPlans holds one exam seating plan: the exam identity, room,
+	// classes, invigilators and the generated grid of candidates. A snapshot —
+	// the roster is copied into the plan so a later promotion does not rewrite
+	// a seating chart already printed and pinned to the hall door. Reads are
+	// staff-only because the plan names pupils.
+	RecordSeatingPlans = "seating_plans"
 )
 
 // Record is one entry of a collection the server stores on the client's

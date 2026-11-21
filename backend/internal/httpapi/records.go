@@ -73,6 +73,13 @@ var recordKinds = map[string]recordKind{
 		domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher}},
 	// Any signed-in user registers their own device push tokens.
 	domain.RecordPushTokens: {scope: scopeOwner},
+	// Rooms, bookings and exam seating. The registry is leadership-owned;
+	// staff may reserve a room and build a seating plan. A seating plan names
+	// pupils, so its reads are staff-only even though the record is
+	// school-scoped (a parent must never receive the whole roster).
+	domain.RecordRooms:        {scope: scopeSchool, writers: roomWriters, readable: staffOnly, check: checkRoom},
+	domain.RecordRoomBookings: {scope: scopeSchool, writers: staffRoles, readable: staffOnly, check: checkRoomBooking},
+	domain.RecordSeatingPlans: {scope: scopeSchool, writers: staffRoles, readable: staffOnly, check: checkSeatingPlan},
 }
 
 // recordFields are the fields lifted out of a record's JSON.
@@ -181,6 +188,15 @@ func (s *Server) saveRecord(c *gin.Context) {
 			return
 		}
 	}
+	// Rooms and exam seating are school operations: an independent workspace
+	// has no site registry, no invigilation and no examinations officer.
+	if kind == domain.RecordRooms || kind == domain.RecordRoomBookings ||
+		kind == domain.RecordSeatingPlans {
+		if !domain.SchoolAllows(s.db(c).School().EffectiveKind(), domain.FeatRooms) {
+			fail(c, http.StatusForbidden, "This workspace does not include rooms and seating")
+			return
+		}
+	}
 	u := currentUser(c)
 	raw, err := io.ReadAll(c.Request.Body)
 	if err != nil {
@@ -254,6 +270,15 @@ func (s *Server) deleteRecord(c *gin.Context) {
 	if k.readable != nil && kind == domain.RecordTermReports && isApprovedReport(r) {
 		fail(c, http.StatusConflict, "An approved report can't be deleted; reopen it first")
 		return
+	}
+	// A room booking belongs to the member of staff who made it; only
+	// leadership may cancel somebody else's.
+	if kind == domain.RecordRoomBookings && !roleIn(u.Role, roomWriters) {
+		if b, ok := decodeRecordBody[roomBookingBody](r.Data); ok &&
+			b.BookedByID != "" && b.BookedByID != u.ID {
+			fail(c, http.StatusForbidden, "This booking belongs to another member of staff")
+			return
+		}
 	}
 	if writeFailed(c, s.db(c).DeleteRecord(kind, r.ID)) {
 		return

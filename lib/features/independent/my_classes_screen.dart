@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../../core/models/capabilities.dart';
 import '../../core/models/class_room.dart';
 import '../../core/models/school.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/ui_kit.dart';
 import '../admin/admin_repository.dart';
 import '../admin/grading_settings_screen.dart';
+import '../settings/my_plan_screen.dart';
 import '../students/students_repository.dart';
 
 /// The independent teacher's own class structure.
@@ -55,6 +57,38 @@ class _MyClassesScreenState extends State<MyClassesScreen> {
     if (mounted) svSnack(context, message, error: error);
   }
 
+  /// Whether the plan's class limit is already used up. A stream is a class
+  /// row, so adding one counts too. Unknown/absent limit means unlimited.
+  bool _atClassLimit(List<ClassRoom> classes) {
+    final limit = Capabilities.currentBilling?.plan.limits['max_classes'];
+    return limit != null && classes.length >= limit;
+  }
+
+  Future<void> _openPlans() => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const MyPlanScreen()),
+      );
+
+  Future<void> _promptUpgrade(String message) async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Class limit reached'),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('See plans'),
+          ),
+        ],
+      ),
+    );
+    if (go == true && mounted) await _openPlans();
+  }
+
   /// The server's class id convention is the class code (NAME+STREAM), so the
   /// id is derived here exactly as the rest of the app derives it.
   static String _classId(String name, String stream) =>
@@ -70,6 +104,14 @@ class _MyClassesScreenState extends State<MyClassesScreen> {
     final name = TextEditingController();
     final streams = TextEditingController(text: 'A');
     final snap = await _data;
+    if (!mounted) return;
+    if (_atClassLimit(snap.classes)) {
+      final limit = Capabilities.currentBilling?.plan.limits['max_classes'];
+      await _promptUpgrade(
+          'You are using all $limit classes on your current plan. '
+          'Upgrade to add more classes or streams.');
+      return;
+    }
     final existingKeys = {
       for (final c in snap.classes) _key(c.name, c.stream),
     };
@@ -154,6 +196,13 @@ class _MyClassesScreenState extends State<MyClassesScreen> {
     final streams = TextEditingController();
     final snap = await _data;
     if (!mounted) return;
+    if (_atClassLimit(snap.classes)) {
+      final limit = Capabilities.currentBilling?.plan.limits['max_classes'];
+      await _promptUpgrade(
+          'A stream is its own class row, and you are using all $limit '
+          'classes on your current plan. Upgrade to add more streams.');
+      return;
+    }
     final existingKeys = {
       for (final c in snap.classes) _key(c.name, c.stream),
     };
@@ -401,6 +450,10 @@ class _MyClassesScreenState extends State<MyClassesScreen> {
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         _workspaceCard(data, totalStudents),
+        if (_atClassLimit(data.classes)) ...[
+          const SizedBox(height: 12),
+          _classLimitCard(data.classes.length),
+        ],
         const SizedBox(height: 12),
         Card(
           child: ListTile(
@@ -438,6 +491,23 @@ class _MyClassesScreenState extends State<MyClassesScreen> {
           for (final entry in groups.entries)
             _classGroup(entry.key, entry.value, data.rosters),
       ],
+    );
+  }
+
+  Widget _classLimitCard(int used) {
+    final limit = Capabilities.currentBilling?.plan.limits['max_classes'] ?? used;
+    return Card(
+      color: AppColors.warningBg,
+      child: ListTile(
+        leading: Icon(Icons.speed, color: AppColors.warning),
+        title: const Text('Class limit reached',
+            style: TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Text('$used of $limit class rows used on your current plan.'),
+        trailing: TextButton(
+          onPressed: _openPlans,
+          child: const Text('Upgrade'),
+        ),
+      ),
     );
   }
 

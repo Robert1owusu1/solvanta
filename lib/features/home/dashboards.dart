@@ -65,6 +65,7 @@ import '../reports/independent_report_screen.dart';
 import '../reports/transcripts_screen.dart';
 import '../reports/reports_screen.dart';
 import '../resources/resources_screen.dart';
+import '../rooms/rooms_screen.dart';
 import '../safety/safety_gate_screen.dart';
 import '../safety/safety_training_screen.dart';
 import '../settings/my_plan_screen.dart';
@@ -145,6 +146,9 @@ final _adminModules = [
   Module(Icons.calendar_month, 'Timetable', NavSection.teaching,
       subtitle: 'Class & lesson slots',
       builder: (_) => const TimetableScreen()),
+  Module(Icons.event_seat_outlined, 'Rooms & Seating', NavSection.teaching,
+      subtitle: 'Exam halls, room bookings & seating plans',
+      builder: (_) => const RoomsScreen()),
   Module(Icons.library_books, 'Resources', NavSection.teaching,
       subtitle: 'Video, worksheet & PDF library',
       builder: (_) => const ResourcesScreen()),
@@ -349,6 +353,9 @@ final _teacherModules = [
   Module(Icons.calendar_month, 'Timetable', NavSection.teaching,
       subtitle: 'Class & lesson slots',
       builder: (_) => const TimetableScreen()),
+  Module(Icons.event_seat_outlined, 'Rooms & Seating', NavSection.teaching,
+      subtitle: 'Book a room & view exam seating',
+      builder: (_) => const RoomsScreen()),
   Module(Icons.library_books, 'Resources', NavSection.teaching,
       subtitle: 'Video, worksheet & PDF library',
       builder: (_) => const ResourcesScreen()),
@@ -456,6 +463,9 @@ final _staffModules = [
   Module(Icons.fact_check, 'Attendance', NavSection.daily,
       subtitle: 'Class & gate recording',
       builder: (_) => const AttendanceScreen()),
+  Module(Icons.event_seat_outlined, 'Rooms & Seating', NavSection.daily,
+      subtitle: 'Book a room & view exam seating',
+      builder: (_) => const RoomsScreen()),
   Module(Icons.qr_code_scanner, 'Check-in', NavSection.daily,
       subtitle: 'Gate arrivals & ID lookups',
       builder: (_) => const StudentCheckInScreen()),
@@ -700,7 +710,9 @@ List<Module> modulesFor(AppRole role) {
     if (workspaceAdmin) _myClassesModule,
     if (workspaceAdmin) _myTeamModule,
     ...base.where(
-        (m) => !(workspaceAdmin && m.label == 'School & Classes')),
+        (m) =>
+            !(workspaceAdmin && m.label == 'School & Classes') &&
+            !(independent && m.label == 'Rooms & Seating')),
     if (independent) _myPlanModule,
   ];
   // The platform operator is administering tenants, not using one: a tenant

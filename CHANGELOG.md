@@ -8,6 +8,62 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Rooms, room booking and exam seating plans (roadmap 1–2). A school-wide
+  `rooms` registry stores each hall's name, building, capacity and examination
+  grid; leadership configures it, staff read it. `room_bookings` reserves a
+  room for a date and time window and the API refuses an overlap — including
+  one saved by another member of staff — while stamping the booking with the
+  signed-in user. `seating_plans` turns a room and one or more classes into a
+  checked snapshot: every candidate must be a real pupil in one of the plan's
+  classes, every seat number and grid position is unique, and the room's
+  capacity is enforced. The client generates a spaced, mixed-class chart with
+  a serpentine walk (alternative rows run in opposite directions), leaves the
+  configured empty desks between candidates, and prints an A4 landscape PDF or
+  shares the same grid as CSV. Plans are staff-only reads (they name pupils)
+  and the whole module is closed to independent teacher workspaces, matching
+  the rest of the school-operations surface. Tests:
+  `backend/internal/httpapi/rooms_test.go`, `test/rooms_seating_test.dart`.
+
+- Team transfer, ownership handover and workspace hardening (workflow IT-5).
+  Transferring an independent workspace into a school now previews and moves
+  **every teaching account** — owner, co-admin and teachers — with an id remap
+  where needed, keeping each teacher's main class and staff allocations and
+  downgrading every account to the normal `teacher` role. A teacher whose email
+  already exists in the destination (or belongs to another tenant) is skipped
+  and listed in the response; the rest of the move proceeds and nothing is
+  duplicated. The transfer screen shows the teacher count and reports skipped
+  accounts. The owner can hand the workspace to a teammate
+  (`POST /api/team/:id/owner`): the target becomes the owner/`schoolAdmin`, the
+  former owner becomes a teacher, and `team.owner` is audited; My Team exposes
+  **Make workspace owner**. A solo independent owner may now delete their
+  account, which suspends the empty workspace; an owner with teammates is
+  refused with a message to remove them, hand over, or transfer the workspace.
+  `GET /api/billing/me` now reports the teacher seat count, My Plan shows it in
+  usage, and My Classes prompts an upgrade when the plan's `max_classes` is
+  reached instead of only relying on the server's refusal. Data-protection
+  roles for a shared workspace (owner = controller, teammates = processors) are
+  documented in `docs/INDEPENDENT_TEACHER_WORKSPACES.md` §8.
+
+- Uploader-only assessment editing with subject scope (workflow IT-4). Every
+  member of a workspace still sees every uploaded paper, but only the account
+  that uploaded one can change it: a teammate's paper is refused with `403`,
+  and in an independent workspace the owner and co-admin do **not** get the
+  normal-school leader override. Each paper now carries `createdById` (a new
+  `assessments.created_by_id` column, migration `028`); legacy papers with no
+  id fall back to a case-insensitive author-name match and get the id written
+  back on their next edit. A teacher may only upload or edit a paper for a
+  subject they teach (staff allocation, else the subjects configured for the
+  class, else the old unrestricted behaviour), and the same rule now guards
+  marking-scheme writes; the owner, co-admin and normal-school leaders are
+  exempt. Editing keeps the paper's id and its recorded marks, warns without
+  blocking when questions changed on a scored paper, and is no longer audited
+  (`assessment.create` and marking rows remain). The client's assessment
+  builder edits an existing paper in place (prefilled fields, same id), filters
+  the subject picker to the subjects the teacher may use, and shows **Edit**
+  only where `canEdit` allows it — phone rows, grid cards and the desktop row
+  menu. Tests: `backend/internal/httpapi/assessments_edit_test.go` and
+  `test/assessment_edit_test.dart`.
+
 - Multi-class teaching scope (workflow IT-3). A teacher now follows their main
   class **plus every class they are allocated to in Staff Allocations**, so a
   teacher timetabled for JHS1A and JHS2B sees both rosters, marks attendance

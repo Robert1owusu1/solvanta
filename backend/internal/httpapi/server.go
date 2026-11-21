@@ -848,6 +848,7 @@ func (s *Server) Router() *gin.Engine {
 		team.POST("/:id/unban", s.requirePlanFeature(domain.FeatTeamManage), s.unbanTeamTeacher)
 		team.POST("/:id/co-admin", s.requirePlanFeature(domain.FeatTeamManage), s.appointCoAdmin)
 		team.DELETE("/:id/co-admin", s.requirePlanFeature(domain.FeatTeamManage), s.removeCoAdmin)
+		team.POST("/:id/owner", s.requirePlanFeature(domain.FeatTeamManage), s.transferTeamOwnership)
 	}
 
 	students := api.Group("/students", s.schoolScope())

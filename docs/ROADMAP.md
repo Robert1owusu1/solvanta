@@ -1,9 +1,15 @@
 # SOLVANTA Roadmap / Backlog
 
-Status as of **2026-11-05**. This tracks what is built and what is deliberately
+Status as of **2026-11-21**. This tracks what is built and what is deliberately
 deferred ("build later"). For shipped detail see `CHANGELOG.md`.
 
 ## ✅ Built
+
+Independent teacher workspaces, end to end: classes/streams, owner-created
+teacher accounts with one co-admin and plan seats, multi-class teaching scope,
+uploader-only subject-scoped assessment editing, ownership handover, and
+whole-team transfer/erasure. The phase plan and decisions live in
+[`INDEPENDENT_TEACHER_WORKSPACES.md`](INDEPENDENT_TEACHER_WORKSPACES.md).
 
 Core & assessment: manual scores, score sheet/gradebook, CSV/XLSX import
 (scores, payments, students), year-end promotions, timetable, OCR background
@@ -20,24 +26,19 @@ events, interventions, parent meetings.
 Communication: parent↔teacher messaging, announcements, push notifications,
 email + self-service password reset.
 
-Operations & platform: teacher **cover/substitution** planner, outbound webhooks
-(HMAC-signed), MFA/TOTP, Prometheus metrics, hash-chained tamper-evident audit,
-public OpenAPI spec + `/docs` viewer, analytics / learning profiles, GHCR Docker
-deploy + CI/CD.
+Operations & platform: teacher **cover/substitution** planner, **rooms &
+exam seating** (registry, conflict-free booking, spaced invigilation charts
+with PDF/CSV), outbound webhooks (HMAC-signed), MFA/TOTP, Prometheus metrics,
+hash-chained tamper-evident audit, public OpenAPI spec + `/docs` viewer,
+analytics / learning profiles, GHCR Docker deploy + CI/CD.
 
 ## 🔨 Deferred — build later
 
-Planned, in handoff order: **independent teacher workspaces with a teaching
-team** (classes/streams, owner-created teacher accounts, multi-class scoping,
-freely editable assessments). The phase-by-phase plan, decisions and acceptance
-criteria live in [`INDEPENDENT_TEACHER_WORKSPACES.md`](INDEPENDENT_TEACHER_WORKSPACES.md).
-
-Ordered cheapest / highest-value first. None of these have code yet.
+Ordered cheapest / highest-value first; row numbers are kept from the original
+handoff. None of the open items have code yet.
 
 | # | Feature | Scope / approach notes |
 |---|---------|------------------------|
-| 1 | **Exam seating plans** | Generate a seating + invigilation layout for an exam from a class/room roster (spacing rules, print/export). Self-contained; reads existing students + classes. Needs a `rooms` concept (see #2) or a free-text room. |
-| 2 | **Room booking** | A rooms registry + conflict-free booking against timetable slots. Store via a `rooms` + `room_bookings` record kind; check overlaps on save. Unlocks richer #1. |
 | 3 | **RSVPs / event forms** | Parent-engagement depth beyond messaging: events with attendance replies (going / not going) and simple structured forms (consent, trips). New `events` + `rsvps` record kinds; notify guardians; roll up responses for staff. |
 | 4 | **Library / inventory** | Asset & book catalogue with lending/returns and overdue tracking. New `inventory_items` + `loans` record kinds; scoped reads; audit on checkout/return. |
 | 5 | **Transport** | Routes, pickup points, and vehicle/driver assignment; optionally link to gate events for pickup verification. New `transport_routes` + per-student assignment. |

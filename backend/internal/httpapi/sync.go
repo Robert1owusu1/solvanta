@@ -246,6 +246,18 @@ func (s *Server) updateAssessment(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Assessment not found")
 		return
 	}
+	// Only the uploader may change a paper. In an independent workspace that
+	// applies to the owner and co-admin too (decision 1); a normal school's
+	// leaders keep their exam-integrity override. The platform operator is not
+	// a workspace member and is exempt.
+	if !u.IsSuperAdmin() &&
+		(u.Role == domain.RoleTeacher ||
+			s.db(c).School().EffectiveKind() == domain.SchoolKindIndependent) &&
+		!assessmentAuthoredBy(existing, u) {
+		fail(c, http.StatusForbidden,
+			"Only the teacher who uploaded this assessment can edit it")
+		return
+	}
 	var body domain.Assessment
 	if !bind(c, &body) {
 		return
@@ -271,6 +283,19 @@ func (s *Server) updateAssessment(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "classId does not exist")
 		return
 	}
+	if !s.teacherCoversClass(c, u, body.ClassID) {
+		fail(c, http.StatusForbidden, "You may only edit papers for your classes")
+		return
+	}
+	// A teacher may keep their own paper on the subject it already has, even
+	// if the subject was never explicitly allocated to them (decision 8), but
+	// they cannot move it to another subject they do not teach.
+	if !s.teacherTeachesSubject(c, u, body.SubjectID, body.ClassID) &&
+		!(body.SubjectID == existing.SubjectID && assessmentAuthoredBy(existing, u)) {
+		fail(c, http.StatusForbidden,
+			"You may only edit papers for the subjects you teach")
+		return
+	}
 	if body.MaxScore != nil && *body.MaxScore <= 0 {
 		fail(c, http.StatusBadRequest, "maxScore must be greater than 0")
 		return
@@ -279,21 +304,31 @@ func (s *Server) updateAssessment(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "an assessment needs at least one question or a max score")
 		return
 	}
+	// The id is what keeps submissions and scores attached; the author fields
+	// are carried over so an edit can never re-attribute the paper. A legacy
+	// row edited through the name fallback gets its id backfilled, so later
+	// edits do not depend on a display name.
+	createdByID := existing.CreatedByID
+	if createdByID == "" && assessmentAuthoredBy(existing, u) {
+		createdByID = u.ID
+	}
 	a := domain.Assessment{
-		ID:        existing.ID,
-		Title:     body.Title,
-		Type:      body.Type,
-		SubjectID: body.SubjectID,
-		ClassID:   body.ClassID,
-		Date:      firstNonEmpty(body.Date, existing.Date),
-		CreatedBy: existing.CreatedBy,
-		Questions: body.Questions,
-		MaxScore:  body.MaxScore,
+		ID:          existing.ID,
+		Title:       body.Title,
+		Type:        body.Type,
+		SubjectID:   body.SubjectID,
+		ClassID:     body.ClassID,
+		Date:        firstNonEmpty(body.Date, existing.Date),
+		CreatedBy:   existing.CreatedBy,
+		CreatedByID: createdByID,
+		Questions:   body.Questions,
+		MaxScore:    body.MaxScore,
 	}
 	if writeFailed(c, s.db(c).SaveAssessment(a)) {
 		return
 	}
-	s.audit(c, "assessment.update", a.ID, "Updated "+a.Type+" assessment "+a.Title, "")
+	// Editing a paper is deliberately not audited (decision 9). Creation and
+	// marking still are.
 	sendJSON(c, a)
 }
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:solvanta/core/models/capabilities.dart';
+import 'package:solvanta/core/models/billing.dart';
 import 'package:solvanta/core/models/class_room.dart';
 import 'package:solvanta/core/models/role.dart';
 import 'package:solvanta/core/models/school.dart';
@@ -77,8 +78,36 @@ void main() {
     expect(find.text('Stream B'), findsOneWidget);
   });
 
-  testWidgets('refuses a stream that already exists', (tester) async {
+  testWidgets('a plan at its class limit prompts an upgrade', (tester) async {
     await seed(classes: const [
+      ClassRoom(id: 'JHS1A', name: 'JHS1', stream: 'A'),
+    ]);
+    Capabilities.currentBilling = MyBilling(
+      billingMode: 'testing',
+      liveOn: false,
+      liveStartDate: '',
+      plan: const Plan(
+        id: 'plan-small',
+        name: 'Small',
+        limits: {'max_classes': 1},
+      ),
+      peakStudents: 0,
+      previewMonthPesewas: 0,
+      previewTermPesewas: 0,
+    );
+    addTearDown(() => Capabilities.applyBilling(null));
+    await open(tester);
+
+    expect(find.text('Class limit reached'), findsOneWidget);
+    await tester.tap(find.text('Add class'));
+    await tester.pumpAndSettle();
+    expect(find.text('See plans'), findsOneWidget);
+
+    // Nothing was added behind the prompt.
+    expect((await LocalStore().loadClasses()).length, 1);
+  });
+
+  testWidgets('refuses a stream that already exists', (tester) async {    await seed(classes: const [
       ClassRoom(id: 'JHS1A', name: 'JHS1', stream: 'A'),
     ]);
     await open(tester);

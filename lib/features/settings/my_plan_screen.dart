@@ -328,6 +328,7 @@ class _MyPlanScreenState extends State<MyPlanScreen> {
           children: [
             _stat('Students', '${b.peakStudents}'),
             _stat('Classes', '${b.classes}'),
+            _stat('Teachers', '${b.teachers}'),
             _stat('AI pages', '${b.aiPages}'),
             _stat('Exports', '${b.exports}'),
           ],

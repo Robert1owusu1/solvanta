@@ -28,6 +28,11 @@ const (
 	// instead of the school-only staff.manage module.
 	FeatStructureManage = "structure.manage"
 
+	// Rooms, exam seating and room booking are school operations: they need a
+	// physical site and an examinations officer. An independent teacher's
+	// workspace has neither.
+	FeatRooms = "rooms"
+
 	// Features an independent workspace does NOT get.
 	FeatFees            = "fees"
 	FeatGate            = "gate"
@@ -46,7 +51,7 @@ var AllFeatures = []string{
 	FeatAssessmentsCreate, FeatMarkingAI, FeatScoresManual, FeatScoresBulkUpload,
 	FeatScoreSheet, FeatExportXlsx, FeatExportPdf, FeatQuestionBank,
 	FeatAIQuestionGen, FeatAnalyticsClass, FeatTransferToSchool,
-	FeatTeamManage, FeatStructureManage,
+	FeatTeamManage, FeatStructureManage, FeatRooms,
 	FeatFees, FeatGate, FeatSMS, FeatStaffManage, FeatAnnouncements,
 	FeatReportApproval, FeatAnalyticsSchool, FeatAudit, FeatParentStudent,
 }
@@ -65,6 +70,7 @@ var independentDenied = map[string]bool{
 	FeatAnalyticsSchool: true,
 	FeatAudit:           true,
 	FeatParentStudent:   true,
+	FeatRooms:           true,
 }
 
 // SchoolAllows reports whether a school of the given kind may use a feature.

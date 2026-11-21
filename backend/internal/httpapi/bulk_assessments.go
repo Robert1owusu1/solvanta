@@ -115,6 +115,12 @@ func (s *Server) createOneBulkAssessment(c *gin.Context, u domain.User, row bulk
 	if _, ok := s.db(c).ClassByID(a.ClassID); !ok {
 		return fail2("classId does not exist")
 	}
+	if !s.teacherCoversClass(c, u, a.ClassID) {
+		return fail2("you may only create papers for your classes")
+	}
+	if !s.teacherTeachesSubject(c, u, a.SubjectID, a.ClassID) {
+		return fail2("you may only create papers for the subjects you teach")
+	}
 	if a.MaxScore != nil && *a.MaxScore <= 0 {
 		return fail2("maxScore must be greater than 0")
 	}
@@ -129,7 +135,8 @@ func (s *Server) createOneBulkAssessment(c *gin.Context, u domain.User, row bulk
 		a.ID = newID("ASSMT")
 	}
 	a.Date = firstNonEmpty(a.Date, today())
-	a.CreatedBy = firstNonEmpty(a.CreatedBy, u.Name)
+	a.CreatedBy = u.Name
+	a.CreatedByID = u.ID
 	if s.termFinished(c, a.Date) {
 		return fail2("the term containing this date is finished; its marks can no longer be edited")
 	}

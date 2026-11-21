@@ -22,6 +22,7 @@ class _FakeRemote extends RemoteDataSource {
   final List<String> created = [];
   final List<String> resets = [];
   final List<String> appointed = [];
+  final List<String> handedOver = [];
 
   @override
   Future<List<User>> team() async => List.of(teamMembers);
@@ -77,6 +78,12 @@ class _FakeRemote extends RemoteDataSource {
         else
           u,
     ];
+    return teamMembers.firstWhere((u) => u.id == id);
+  }
+
+  @override
+  Future<User> transferWorkspaceOwnership(String id) async {
+    handedOver.add(id);
     return teamMembers.firstWhere((u) => u.id == id);
   }
 }
@@ -212,6 +219,23 @@ void main() {
 
     expect(remote.appointed, ['USR-2']);
     expect(find.text('Co-admin'), findsOneWidget);
+  });
+
+  testWidgets('owner can hand the workspace to a teacher', (tester) async {
+    final owner = _user('USR-1', 'Ama Owner', 'ama@teach.gh',
+        role: AppRole.schoolAdmin);
+    final teacher = _user('USR-2', 'Efua Teacher', 'efua@teach.gh');
+    final remote = await open(tester, me: owner, team: [owner, teacher]);
+
+    await tester.tap(find.byIcon(Icons.more_vert).last);
+    await tester.pumpAndSettle();
+    expect(find.text('Make workspace owner'), findsOneWidget);
+    await tester.tap(find.text('Make workspace owner'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Hand over'));
+    await tester.pumpAndSettle();
+
+    expect(remote.handedOver, ['USR-2']);
   });
 
   testWidgets('a teammate never gets team management', (tester) async {
