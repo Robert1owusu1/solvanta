@@ -18,6 +18,9 @@ void main() {
   bool hasRooms(AppRole role) =>
       modulesFor(role).any((m) => m.label == 'Rooms & Seating');
 
+  bool hasEvents(AppRole role) =>
+      modulesFor(role).any((m) => m.label == 'Events & RSVPs');
+
   test('school staff see rooms & seating', () {
     Capabilities.currentKind = SchoolKind.school;
     expect(hasRooms(AppRole.schoolAdmin), isTrue);
@@ -26,9 +29,21 @@ void main() {
     expect(hasRooms(AppRole.staff), isTrue);
   });
 
+  test('families and staff see events & RSVPs', () {
+    Capabilities.currentKind = SchoolKind.school;
+    expect(hasEvents(AppRole.schoolAdmin), isTrue);
+    expect(hasEvents(AppRole.teacher), isTrue);
+    expect(hasEvents(AppRole.staff), isTrue);
+    expect(hasEvents(AppRole.parent), isTrue);
+    expect(hasEvents(AppRole.student), isTrue);
+  });
+
   test('an independent workspace does not', () {
     Capabilities.currentKind = SchoolKind.independent;
     expect(hasRooms(AppRole.schoolAdmin), isFalse);
     expect(hasRooms(AppRole.teacher), isFalse);
+    expect(hasEvents(AppRole.schoolAdmin), isFalse);
+    expect(hasEvents(AppRole.teacher), isFalse);
+    expect(hasEvents(AppRole.parent), isFalse);
   });
 }

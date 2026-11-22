@@ -80,6 +80,11 @@ var recordKinds = map[string]recordKind{
 	domain.RecordRooms:        {scope: scopeSchool, writers: roomWriters, readable: staffOnly, check: checkRoom},
 	domain.RecordRoomBookings: {scope: scopeSchool, writers: staffRoles, readable: staffOnly, check: checkRoomBooking},
 	domain.RecordSeatingPlans: {scope: scopeSchool, writers: staffRoles, readable: staffOnly, check: checkSeatingPlan},
+	// Events are a class (or school-wide, classId empty) collection; RSVPs are
+	// pupil-scoped so a family sees only its own reply while staff see the
+	// roll-up.
+	domain.RecordEvents: {scope: scopeClass, writers: staffRoles, check: checkEvent},
+	domain.RecordRsvps:  {scope: scopeStudent, check: checkRsvp},
 }
 
 // recordFields are the fields lifted out of a record's JSON.
@@ -197,6 +202,12 @@ func (s *Server) saveRecord(c *gin.Context) {
 			return
 		}
 	}
+	if kind == domain.RecordEvents || kind == domain.RecordRsvps {
+		if !domain.SchoolAllows(s.db(c).School().EffectiveKind(), domain.FeatEvents) {
+			fail(c, http.StatusForbidden, "This workspace does not include events and RSVPs")
+			return
+		}
+	}
 	u := currentUser(c)
 	raw, err := io.ReadAll(c.Request.Body)
 	if err != nil {
@@ -235,17 +246,24 @@ func (s *Server) saveRecord(c *gin.Context) {
 	if !s.canWriteRecord(c, u, kind, k, r) {
 		return
 	}
-	if k.check != nil {
-		var prev *domain.Record
+	var prev *domain.Record
+	if k.check != nil || kind == domain.RecordEvents {
 		if p, ok := s.db(c).RecordByID(kind, id); ok {
 			prev = &p
 		}
+	}
+	if k.check != nil {
 		if !k.check(s, c, u, prev, &r) {
 			return
 		}
 	}
 	if writeFailed(c, s.db(c).SaveRecord(r)) {
 		return
+	}
+	// A new event that asks for replies reaches the families it is for; an
+	// edit does not buzz every guardian again.
+	if kind == domain.RecordEvents && prev == nil {
+		s.notifyNewEvent(c, r)
 	}
 	s.audit(c, "record.save", kind+"/"+id, "Saved "+strings.ReplaceAll(kind, "_", " ")+" "+id, "")
 	c.Data(http.StatusOK, "application/json", r.Data)
@@ -282,6 +300,15 @@ func (s *Server) deleteRecord(c *gin.Context) {
 	}
 	if writeFailed(c, s.db(c).DeleteRecord(kind, r.ID)) {
 		return
+	}
+	// Removing an event removes the replies that only made sense against it.
+	if kind == domain.RecordEvents {
+		for _, rsvpRec := range s.db(c).Records(domain.RecordRsvps) {
+			if body, ok := decodeRecordBody[rsvpBody](rsvpRec.Data); ok &&
+				body.EventID == r.ID {
+				_ = s.db(c).DeleteRecord(domain.RecordRsvps, rsvpRec.ID)
+			}
+		}
 	}
 	s.audit(c, "record.delete", kind+"/"+r.ID, "Removed "+strings.ReplaceAll(kind, "_", " ")+" "+r.ID, "")
 	sendJSON(c, gin.H{"deleted": r.ID})

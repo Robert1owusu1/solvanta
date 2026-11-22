@@ -1,6 +1,6 @@
 # SOLVANTA Roadmap / Backlog
 
-Status as of **2026-11-21**. This tracks what is built and what is deliberately
+Status as of **2026-11-22**. This tracks what is built and what is deliberately
 deferred ("build later"). For shipped detail see `CHANGELOG.md`.
 
 ## ✅ Built
@@ -21,7 +21,8 @@ Tenancy & commercial: independent teacher workspaces, plans/pricing
 money in-app), usage metering, workspace transfer.
 
 People & safety: student health/emergency records **+ in-app editor**, gate
-events, interventions, parent meetings.
+events, interventions, parent meetings, and **events with RSVP / consent
+forms** (guardian notifications + staff roll-up).
 
 Communication: parent↔teacher messaging, announcements, push notifications,
 email + self-service password reset.
@@ -39,7 +40,6 @@ handoff. None of the open items have code yet.
 
 | # | Feature | Scope / approach notes |
 |---|---------|------------------------|
-| 3 | **RSVPs / event forms** | Parent-engagement depth beyond messaging: events with attendance replies (going / not going) and simple structured forms (consent, trips). New `events` + `rsvps` record kinds; notify guardians; roll up responses for staff. |
 | 4 | **Library / inventory** | Asset & book catalogue with lending/returns and overdue tracking. New `inventory_items` + `loans` record kinds; scoped reads; audit on checkout/return. |
 | 5 | **Transport** | Routes, pickup points, and vehicle/driver assignment; optionally link to gate events for pickup verification. New `transport_routes` + per-student assignment. |
 | 6 | ~~**GES EMIS export**~~ | **Shipped** as the `GES_EMIS` compliance report (parity Phase 6e): one snapshot type among `compliance/reports`, with the national enrolment columns in `domain.EMISColumns` and the CSV formatted from the stored snapshot by the single export endpoint. There is no separate EMIS route. |

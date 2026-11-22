@@ -30,6 +30,9 @@ abstract final class Feature {
   /// Rooms, exam seating and room booking are school operations.
   static const rooms = 'rooms';
 
+  /// Events and RSVPs need parent accounts, which independent workspaces lack.
+  static const events = 'events';
+
   // Features an independent workspace does NOT get.
   static const fees = 'fees';
   static const gate = 'gate';
@@ -55,6 +58,7 @@ const _independentDenied = {
   Feature.audit,
   Feature.parentStudent,
   Feature.rooms,
+  Feature.events,
 };
 
 /// The single capability check the client goes through, instead of scattered

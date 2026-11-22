@@ -68,7 +68,11 @@ class _RoomsScreenState extends State<RoomsScreen>
     );
   }
 
-  void _refresh() => setState(() => _data = _load());
+  void _refresh() {
+    setState(() {
+      _data = _load();
+    });
+  }
 
   String get _dateIso {
     String two(int v) => v.toString().padLeft(2, '0');

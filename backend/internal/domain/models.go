@@ -111,6 +111,7 @@ const (
 	NotifSystem       = "system"
 	NotifReportCard   = "reportCard"
 	NotifMeeting      = "meeting"
+	NotifEvent        = "event"
 )
 
 // AnnouncementAudience mirrors AnnouncementAudience.name values.
@@ -868,6 +869,15 @@ const (
 	// a seating chart already printed and pinned to the hall door. Reads are
 	// staff-only because the plan names pupils.
 	RecordSeatingPlans = "seating_plans"
+	// RecordEvents holds one school or class engagement event: a trip, a
+	// parents' meeting, a mufti day or a consent form. A class event is scoped
+	// to that class's families; a school-wide event has an empty classId and
+	// is visible to every signed-in user. Staff write it.
+	RecordEvents = "events"
+	// RecordRsvps holds one family's or pupil's reply to an event: going /
+	// not going, guests, and answers to the event's questions. Student-scoped,
+	// so a parent sees only their child's reply while staff see the roll-up.
+	RecordRsvps = "rsvps"
 )
 
 // Record is one entry of a collection the server stores on the client's

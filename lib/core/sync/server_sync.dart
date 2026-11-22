@@ -170,6 +170,8 @@ class ServerSync extends ChangeNotifier {
           _phase6.saveRoomBookingsJson),
       mirror('seating plans', () => remote.records('seating_plans'),
           _phase6.saveSeatingPlansJson),
+      mirror('events', () => remote.records('events'), _phase6.saveEventsJson),
+      mirror('rsvps', () => remote.records('rsvps'), _phase6.saveRsvpsJson),
       mirror('resources', () => remote.records('resources'), _phase6.saveResourcesJson),
       mirror('safety training', () => remote.records('safety_completions'),
           _mergeCompletions),

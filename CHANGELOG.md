@@ -8,6 +8,19 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Events and RSVPs (roadmap 3). Staff post a class or school-wide event
+  (school-wide is leadership-only) with date, time, place, an optional reply
+  deadline and up to ten short questions. Parents and pupils reply **going /
+  not going** with guests, form answers and a note; one reply per pupil is
+  student-scoped, so a family sees only its own while staff see the roll-up,
+  response counts, a progress bar and a CSV export. New reply-requesting events
+  notify each guardian once per child through the existing notification
+  pipeline; edits do not re-notify. Replies stop at the deadline or when the
+  event is closed or cancelled, and deleting an event deletes its replies. The
+  module is hidden for independent workspaces (no parent accounts), matching
+  the API's `events` gate. Tests: `backend/internal/httpapi/events_test.go`,
+  `test/events_test.dart`.
+
 - Rooms, room booking and exam seating plans (roadmap 1–2). A school-wide
   `rooms` registry stores each hall's name, building, capacity and examination
   grid; leadership configures it, staff read it. `room_bookings` reserves a
