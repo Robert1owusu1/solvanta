@@ -307,6 +307,9 @@ func TestAnalyticsRespectsTeacherClassAndParentChildScope(t *testing.T) {
 	if code := getJSON(t, r, teacher, "/api/analytics/students/STU-007/weak-topics", nil); code != http.StatusForbidden {
 		t.Errorf("teacher weak topics for another class: got %d, want 403", code)
 	}
+	if code := getJSON(t, r, teacher, "/api/reports/students/STU-007/report-card", nil); code != http.StatusForbidden {
+		t.Errorf("teacher report card for another class: got %d, want 403", code)
+	}
 
 	if code := getJSON(t, r, parent, "/api/analytics/students/STU-001/results", nil); code != http.StatusOK {
 		t.Errorf("parent reading own child: got %d, want 200", code)

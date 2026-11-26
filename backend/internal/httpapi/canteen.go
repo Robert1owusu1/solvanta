@@ -625,11 +625,35 @@ func (s *Server) bulkCanteenTransactions(c *gin.Context) {
 
 // --- exports ---------------------------------------------------------------
 
-func csvHeader(c *gin.Context, filename string) *csv.Writer {
+type safeCSVWriter struct{ *csv.Writer }
+
+// Write sanitises every cell before it reaches the file, so a pupil name,
+// note or product name beginning with = + - @ cannot become a formula when a
+// bursar opens the export in Excel.
+func (w *safeCSVWriter) Write(fields []string) error {
+	for i := range fields {
+		fields[i] = csvCell(fields[i])
+	}
+	return w.Writer.Write(fields)
+}
+
+func csvCell(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	}
+	return s
+}
+
+func csvHeader(c *gin.Context, filename string) *safeCSVWriter {
 	c.Header("Content-Type", "text/csv; charset=utf-8")
 	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
 	c.Status(http.StatusOK)
-	return csv.NewWriter(c.Writer)
+	return &safeCSVWriter{csv.NewWriter(c.Writer)}
 }
 
 func (s *Server) exportCanteenAccounts(c *gin.Context) {

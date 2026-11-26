@@ -14,9 +14,14 @@ func (s *Server) listAssignments(c *gin.Context) {
 	u := currentUser(c)
 	var out []domain.Assignment
 	for _, a := range s.db(c).Assignments() {
-		if u.IsSchoolStaff() || s.viewsClass(c, u, a.ClassID) {
-			out = append(out, a)
+		if u.Role == domain.RoleTeacher {
+			if !s.teacherCoversClass(c, u, a.ClassID) {
+				continue
+			}
+		} else if !u.IsSchoolStaff() && !s.viewsClass(c, u, a.ClassID) {
+			continue
 		}
+		out = append(out, a)
 	}
 	sendJSON(c, out)
 }
@@ -70,6 +75,11 @@ func (s *Server) completeAssignment(c *gin.Context) {
 	}
 	u := currentUser(c)
 	studentID := stringToStudentID(u.ID)
+	student, ok := s.db(c).StudentByID(studentID)
+	if !ok || student.ClassID != a.ClassID {
+		fail(c, http.StatusForbidden, "This assignment was not set for your class")
+		return
+	}
 	for _, done := range a.CompletedBy {
 		if done == studentID {
 			sendJSON(c, a)
@@ -96,6 +106,10 @@ func (s *Server) uncompleteAssignment(c *gin.Context) {
 		return
 	}
 	studentID := stringToStudentID(currentUser(c).ID)
+	if student, ok := s.db(c).StudentByID(studentID); !ok || student.ClassID != a.ClassID {
+		fail(c, http.StatusForbidden, "This assignment was not set for your class")
+		return
+	}
 	kept := []string{}
 	for _, done := range a.CompletedBy {
 		if done != studentID {

@@ -23,6 +23,10 @@ func (s *Server) studentReportCard(c *gin.Context) {
 		fail(c, http.StatusForbidden, "You may only view your own records")
 		return
 	}
+	if !s.teacherCoversClass(c, currentUser(c), st.ClassID) {
+		fail(c, http.StatusForbidden, "You may only view your own class's report cards")
+		return
+	}
 	if !s.requireReleasedForParent(c, st, "") {
 		return
 	}

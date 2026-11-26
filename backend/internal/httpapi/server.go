@@ -82,6 +82,11 @@ type Server struct {
 	// metrics collects request counts/latency for the /metrics endpoint.
 	metrics *metrics.Registry
 
+	// webhookClient delivers outbound webhooks. Production uses a client that
+	// refuses private/loopback destinations (SSRF); development keeps the
+	// plain client so a local receiver still works.
+	webhookClient *http.Client
+
 	sessionsMu sync.Mutex
 	// revoked maps a token's jti to the time it expires (when it can be
 	// dropped from the blacklist).
@@ -104,12 +109,22 @@ func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
 			}
 		}
 	}
+	if cfg.Production {
+		for _, origin := range cfg.AllowedOrigins {
+			if !strings.HasPrefix(strings.TrimSpace(origin), "https://") {
+				return nil, fmt.Errorf("ALLOWED_ORIGINS: %q must be an https origin in production", origin)
+			}
+		}
+	}
 	if cfg.Secret == "" {
 		if cfg.Production {
 			return nil, errors.New("SECRET must be set in production (set SECRET env)")
 		}
 		// per-process random key: safer than a hardcoded default
 		cfg.Secret = randomSecret()
+	}
+	if cfg.Production && len(cfg.Secret) < 32 {
+		return nil, errors.New("SECRET must be at least 32 characters in production")
 	}
 	sender := cfg.SMS
 	if sender == nil {
@@ -139,12 +154,20 @@ func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
 	if objStore == nil {
 		objStore = objects.NewMemory()
 	}
+	webPush := webpush.FromEnv()
+	if webPush != nil {
+		if cfg.Production {
+			webPush.HTTP = newSafeWebhookClient()
+		} else {
+			webPush.HTTP = &http.Client{Timeout: 15 * time.Second}
+		}
+	}
 	srv := &Server{
 		tenants:  t,
 		sms:      sender,
 		email:    mailer,
 		push:     pusher,
-		webPush:  webpush.FromEnv(),
+		webPush:  webPush,
 		cfg:      cfg,
 		secret:   []byte(cfg.Secret),
 		ocrs:     ocr.NewRouter(ocr.FromEnv()),
@@ -154,6 +177,10 @@ func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
 		payments: payer,
 		metrics:  metrics.New(),
 		revoked:  map[string]time.Time{},
+	}
+	srv.webhookClient = webhookHTTP
+	if cfg.Production {
+		srv.webhookClient = newSafeWebhookClient()
 	}
 	if !cfg.SMSInline {
 		srv.smsJobs = make(chan smsJob, 1000)
@@ -219,7 +246,7 @@ func (s *Server) signReset(u domain.User) string {
 	now := time.Now()
 	claims, _ := json.Marshal(tokenClaims{
 		Sub: u.ID, Sch: u.SchoolID, Exp: now.Add(30 * time.Minute).Unix(),
-		Iat: now.Unix(), Jti: randomHex(16), Reset: true,
+		Iat: now.Unix(), Jti: randomHex(16), Reset: true, Ver: u.TokenVersion,
 	})
 	return s.signBytes(claims)
 }
@@ -228,7 +255,7 @@ func (s *Server) signClaims(u domain.User, ttl time.Duration, mfa bool) string {
 	now := time.Now()
 	claims, _ := json.Marshal(tokenClaims{
 		Sub: u.ID, Sch: u.SchoolID, Exp: now.Add(ttl).Unix(), Iat: now.Unix(),
-		Jti: randomHex(16), Mfa: mfa,
+		Jti: randomHex(16), Mfa: mfa, Ver: u.TokenVersion,
 	})
 	return s.signBytes(claims)
 }
@@ -368,9 +395,19 @@ func (s *Server) requireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		// A ban takes effect on the next request, not at token expiry.
+		// A ban takes effect on the next request, not at token expiry. Check it
+		// before the token version so a suspended account gets the specific
+		// message rather than a generic expired-session one.
 		if u.BanActive(today()) {
 			fail(c, http.StatusForbidden, "This account has been suspended. Contact your school administrator.")
+			c.Abort()
+			return
+		}
+		// A password change/reset or a staff ban bumps TokenVersion, so a
+		// session issued before it stops working even on another process or
+		// after a restart (unlike the in-memory jti denylist).
+		if tc.Ver != u.TokenVersion {
+			fail(c, http.StatusUnauthorized, "This session is no longer valid. Sign in again.")
 			c.Abort()
 			return
 		}
@@ -658,7 +695,8 @@ func (s *Server) Router() *gin.Engine {
 	// (dev / a private network where the scrape port is firewalled).
 	r.GET("/metrics", func(c *gin.Context) {
 		if s.cfg.MetricsToken != "" &&
-			c.GetHeader("Authorization") != "Bearer "+s.cfg.MetricsToken {
+			!hmac.Equal([]byte(c.GetHeader("Authorization")),
+				[]byte("Bearer "+s.cfg.MetricsToken)) {
 			fail(c, http.StatusUnauthorized, "metrics token required")
 			return
 		}
@@ -677,8 +715,13 @@ func (s *Server) Router() *gin.Engine {
 			if pg, ok := store.Unwrap(st).(*store.Postgres); ok {
 				if n, last, at := pg.StoreErrors(); n > 0 {
 					body["storageErrors"] = n
-					body["lastStorageError"] = last.Error()
-					body["lastStorageErrorAt"] = at.UTC().Format(time.RFC3339)
+					// A production health endpoint is public: the count is
+					// useful to a monitor, but the raw driver error can name
+					// tables or connection details.
+					if !s.cfg.Production {
+						body["lastStorageError"] = last.Error()
+						body["lastStorageErrorAt"] = at.UTC().Format(time.RFC3339)
+					}
 				}
 			}
 		}

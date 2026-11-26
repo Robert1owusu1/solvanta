@@ -10,16 +10,18 @@ workflow are listed under "Known limitations".
 ### Core
 ```sh
 ENV=production
-SECRET=<long random string>
-POSTGRES_DSN=postgres://…
+SECRET=<at least 32 random characters; openssl rand -hex 32>
+POSTGRES_DSN=postgres://…?sslmode=require
 ALLOWED_ORIGINS=https://your-school.example
 TRUSTED_PROXIES=<proxy CIDR, if behind one>
+METRICS_TOKEN=<random token, or firewall /metrics>
 ```
 
 `POSTGRES_DSN` is mandatory in production: the in-memory store loses data on
-restart. Migrations are applied automatically at boot, including
-`029_ai_marking.sql`, `030_result_release.sql`, `031_draft_reopen.sql` and
-`032_ai_jobs.sql`.
+restart. Serve the API over HTTPS only. Migrations are applied automatically at
+boot, including `029_ai_marking.sql`, `030_result_release.sql`,
+`031_draft_reopen.sql`, `032_ai_jobs.sql` and
+`033_user_token_version.sql`.
 
 ### AI evaluation
 ```sh
@@ -137,7 +139,20 @@ Then a staging smoke test with a real key:
    marking draft). Confirm the homework card shows completion and any marked
    average separately from the report-card mark.
 
-## 5. Known limitations after this build
+## 5. Security verification
+
+- `ENV=production`: empty/short `SECRET`, non-HTTPS `ALLOWED_ORIGINS`, empty
+  `POSTGRES_DSN` and in-memory storage are refused or warned about.
+- `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` — no reachable
+  vulnerabilities in this build.
+- `backend/.env` is mode `0600` and gitignored; never commit it.
+- The Flutter client keeps the bearer token in the platform keystore/keychain.
+  Release builds reject a non-loopback `http://` API endpoint.
+- Webhooks and web-push subscriptions must be public HTTPS; the server blocks
+  private/loopback destinations at dial time.
+- See `docs/SECURITY.md` for the full model and residual risks.
+
+## 6. Known limitations after this build
 
 - OCR recognition itself is synchronous per page inside the generate request;
   AI evaluation is durable.

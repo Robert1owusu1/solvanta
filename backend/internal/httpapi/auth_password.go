@@ -83,11 +83,12 @@ func (s *Server) selfResetPassword(c *gin.Context) {
 		return
 	}
 	u, ok := home.UserByID(tc.Sub)
-	if !ok {
+	if !ok || tc.Ver != u.TokenVersion {
 		fail(c, http.StatusBadRequest, "This reset link is no longer valid.")
 		return
 	}
 	u.Password = hashPassword(body.NewPassword)
+	u.TokenVersion++
 	if writeFailed(c, home.SaveUser(u)) {
 		return
 	}

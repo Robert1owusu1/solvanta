@@ -7,7 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -28,7 +32,9 @@ import (
 
 const webhookKind = "webhooks"
 
-// webhookHTTP is the shared client for deliveries (short timeout, best-effort).
+// webhookHTTP is the development client for deliveries (short timeout,
+// best-effort). Production uses newSafeWebhookClient so a school cannot make
+// the server POST to a loopback, link-local or private address.
 var webhookHTTP = &http.Client{Timeout: 10 * time.Second}
 
 type webhookSub struct {
@@ -71,8 +77,8 @@ func (s *Server) createWebhook(c *gin.Context) {
 		return
 	}
 	body.URL = strings.TrimSpace(body.URL)
-	if !strings.HasPrefix(body.URL, "https://") && !strings.HasPrefix(body.URL, "http://") {
-		fail(c, http.StatusBadRequest, "url must be http(s)")
+	if err := validateWebhookURL(body.URL, s.cfg.Production); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	if len(body.Events) == 0 {
@@ -124,7 +130,7 @@ func (s *Server) fireEvent(c *gin.Context, event string, data any) {
 		if !w.Active || !webhookWants(w.Events, event) {
 			continue
 		}
-		go deliverWebhook(w, event, body)
+		go deliverWebhook(s.webhookClient, w, event, body)
 	}
 }
 
@@ -137,7 +143,7 @@ func webhookWants(events []string, event string) bool {
 	return false
 }
 
-func deliverWebhook(w webhookSub, event string, body []byte) {
+func deliverWebhook(client *http.Client, w webhookSub, event string, body []byte) {
 	mac := hmac.New(sha256.New, []byte(w.Secret))
 	mac.Write(body)
 	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
@@ -152,7 +158,10 @@ func deliverWebhook(w webhookSub, event string, body []byte) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Solvanta-Event", event)
 		req.Header.Set("X-Solvanta-Signature", sig)
-		resp, err := webhookHTTP.Do(req)
+		if client == nil {
+			client = webhookHTTP
+		}
+		resp, err := client.Do(req)
 		cancel()
 		if err == nil {
 			resp.Body.Close()
@@ -161,5 +170,100 @@ func deliverWebhook(w webhookSub, event string, body []byte) {
 			}
 		}
 		time.Sleep(time.Duration(attempt+1) * 500 * time.Millisecond)
+	}
+}
+
+// validateWebhookURL keeps production subscriptions on public HTTPS hosts. A
+// development server still accepts a local http receiver (the webhook tests
+// and a developer's tunnel), but a deployed school cannot point a webhook at
+// localhost, a private network or a cloud metadata endpoint.
+func validateWebhookURL(raw string, production bool) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return errors.New("url must be a valid http(s) address")
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return errors.New("url must be http(s)")
+	}
+	if u.User != nil {
+		return errors.New("webhook url must not contain credentials")
+	}
+	if !production {
+		return nil
+	}
+	if u.Scheme != "https" {
+		return errors.New("webhook url must use https in production")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".local") {
+		return errors.New("webhook url must not point at a local host")
+	}
+	if ip := net.ParseIP(host); ip != nil && !publicIP(ip) {
+		return errors.New("webhook url must not point at a private address")
+	}
+	return nil
+}
+
+// publicIP rejects every address class that could reach the server's own
+// network: loopback, private, link-local (including cloud metadata), multicast
+// and the unspecified address.
+func publicIP(ip net.IP) bool {
+	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+		return false
+	}
+	return true
+}
+
+// newSafeWebhookClient resolves the host at dial time and connects only to a
+// public address. Checking the hostname at creation is not enough: DNS can
+// rebind between the check and the request.
+func newSafeWebhookClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 10 * time.Second,
+		IdleConnTimeout:       30 * time.Second,
+		MaxIdleConns:          10,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			var last error
+			for _, ip := range ips {
+				if !publicIP(ip.IP) {
+					last = fmt.Errorf("webhook destination %s is not public", ip.IP)
+					continue
+				}
+				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+				if err == nil {
+					return conn, nil
+				}
+				last = err
+			}
+			if last == nil {
+				last = errors.New("webhook destination has no public address")
+			}
+			return nil, last
+		},
+	}
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return errors.New("too many webhook redirects")
+			}
+			if req.URL.Scheme != "https" {
+				return errors.New("webhook redirect must stay on https")
+			}
+			return nil
+		},
 	}
 }

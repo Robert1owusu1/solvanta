@@ -184,10 +184,14 @@ func (s *Server) securityHeaders() gin.HandlerFunc {
 		if c.Request.Header.Get("X-Forwarded-Proto") == "https" || s.cfg.Production {
 			c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
-		switch {
-		case strings.HasPrefix(c.Request.URL.Path, "/auth/"),
-			strings.HasPrefix(c.Request.URL.Path, "/api/notifications"):
+		// Authenticated records, marks and personal data must not sit in a
+		// shared browser/proxy cache. An image handler can still override this
+		// with its deliberate private, max-age response.
+		if strings.HasPrefix(c.Request.URL.Path, "/auth/") ||
+			strings.HasPrefix(c.Request.URL.Path, "/api/") ||
+			strings.HasPrefix(c.Request.URL.Path, "/metrics") {
 			c.Header("Cache-Control", "no-store")
+			c.Header("Pragma", "no-cache")
 		}
 		c.Next()
 	}
@@ -358,4 +362,7 @@ type tokenClaims struct {
 	// Reset marks a short-lived password-reset token (emailed to the user):
 	// it is accepted only by /auth/password/reset, never as a session.
 	Reset bool `json:"rst,omitempty"`
+	// Ver is the user's TokenVersion at issue time. A password change or a
+	// staff ban bumps the stored version, invalidating every older token.
+	Ver int `json:"ver,omitempty"`
 }

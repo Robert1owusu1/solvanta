@@ -28,9 +28,10 @@ var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 func GenerateTOTPSecret() string {
 	buf := make([]byte, 20)
 	if _, err := rand.Read(buf); err != nil {
-		// RandomHex-style fallback is never expected; panic would take the
-		// server down, so return a time-seeded secret instead.
-		binary.BigEndian.PutUint64(buf, uint64(time.Now().UnixNano()))
+		// A predictable fallback would be worse than failing the enrolment:
+		// an attacker who can force crypto/rand to fail must not get a TOTP
+		// secret they can guess. gin.Recovery turns this into a 500.
+		panic("security: crypto/rand failed while generating a TOTP secret: " + err.Error())
 	}
 	return b32.EncodeToString(buf)
 }

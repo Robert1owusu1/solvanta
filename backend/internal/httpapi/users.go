@@ -172,6 +172,7 @@ func (s *Server) changePassword(c *gin.Context) {
 		return
 	}
 	u.Password = hashPassword(body.New)
+	u.TokenVersion++
 	if writeFailed(c, s.db(c).SaveUser(u)) {
 		return
 	}
@@ -210,6 +211,7 @@ func (s *Server) resetPassword(c *gin.Context) {
 		return
 	}
 	target.Password = hashPassword(body.New)
+	target.TokenVersion++
 	if writeFailed(c, s.db(c).SaveUser(target)) {
 		return
 	}
@@ -336,6 +338,7 @@ func (s *Server) banUser(c *gin.Context) {
 	target.BanReason = body.Reason
 	target.BanExpires = body.Expires
 	target.BannedAt = now()
+	target.TokenVersion++
 	if writeFailed(c, s.db(c).SaveUser(target)) {
 		return
 	}

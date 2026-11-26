@@ -11,11 +11,18 @@ import (
 // gateEvents lists gate events (newest first), optionally filtered by date.
 func (s *Server) gateEvents(c *gin.Context) {
 	date := c.Query("date")
+	// A gate trail names pupils; a parent, pupil or teacher must see only the
+	// students their role already covers, not the whole school's movements.
+	visible := s.visibleStudents(c, currentUser(c))
 	var out []domain.GateEvent
 	for _, e := range s.db(c).GateEvents() {
-		if date == "" || e.Date == date {
-			out = append(out, e)
+		if date != "" && e.Date != date {
+			continue
 		}
+		if visible != nil && !visible[e.StudentID] {
+			continue
+		}
+		out = append(out, e)
 	}
 	sendJSON(c, out)
 }
@@ -49,6 +56,10 @@ func (s *Server) createGateEvent(c *gin.Context) {
 		return
 	}
 	u := currentUser(c)
+	if !s.teacherCoversClass(c, u, st.ClassID) {
+		fail(c, http.StatusForbidden, "You may only record gate events for your own class")
+		return
+	}
 	ev := domain.GateEvent{
 		// Honour a client-supplied id so a retried push is idempotent:
 		// AddGateEvent inserts ON CONFLICT (id) DO NOTHING, so replaying the
@@ -92,7 +103,7 @@ func (s *Server) gateForStudent(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Student not found")
 		return
 	}
-	if !s.canViewStudent(currentUser(c), st) {
+	if !s.canViewStudentData(c, currentUser(c), st) {
 		fail(c, http.StatusForbidden, "You may only view your own records")
 		return
 	}

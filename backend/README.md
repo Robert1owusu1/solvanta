@@ -370,7 +370,7 @@ Environment variables:
 |-------------------|---------|------------------------------------------------------|
 | `ADDR`            | `127.0.0.1:8080` | Listen address (overrides `PORT`). Loopback by default; set `:8080` in a container or behind a proxy |
 | `PORT`            | `8080`  | Listen port                                          |
-| `SECRET`          | random  | Token-signing key. **Required** when `ENV=production`|
+| `SECRET`          | random  | Token-signing key. **Required (32+ chars)** when `ENV=production`|
 | `ALLOWED_ORIGINS` | (none)  | Comma-separated CORS allow-list (e.g. web dashboard) |
 | `TRUSTED_PROXIES` | (none)  | Comma-separated IPs/CIDRs of your reverse proxy, so the login throttle sees each visitor's real IP. Leave empty when clients connect directly |
 | `ENV`             | dev     | Set `production` to enforce `SECRET`, HSTS and quiet logging |
@@ -437,18 +437,36 @@ curl -H "Authorization: Bearer $TOKEN" localhost:8080/api/school
   `/auth/login`, `POST /api/users`, and `PATCH /api/users/:id/password` never
   accept or expose plaintext. Unknown emails burn a dummy bcrypt compare so
   login timing does not reveal which accounts exist.
-- **Tokens:** signed `sub/exp/iat/jti` → `base64url.hmac-sha256` (compact, no
-  JWT dependency). `POST /auth/logout` blacklists the token's `jti` for its
-  lifetime; changing your password revokes the current session.
+- **Tokens:** signed `sub/exp/iat/jti/ver` → `base64url.hmac-sha256`
+  (compact, no JWT dependency). `ver` is the user's `token_version`; a
+  password change/reset, an admin reset or a staff ban increments it, so every
+  older token is refused on every process and after a restart. `POST
+  /auth/logout` also blacklists the current `jti` for its lifetime. The
+  production `SECRET` must be at least 32 characters; the client stores the
+  bearer token in the platform keystore/keychain, with a prefs migration only
+  for older installs.
 - **Rate limiting:** 10 login attempts/min/IP (brute-force), 300 API
   calls/min/user.
 - **Input limits:** request bodies capped at 1 MiB (413 beyond); email, role and
   password policy (8+ chars, lower+upper+digit) validated on input.
 - **Headers:** `nosniff`, frame `DENY`, no-referrer, restrictive CSP,
-  permissions policy, `no-store` on auth/notification responses, HSTS in
-  production.
+  permissions policy, HSTS in production, and `no-store` on every `/auth/*`
+  and `/api/*` response (an image handler may deliberately override it with a
+  private cache directive).
 - **CORS:** `ALLOWED_ORIGINS` allow-list only; disallowed origins never receive
-  CORS headers and preflight is only honoured for allowed origins.
+  CORS headers and preflight is only honoured for allowed origins. Production
+  refuses any non-HTTPS origin at boot.
+- **Uploads:** scan and assignment-page images are capped at 8 MiB, sniffed
+  and limited to JPEG/PNG/WebP/GIF/HEIC. SVG/HTML is refused, so a script file
+  cannot be stored and served back as an image from the school's origin.
+- **Outbound URLs:** production webhooks and web-push endpoints must be public
+  HTTPS. A dial-time resolver blocks loopback, private, link-local, multicast
+  and unspecified addresses, including DNS-rebinding attempts and redirects.
+- **Spreadsheet exports:** CSV cells beginning with `= + - @` are prefixed with
+  `'`, covering canteen, inventory, retail, compliance and teacher-report
+  exports as well as the client score templates.
+- **Public health:** `/health` reports the storage-error count in production,
+  but not the raw driver message.
 - **Authorization:** role middleware (`requireRole`) gates privileged actions.
   Every school *management* gate lists `RoleSuperAdmin` explicitly (the
   platform operator may act anywhere, mirroring `schoolScope`), while purely
@@ -461,6 +479,9 @@ curl -H "Authorization: Bearer $TOKEN" localhost:8080/api/school
   by school leaders (`superAdmin`/`schoolAdmin`/`headteacher`) — teachers keep
   creating quizzes, class tests, exercises, homework and vacation work
   (enforced inside `createAssessment`, pinned in `rbac_test.go`).
+- Dependency scan: `go run golang.org/x/vuln/cmd/govulncheck@latest ./...`
+  reports no vulnerabilities called by this code (4 exist in required modules,
+  none reachable).
 - Tests: `internal/security` (primitives) and `internal/httpapi/security_test.go`
   (login rate-limit → 429, tampered/expired/revoked tokens → 401, password
   non-leak, oversized body → 413, CORS, scoping → 403, user-validation).

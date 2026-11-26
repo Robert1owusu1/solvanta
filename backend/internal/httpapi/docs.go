@@ -15,21 +15,28 @@ import (
 //go:embed openapi.json
 var openAPISpec []byte
 
-// redocPage is the standalone API reference. It pulls Redoc from a CDN and
-// points it at /openapi.json, so the docs are always rendered from the same
-// spec this binary serves. Self-contained apart from the script tag, so it
-// works behind a login-less /docs route on a private network.
-const redocPage = `<!DOCTYPE html>
+// docsPage is a dependency-free API reference landing page. It deliberately
+// does not load a CDN script: the API's own CSP forbids external code, and a
+// third-party "latest" bundle is a supply-chain risk on a page served from the
+// school's origin. The OpenAPI document remains the source of truth and can be
+// imported into any local viewer.
+const docsPage = `<!DOCTYPE html>
 <html>
   <head>
     <title>SOLVANTA API</title>
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1"/>
-    <style>body { margin: 0; padding: 0; }</style>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 3rem auto; padding: 0 1rem; }
+      code { background: #f3f4f6; padding: .1rem .3rem; border-radius: .25rem; }
+    </style>
   </head>
   <body>
-    <redoc spec-url="/openapi.json"></redoc>
-    <script src="https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js"></script>
+    <h1>SOLVANTA API</h1>
+    <p>The machine-readable OpenAPI 3 specification is at
+      <a href="/openapi.json"><code>/openapi.json</code></a>.</p>
+    <p>Import that document into Postman, Insomnia or a local OpenAPI viewer.
+      This page loads no third-party script.</p>
   </body>
 </html>`
 
@@ -41,6 +48,9 @@ func (s *Server) registerDocs(r *gin.Engine) {
 		c.Data(http.StatusOK, "application/json; charset=utf-8", openAPISpec)
 	})
 	r.GET("/docs", func(c *gin.Context) {
-		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(redocPage))
+		// The global header forbids all sources; this page needs only inline
+		// styling, never script.
+		c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(docsPage))
 	})
 }

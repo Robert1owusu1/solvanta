@@ -242,6 +242,10 @@ func (s *Server) assessmentDetail(c *gin.Context) {
 		return
 	}
 	u := currentUser(c)
+	if u.Role == domain.RoleTeacher && !s.teacherCoversClass(c, u, a.ClassID) {
+		fail(c, http.StatusForbidden, "You may only view your own class assessments")
+		return
+	}
 	if !u.IsSchoolStaff() && !s.viewsClass(c, u, a.ClassID) {
 		fail(c, http.StatusForbidden, "You may only view your own class assessments")
 		return
@@ -285,6 +289,10 @@ func (s *Server) blueprintGenerate(c *gin.Context) {
 	a, ok := s.db(c).AssessmentByID(id)
 	if !ok {
 		fail(c, http.StatusNotFound, "Assessment not found")
+		return
+	}
+	if !s.teacherCoversClass(c, currentUser(c), a.ClassID) {
+		fail(c, http.StatusForbidden, "You may only build papers for your own class")
 		return
 	}
 	var req blueprintRequest
@@ -476,6 +484,10 @@ func (s *Server) assessmentResults(c *gin.Context) {
 	a, ok := s.db(c).AssessmentByID(c.Param("id"))
 	if !ok {
 		fail(c, http.StatusNotFound, "Assessment not found")
+		return
+	}
+	if !s.teacherCoversClass(c, currentUser(c), a.ClassID) {
+		fail(c, http.StatusForbidden, "You may only view results for your own class")
 		return
 	}
 	type row struct {

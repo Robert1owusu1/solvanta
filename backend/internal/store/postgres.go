@@ -369,12 +369,14 @@ func (p *Postgres) SaveTerm(t domain.SchoolTerm) error {
 
 const userColumns = `id, name, email, COALESCE(phone,''), password, role,
 	COALESCE(school_id,''), COALESCE(class_id,''), COALESCE(mfa_secret,''), COALESCE(mfa_enabled,FALSE),
-	COALESCE(banned,FALSE), COALESCE(ban_reason,''), COALESCE(ban_expires::text,''), COALESCE(banned_at,'')`
+	COALESCE(banned,FALSE), COALESCE(ban_reason,''), COALESCE(ban_expires::text,''), COALESCE(banned_at,''),
+	COALESCE(token_version,0)`
 
 func scanUser(row interface{ Scan(...any) error }) (domain.User, error) {
 	var u domain.User
 	err := row.Scan(&u.ID, &u.Name, &u.Email, &u.Phone, &u.Password, &u.Role, &u.SchoolID, &u.ClassID,
-		&u.MFASecret, &u.MFAEnabled, &u.Banned, &u.BanReason, &u.BanExpires, &u.BannedAt)
+		&u.MFASecret, &u.MFAEnabled, &u.Banned, &u.BanReason, &u.BanExpires, &u.BannedAt,
+		&u.TokenVersion)
 	return u, err
 }
 
@@ -454,18 +456,19 @@ func (p *Postgres) SaveUser(u domain.User) error {
 
 	if _, err := tx.ExecContext(contextTODO(), `
 		INSERT INTO users (id, name, email, phone, password, role, school_id, class_id, mfa_secret, mfa_enabled,
-			banned, ban_reason, ban_expires, banned_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+			banned, ban_reason, ban_expires, banned_at, token_version)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT (id) DO UPDATE SET
 			name = EXCLUDED.name, email = EXCLUDED.email, phone = EXCLUDED.phone,
 			password = EXCLUDED.password, role = EXCLUDED.role,
 			school_id = EXCLUDED.school_id, class_id = EXCLUDED.class_id,
 			mfa_secret = EXCLUDED.mfa_secret, mfa_enabled = EXCLUDED.mfa_enabled,
 			banned = EXCLUDED.banned, ban_reason = EXCLUDED.ban_reason,
-			ban_expires = EXCLUDED.ban_expires, banned_at = EXCLUDED.banned_at`,
+			ban_expires = EXCLUDED.ban_expires, banned_at = EXCLUDED.banned_at,
+			token_version = EXCLUDED.token_version`,
 		u.ID, u.Name, u.Email, nullStr(u.Phone), u.Password, u.Role, nullStr(u.SchoolID), nullStr(u.ClassID),
 		nullStr(u.MFASecret), u.MFAEnabled, u.Banned, nullStr(u.BanReason), nullStr(u.BanExpires),
-		nullStr(u.BannedAt)); err != nil {
+		nullStr(u.BannedAt), u.TokenVersion); err != nil {
 		p.errLog("SaveUser", err)
 		return err
 	}

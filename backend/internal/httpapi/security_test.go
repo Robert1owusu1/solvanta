@@ -188,6 +188,44 @@ func TestLogoutRevokesToken(t *testing.T) {
 	}
 }
 
+func TestPasswordChangeInvalidatesOldSession(t *testing.T) {
+	r := newTestServer(t, Config{})
+	tok := login(t, r, "efua.mensah@school.gh", "teacher123")
+
+	rec := do(r, "PATCH", "/api/users/USR-TCH-001/password",
+		`{"current":"teacher123","new":"NewTeacherPass1"}`, bearer(tok))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("change password: %d %s", rec.Code, rec.Body.String())
+	}
+	// The token issued before the change must die, even though it has not
+	// expired and the in-memory jti denylist would be empty after a restart.
+	rec = do(r, "GET", "/api/subjects", "", bearer(tok))
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("old token after password change: got %d, want 401", rec.Code)
+	}
+	if rec := do(r, "POST", "/auth/login",
+		`{"email":"efua.mensah@school.gh","password":"teacher123"}`, nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("old password still works: got %d, want 401", rec.Code)
+	}
+	login(t, r, "efua.mensah@school.gh", "NewTeacherPass1")
+}
+
+func TestAdminPasswordResetInvalidatesTeacherSession(t *testing.T) {
+	r := newTestServer(t, Config{})
+	admin := login(t, r, "admin@solvanta.app", "admin123")
+	teacher := login(t, r, "efua.mensah@school.gh", "teacher123")
+
+	rec := do(r, "POST", "/api/users/USR-TCH-001/reset-password",
+		`{"new":"ResetTeacherPass1"}`, bearer(admin))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin reset: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(r, "GET", "/api/subjects", "", bearer(teacher)); rec.Code != http.StatusUnauthorized {
+		t.Errorf("teacher token after reset: got %d, want 401", rec.Code)
+	}
+	login(t, r, "efua.mensah@school.gh", "ResetTeacherPass1")
+}
+
 func TestRoleGuard(t *testing.T) {
 	r := newTestServer(t, Config{})
 	tok := login(t, r, "kojo.owusu@school.gh", "student123")
@@ -275,6 +313,12 @@ func TestSecurityHeaders(t *testing.T) {
 	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
 		t.Fatalf("auth response must be no-store, got %q", cc)
 	}
+	// Every authenticated API response gets the same treatment, not just auth.
+	tok := login(t, r, "kojo.owusu@school.gh", "student123")
+	rec = do(r, "GET", "/api/subjects", "", map[string]string{"Authorization": "Bearer " + tok})
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("authenticated API response must be no-store, got %q", cc)
+	}
 }
 
 func TestCORSOriginAllowList(t *testing.T) {
@@ -303,7 +347,7 @@ func TestProductionRequiresSecret(t *testing.T) {
 	if _, err := NewServer(store.New(), Config{Production: true}); err == nil {
 		t.Fatal("production must refuse a missing secret")
 	}
-	s, err := NewServer(store.New(), Config{Secret: "unit-test-secret-key", Production: true})
+	s, err := NewServer(store.New(), Config{Secret: "unit-test-secret-key-32-chars-min", Production: true})
 	if err != nil {
 		t.Fatalf("production with secret: %v", err)
 	}

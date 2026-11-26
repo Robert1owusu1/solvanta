@@ -18,12 +18,29 @@ var validInterventionStatus = map[string]bool{
 // caller's own students (parents).
 func (s *Server) listInterventions(c *gin.Context) {
 	u := currentUser(c)
+	if u.Role == domain.RoleTeacher {
+		visible := s.visibleStudents(c, u)
+		out := []domain.Intervention{}
+		for _, i := range s.db(c).Interventions() {
+			if visible[i.StudentID] {
+				out = append(out, i)
+			}
+		}
+		sendJSON(c, out)
+		return
+	}
 	if u.IsSchoolStaff() {
 		sendJSON(c, s.db(c).Interventions())
 		return
 	}
-	var out []domain.Intervention
-	for _, id := range u.StudentIDs {
+	var ids []string
+	if u.Role == domain.RoleStudent {
+		ids = []string{stringToStudentID(u.ID)}
+	} else {
+		ids = u.StudentIDs
+	}
+	out := []domain.Intervention{}
+	for _, id := range ids {
 		out = append(out, s.db(c).InterventionsForStudent(id)...)
 	}
 	sendJSON(c, out)
@@ -36,7 +53,7 @@ func (s *Server) interventionsForStudent(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Student not found")
 		return
 	}
-	if !s.canViewStudent(currentUser(c), st) {
+	if !s.canViewStudentData(c, currentUser(c), st) {
 		fail(c, http.StatusForbidden, "You may only view your own records")
 		return
 	}
@@ -50,8 +67,13 @@ func (s *Server) createIntervention(c *gin.Context) {
 	if !bind(c, &body) {
 		return
 	}
-	if _, ok := s.db(c).StudentByID(body.StudentID); !ok {
+	st, ok := s.db(c).StudentByID(body.StudentID)
+	if !ok {
 		fail(c, http.StatusNotFound, "Student not found")
+		return
+	}
+	if !s.canViewStudentData(c, u, st) {
+		fail(c, http.StatusForbidden, "You may only record interventions for your own class")
 		return
 	}
 	i := domain.Intervention{
@@ -66,7 +88,7 @@ func (s *Server) createIntervention(c *gin.Context) {
 	if writeFailed(c, s.db(c).SaveIntervention(i)) {
 		return
 	}
-	st, _ := s.db(c).StudentByID(i.StudentID)
+	st, _ = s.db(c).StudentByID(i.StudentID)
 	if st.ParentUserID != "" {
 		s.notify(c, st.ParentUserID, domain.NotifIntervention, "Intervention assigned",
 			st.FullName()+" has a new learning intervention on "+i.Topic+".", st.ID)
@@ -94,11 +116,16 @@ func (s *Server) updateInterventionStatus(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Intervention not found")
 		return
 	}
+	st, ok := s.db(c).StudentByID(i.StudentID)
+	if !ok || !s.canViewStudentData(c, currentUser(c), st) {
+		fail(c, http.StatusForbidden, "You may only update interventions for your own class")
+		return
+	}
 	i.Status = body.Status
 	if writeFailed(c, s.db(c).SaveIntervention(i)) {
 		return
 	}
-	st, _ := s.db(c).StudentByID(i.StudentID)
+	st, _ = s.db(c).StudentByID(i.StudentID)
 	if st.ParentUserID != "" {
 		s.notify(c, st.ParentUserID, domain.NotifIntervention, "Intervention "+stringStatus(body.Status),
 			"The intervention on "+i.Topic+" for "+st.FullName()+" is now "+stringStatus(body.Status)+".", st.ID)
@@ -124,6 +151,11 @@ func (s *Server) attachReassessment(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Intervention not found")
 		return
 	}
+	st, ok := s.db(c).StudentByID(i.StudentID)
+	if !ok || !s.canViewStudentData(c, currentUser(c), st) {
+		fail(c, http.StatusForbidden, "You may only update interventions for your own class")
+		return
+	}
 	i.ReassessmentAssessmentID = body.AssessmentID
 	if writeFailed(c, s.db(c).SaveIntervention(i)) {
 		return
@@ -145,7 +177,7 @@ func (s *Server) interventionImprovement(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Student not found")
 		return
 	}
-	if !s.canViewStudent(currentUser(c), st) {
+	if !s.canViewStudentData(c, currentUser(c), st) {
 		fail(c, http.StatusForbidden, "You may only view your own records")
 		return
 	}

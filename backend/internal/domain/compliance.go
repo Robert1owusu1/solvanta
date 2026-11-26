@@ -158,7 +158,7 @@ func complianceCell(value any) string {
 	case nil:
 		return ""
 	case string:
-		return v
+		return complianceString(v)
 	case int:
 		return strconv.Itoa(v)
 	case int64:
@@ -169,6 +169,20 @@ func complianceCell(value any) string {
 		return strconv.FormatBool(v)
 	}
 	return fmt.Sprint(value)
+}
+
+// complianceString stops a name or note beginning with = + - @ from becoming a
+// spreadsheet formula. The CSV writer still quotes embedded commas/quotes.
+func complianceString(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return v
+	}
+	switch v[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + v
+	}
+	return v
 }
 
 // EMISColumns is the enrolment return in the order the national form reads it.

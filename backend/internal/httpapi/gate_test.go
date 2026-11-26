@@ -90,3 +90,28 @@ func TestCreateGateEventGeneratesIDWhenAbsent(t *testing.T) {
 		t.Fatal("reused a client id that was never sent")
 	}
 }
+
+func TestParentGateListIsLimitedToLinkedChildren(t *testing.T) {
+	r := newTestServer(t, Config{})
+	parent := login(t, r, "ama.owusu@school.gh", "parent123") // STU-001 only
+
+	rec := do(r, http.MethodGet, "/api/gate/events", "",
+		map[string]string{"Authorization": "Bearer " + parent})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("gate list: %d %s", rec.Code, rec.Body.String())
+	}
+	var events []struct {
+		StudentID string `json:"studentId"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &events); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) == 0 {
+		t.Fatal("seed gate events missing")
+	}
+	for _, e := range events {
+		if e.StudentID != "STU-001" {
+			t.Errorf("parent saw a gate event for %s", e.StudentID)
+		}
+	}
+}

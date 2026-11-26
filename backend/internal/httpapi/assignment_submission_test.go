@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -263,5 +264,29 @@ func TestSubmissionPageKeepsOriginalBesideProcessed(t *testing.T) {
 	}
 	if got := get("/api/assignment-submissions/" + subID + "/pages/1/image?variant=original"); !bytes.Equal(got, original) {
 		t.Fatalf("original image = %v", got)
+	}
+}
+
+func TestPupilCannotCompleteAnotherClassAssignment(t *testing.T) {
+	r := newTestServer(t, Config{})
+	admin := login(t, r, demoAccounts["schoolAdmin"][0], demoAccounts["schoolAdmin"][1])
+	student := login(t, r, demoAccounts["student"][0], demoAccounts["student"][1])
+
+	rec := do(r, "POST", "/api/assignments",
+		`{"classId":"JHS1A","subjectId":"MATH","title":"Another class's work","instructions":"x","deadline":"2026-09-30"}`,
+		bearer(admin))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create assignment: %d %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	if created.ID == "" {
+		t.Fatal("no assignment id")
+	}
+	rec = do(r, "POST", "/api/assignments/"+created.ID+"/complete", "", bearer(student))
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("completing another class's assignment: got %d, want 403", rec.Code)
 	}
 }

@@ -106,7 +106,7 @@ func (s *Server) mfaVerify(c *gin.Context) {
 		return
 	}
 	u, ok := home.UserByID(tc.Sub)
-	if !ok || !u.MFAEnabled {
+	if !ok || !u.MFAEnabled || tc.Ver != u.TokenVersion {
 		fail(c, http.StatusUnauthorized, "Two-factor is not active for this account")
 		return
 	}

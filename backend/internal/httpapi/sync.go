@@ -39,8 +39,13 @@ func (s *Server) visibleStudents(c *gin.Context, u domain.User) map[string]bool 
 		// map keeps the nil-returning default ("see every student") from
 		// leaking the roster to a role that must never touch pupil data.
 		return map[string]bool{}
+	case domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleStaff:
+		// Leaders and support staff may read the whole school roster.
+		return nil
+	default:
+		// Accountants and any future role default to no pupil data.
+		return map[string]bool{}
 	}
-	return nil
 }
 
 // listNotifications returns every notification visible to the user, read or

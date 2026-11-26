@@ -141,6 +141,10 @@ func (s *Server) subscribeWebPush(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "endpoint must be an https push-service URL")
 		return
 	}
+	if err := validateWebhookURL(body.Endpoint, s.cfg.Production); err != nil {
+		fail(c, http.StatusBadRequest, "endpoint must be a public push-service URL")
+		return
+	}
 	body.Keys.P256DH = strings.TrimSpace(body.Keys.P256DH)
 	body.Keys.Auth = strings.TrimSpace(body.Keys.Auth)
 	if body.Keys.P256DH == "" || body.Keys.Auth == "" {

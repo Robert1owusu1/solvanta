@@ -32,6 +32,7 @@ import '../models/student.dart';
 import '../models/submission.dart';
 import '../models/user.dart';
 import '../security/secret_hash.dart';
+import 'secure_token_store.dart';
 import 'data_store.dart';
 import '../sync/sync_queue.dart';
 
@@ -43,7 +44,6 @@ class LocalStore {
   static bool get demoData => !ApiClient.isConfigured;
 
   static const _sessionKey = 'solvanta.session_user_id';
-  static const _apiTokenKey = 'solvanta.api_token';
   static const _classesKey = 'solvanta.classes_v1';
   static const _studentsKey = 'solvanta.students_v1';
   static const _attendanceKey = 'solvanta.attendance_v1';
@@ -811,19 +811,10 @@ class LocalStore {
   /// no way to authenticate — every API call goes out with no Authorization
   /// header and comes back 401, while the offline-first read paths quietly
   /// keep serving the local copy. The app then looks healthy and never syncs.
-  Future<void> setApiToken(String? token) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (token == null || token.isEmpty) {
-      await prefs.remove(_apiTokenKey);
-    } else {
-      await prefs.setString(_apiTokenKey, token);
-    }
-  }
+  Future<void> setApiToken(String? token) =>
+      const SecureTokenStore().write(token);
 
-  Future<String?> getApiToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_apiTokenKey);
-  }
+  Future<String?> getApiToken() => const SecureTokenStore().read();
 
   List<User> _seed(DataStore prefs) {
     final users = <User>[

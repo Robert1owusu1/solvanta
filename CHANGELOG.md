@@ -29,11 +29,38 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- Session and credential hardening. Bearer tokens now carry the account's
+  `token_version`; a password change/reset, an admin reset or a staff ban
+  increments it, so tokens issued earlier are refused on every process and
+  after a restart. Production requires a `SECRET` of at least 32 characters.
+  Ordinary logout still revokes the current JTI, and a short-lived password
+  reset/MFA challenge is version-bound too. Migration
+  `033_user_token_version.sql`.
+- The Flutter client stores the bearer token in the platform
+  keystore/keychain (`flutter_secure_storage`) and removes any legacy
+  SharedPreferences copy. Release builds refuse a non-loopback `http://` API.
 - Analytics scope hardening. `at-risk` now requires a teacher's own class (or a
   named class for leaders), `class-gaps`, pupil results and weak-topic reads
   verify teacher class coverage, and class/pupil analytics keep using the
   school-scoped store. Parent reads remain limited to the students linked to
   their account. Added cross-class and parent-child regression tests.
+- Teacher data scope extended to report cards, attendance, gate events,
+  interventions, assessment detail/results/blueprint, assignment completion and
+  assignment listings. Gate, attendance, intervention and assignment lists are
+  now filtered by the same linked-student/class set; unknown roles default to
+  no pupil data.
+- Upload hardening: image uploads are sniffed and restricted to
+  JPEG/PNG/WebP/GIF/HEIC; SVG/HTML is refused.
+- Outbound SSRF hardening: production webhooks and web-push endpoints must be
+  public HTTPS; the delivery client blocks loopback/private/link-local
+  addresses at dial time, including redirects and DNS rebinding.
+- Spreadsheet formula injection is neutralised in canteen, inventory, retail,
+  compliance and teacher-report CSV exports (and already in client exports).
+- All `/api/*` and `/auth/*` responses are `no-store`; production `/health`
+  hides raw database errors; metrics token comparison is constant-time; the
+  HTTP server now has read-header/read/write/idle timeouts; production CORS
+  origins must be HTTPS; webhook URLs cannot embed credentials.
+- `govulncheck ./...`: no reachable vulnerabilities. See `docs/SECURITY.md`.
 
 ### Added — marking, AI and storage
 

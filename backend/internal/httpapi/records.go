@@ -318,6 +318,34 @@ func (s *Server) deleteRecord(c *gin.Context) {
 // 2400×3200 at quality 90, which lands well under this.
 const maxScanImage = 8 << 20
 
+// scanImageTypes is the raster whitelist. SVG is deliberately absent: it can
+// carry script, and the same bytes are served back to a browser from the
+// school's origin. HEIC is accepted by its declared type because Go's sniffer
+// does not recognise it, but it is never rendered as HTML.
+var scanImageTypes = map[string]bool{
+	"image/jpeg": true,
+	"image/png":  true,
+	"image/webp": true,
+	"image/gif":  true,
+	"image/heic": true,
+	"image/heif": true,
+}
+
+// scanImageContentType validates an upload. The sniffed type wins when it is a
+// raster image; otherwise a declared raster type is kept (HEIC), and markup
+// such as SVG or HTML is refused even when the client labels it image/*.
+func scanImageContentType(data []byte, declared string) (string, bool) {
+	declared = strings.ToLower(strings.TrimSpace(strings.Split(declared, ";")[0]))
+	if !scanImageTypes[declared] {
+		return "", false
+	}
+	detected := strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0]))
+	if scanImageTypes[detected] {
+		return detected, true
+	}
+	return declared, true
+}
+
 // scanImageKey namespaces the stored image. The processed page is the base
 // image; the untouched capture is kept beside it under "#original" so a
 // teacher can always compare the reading with what the camera actually saw.
@@ -340,8 +368,7 @@ func (s *Server) putScanImage(c *gin.Context) {
 	if !s.canWriteRecord(c, u, domain.RecordScans, k, r) {
 		return
 	}
-	ct := c.ContentType()
-	if !strings.HasPrefix(ct, "image/") {
+	if !strings.HasPrefix(strings.ToLower(c.ContentType()), "image/") {
 		fail(c, http.StatusUnsupportedMediaType, "Send the scan as an image")
 		return
 	}
@@ -356,6 +383,11 @@ func (s *Server) putScanImage(c *gin.Context) {
 	}
 	if len(data) == 0 {
 		fail(c, http.StatusBadRequest, "Empty image")
+		return
+	}
+	ct, ok := scanImageContentType(data, c.ContentType())
+	if !ok {
+		fail(c, http.StatusUnsupportedMediaType, "Only JPEG, PNG, WebP, GIF or HEIC images are accepted")
 		return
 	}
 	key := scanImageKey(r.ID, c.Query("variant"))
@@ -430,8 +462,7 @@ func (s *Server) putSubmissionPageImage(c *gin.Context) {
 	if !s.canWriteRecord(c, u, kind, k, r) {
 		return
 	}
-	ct := c.ContentType()
-	if !strings.HasPrefix(ct, "image/") {
+	if !strings.HasPrefix(strings.ToLower(c.ContentType()), "image/") {
 		fail(c, http.StatusUnsupportedMediaType, "Send the page as an image")
 		return
 	}
@@ -446,6 +477,11 @@ func (s *Server) putSubmissionPageImage(c *gin.Context) {
 	}
 	if len(data) == 0 {
 		fail(c, http.StatusBadRequest, "Empty image")
+		return
+	}
+	ct, ok := scanImageContentType(data, c.ContentType())
+	if !ok {
+		fail(c, http.StatusUnsupportedMediaType, "Only JPEG, PNG, WebP, GIF or HEIC images are accepted")
 		return
 	}
 	// No explicit size check here: limitRequestBody already caps every PUT
