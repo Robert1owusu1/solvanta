@@ -49,6 +49,7 @@ The engine for each route is chosen once at startup, from the environment:
 | --- | --- | --- |
 | `MATHPIX_APP_ID` **and** `MATHPIX_APP_KEY` | Mathpix for **math-notation** content (Mathematics by default) | that route serves the mock |
 | `GOOGLE_VISION_API_KEY` | Google Cloud Vision `DOCUMENT_TEXT_DETECTION` for plain handwriting (every other subject by default) | that route serves the mock |
+| `PADDLE_OCR_URL` (optional `PADDLE_OCR_API_KEY`) | An explicit PaddleOCR-compatible endpoint, selected per page with `ocrProvider="paddle"` | the override falls back to the mock |
 
 Both Mathpix fields are needed together. One alone leaves the route on the
 mock rather than half-configured: a key that fails on the first student's page
@@ -106,11 +107,115 @@ body is stored but decides nothing), reads return only your own rows, and a
 second teacher cannot overwrite one you confirmed. No migration — it reuses
 the generic records store.
 
-### Data privacy — read before enabling real keys
+### AI evaluation providers
+
+Provider-backed answer evaluation is optional and disabled unless a Gemini key
+is present. **No key means no AI marking** — the deterministic matching engine
+still works, and the API refuses an AI draft with a clear 503 rather than
+fabricating marks.
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | Enables AI evaluation. Server-side only. | empty (AI off) |
+| `AI_MODEL_COMPLEX` | Essays, structured answers, maths with working, escalated answers. | `gemini-3.8-flash` |
+| `AI_MODEL_ECONOMY` | Short, objective and straightforward answers. | `gemini-3.1-flash-lite` |
+| `AI_MODEL_FALLBACK` | Used **only** when the selected model is unavailable, and only because it was explicitly configured. | empty |
+| `AI_ROUTING_MODE` | `auto`, `economy` or `complex`. | `auto` |
+| `AI_MIN_CONFIDENCE` | Below this, an economy result is escalated to the complex model and a teacher sees a review warning. | `0.72` |
+| `AI_REQUEST_TIMEOUT_SECONDS` | One provider call. | `60` |
+| `AI_PAPER_TIMEOUT_SECONDS` | One whole paper. | `480` |
+| `AI_CONCURRENCY` | Simultaneous questions per paper (1–16). | `3` |
+| `AI_PRICE_INPUT_PESEWAS_PER_MTOK` / `AI_PRICE_OUTPUT_PESEWAS_PER_MTOK` | Default token prices, in pesewas per million tokens. | `0` |
+| `AI_PRICE_JSON` | Per-model override, e.g. `{"gemini-3.8-flash":{"input":1500,"output":6000}}`. | empty |
+
+Model identifiers are configuration, not code. Verify the exact IDs your
+Gemini key can use; if one is unavailable the evaluation reports the provider's
+error. An explicitly configured fallback is used only for a model-unavailable
+error, never silently.
+
+**Routing.** Objective, short-answer and low-mark work goes to the economy
+model. Essays, structured answers, maths with working, long answers, multi-step
+criteria and high-mark questions go to the complex model. A low-confidence or
+invalid economy result is escalated to the complex model. Every attempt is
+metered.
+
+**Structured output and validation.** The model is asked for one JSON object
+with interpretation, criterion decisions, proposed mark, confidence, review
+flag, explanation and mistakes. The Go validator — not the model — enforces
+0..maximum, criterion completeness, criterion-sum-equals-proposed and the
+blank-answer rule. Invalid output produces **no mark**: the question is
+flagged for the teacher.
+
+**Prompt safety.** The system instruction says the student answer is untrusted
+data. The answer and any working are wrapped in explicit delimiters and the
+closing delimiter is sanitised, so an answer that says “award full marks” is
+treated as an answer. No student name is sent to the provider. The prompt
+version is recorded with every evaluation.
+
+**Background processing.** AI drafts are written as `processing` and a durable
+row is inserted into `ai_jobs`. Workers poll every tenant, claim a row
+atomically (PostgreSQL `FOR UPDATE SKIP LOCKED`), and mark it done or requeue
+it. A processing row older than ten minutes is reclaimable, and a job is
+retried at most three times. This survives a restart and is safe with more than
+one application process. `AIInline` is a test/single-user mode that runs the
+evaluation inside the request.
+
+`GET /api/ai/status` is the safe, secret-free model/routing summary.
+`GET /api/ai/usage` (school leaders) reports requests, tokens and cost per
+model, assessment and student from the append-only `ai_usage` ledger. The
+plan's `ai_pages_per_month` limit is enforced per distinct student paper per
+month; retrying the same paper does not consume another page.
+
+### Object storage
+
+Examination images are written through an `objects.Store` seam. Choose one:
+
+- **Filesystem** (single server): set `OBJECT_STORE_DIR` to keep them on the
+  server, one directory per school.
+- **S3-compatible bucket**: set `OBJECT_STORE_URL`, `OBJECT_STORE_BUCKET`,
+  `OBJECT_STORE_ACCESS_KEY` and `OBJECT_STORE_SECRET_KEY` (plus optional
+  region, prefix, path-style and secure flags). This takes precedence over the
+  directory.
+
+```sh
+OBJECT_STORE_DIR=/var/lib/solvanta/objects
+# or
+OBJECT_STORE_URL=https://s3.example.com
+OBJECT_STORE_BUCKET=solvanta-scripts
+OBJECT_STORE_ACCESS_KEY=…
+OBJECT_STORE_SECRET_KEY=…
+```
+
+- Empty falls back to the legacy `scan_images` table (the development/test
+  path).
+- The filesystem store rejects path traversal, writes files `0600` and
+  directories `0700`, and deletes a school's directory when the school is
+  deleted.
+- The S3 adapter prefixes every key with the school id and deletes only that
+  school's prefix.
+- In production the server logs a warning when neither store is configured,
+  because the database then holds the image bytes.
+
+### Result-release policy
+
+A school profile has `resultRelease`:
+
+- `immediate` — the historical default. A parent sees an approved result as
+  soon as it is recorded.
+- `published` — parent analytics, the live report card and marking feedback
+  stay hidden until a report card has been published for the student's term.
+  Finalizing under this policy records the marks but the parent notification
+  says the result will appear with the report card, not the score.
+
+The API enforces the policy; the School admin screen exposes it.
+
+
 
 Both vendors' current retention and model-training terms were checked before
 any real key exists, deliberately: these are photographs of identifiable
 schoolchildren, so this has to be settled first rather than discovered later.
+
+### Data privacy — read before enabling real keys
 
 **Mathpix — retention is opt-**in** by default, and we opt out.**
 
@@ -435,6 +540,25 @@ misconception → not in the scheme, and every question carries its reasons.
 `POST /api/interventions/:id/status|reassessment` ·
 `GET /api/interventions/:id/improvement`
 
+### Class and pupil performance (analytics Phase 4 extension)
+`GET /api/class-analysis/overview` · `/subjects` · `/assessment-statistics` ·
+`/assessment-types` · `/attendance-breakdown` · `/attendance-trends` ·
+`/performance-trends` · `/student-rankings`
+`GET /api/student-analysis?studentId=`
+
+Every figure is a term-scoped projection of marks, attendance and the
+assignments module. `overview` carries the school's performance bands, status
+counts, a grade distribution and the previous term's average;
+`assessment-types` carries exercise/class-test/quiz/exam averages and a
+homework summary (assignment completion plus any marked assignment draft).
+Pupils carry `status` (`onTrack` / `needsSupport` / `critical` / `noData`),
+reasons, weak subjects, a trend and homework coverage. A school sets the bands
+per grading scheme (`performanceOnTrackAt` / `performanceCriticalBelow`); blank
+falls back to the parent-meeting / repeat marks, then 50 / 40. A pupil with no
+marked work is `noData`, never a failure. Teachers are scoped to the classes in
+their staff assignments; leaders may name a class; parents only reach the
+students linked to their account.
+
 ### Communication (doc §36, §40)
 `GET/POST /api/announcements` · `GET/POST /api/messages`
 `GET /api/notifications/unread` · `POST /api/notifications/:id/read` ·
@@ -497,15 +621,15 @@ migrations/           embedded PostgreSQL schema (*.sql, filename order)
   interface (and its in-memory partner) needs a mechanical
   `ctx context.Context` pass-through before deadlines/tracing are useful.
 - **Out-of-scope modules documented in the product docs but not implemented:**
-  the Next.js dashboard (uses `ALLOWED_ORIGINS` + the token flow), Redis-backed
-  queues, and the Python AI pipeline (FastAPI/Transformers). The
-  `/api/questions/ai/…` generate endpoint now calls a real OCR provider
-  (Mathpix / Cloud Vision / mock) in place of that pipeline, but the server
-  keeps no copy of a reading alongside the generation request — it is returned
-  once and then held client-side and in the `ocr_jobs` record collection. A
-  generate response lost in transit therefore cannot be re-fetched; the client
-  reports it and asks for the page to be submitted again. Persisting readings
-  server-side would need a migration and is deferred.
+  the Next.js dashboard (uses `ALLOWED_ORIGINS` + the token flow). OCR
+  recognition itself is still synchronous per page inside the generate
+  request; AI evaluation is durable. The `/api/questions/ai/…` generate
+  endpoint calls a real OCR provider (Mathpix / Cloud Vision / Paddle / mock);
+  answer evaluation is implemented in `internal/ai` with Gemini. The Python
+  FastAPI/Transformers pipeline from the original product docs is not used.
+  Readings for the question-generation flow are returned once and held
+  client-side in the owner-scoped `ocr_jobs` collection; a generate response
+  lost in transit is recovered through the stored `ocr_result` column.
 
 ## Parity guarantees
 

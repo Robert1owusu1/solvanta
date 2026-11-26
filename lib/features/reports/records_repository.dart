@@ -145,6 +145,19 @@ class RecordsRepository {
       PublishedReportCard.fromJson(r),
   ];
 
+  Future<List<StaleReportCard>> staleCards() async {
+    try {
+      return [
+        for (final r in _rows(await _api.get('/api/report-cards/stale')))
+          StaleReportCard.fromJson(r),
+      ];
+    } catch (_) {
+      // The stale list is a leadership convenience. A role without access (or
+      // a connection hiccup) must not stop the publish screen from loading.
+      return const [];
+    }
+  }
+
   Future<PublishedReportCard> publishCard({
     required String studentId,
     String term = '',

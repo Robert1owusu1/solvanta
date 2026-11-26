@@ -54,6 +54,54 @@ MarkingDraft aDraft({String status = 'draft', List<double?> finals = const [null
       ],
     });
 
+/// An AI draft: the same paper, with provider metadata on the draft and on
+/// each answer. Used to prove the review screen surfaces what AI proposed and
+/// never treats a processing draft as editable.
+MarkingDraft aiDraft({String status = 'draft'}) => MarkingDraft.fromJson({
+      'id': 'MD-AI-1',
+      'schemeId': 'MS-1',
+      'schemeVersion': 1,
+      'targetKind': 'assessment',
+      'submissionId': 'SUB-1',
+      'studentId': 'STU-002',
+      'classId': 'JHS2A',
+      'sourceText': '1. 2/4',
+      'ocrJobIds': <String>[],
+      'unassigned': <String>[],
+      'status': status,
+      'draftTotal': 6,
+      'maxTotal': 9,
+      'needsReview': 1,
+      'createdAt': '2026-10-25 10:00',
+      'evaluator': 'ai',
+      'aiModel': 'gemini-3.8-flash',
+      'aiCostPesewas': 37,
+      'aiConfidence': 0.91,
+      'warnings': <String>[],
+      'answers': [
+        {
+          ...answer(1, 2, 2),
+          'method': 'ai',
+          'confidence': 0.95,
+          'explanation': 'The fraction is equivalent to one half.',
+          'expectedAnswer': '2/4',
+        },
+        {
+          ...answer(2, 0, 3, flagged: true, method: 'ai'),
+          'confidence': 0.42,
+          'explanation': 'The unit makes the interpretation uncertain.',
+          'expectedAnswer': '3/8 m',
+        },
+        {
+          ...answer(3, 4, 4),
+          'method': 'ai',
+          'confidence': 0.9,
+          'explanation': 'The working and final answer agree.',
+          'expectedAnswer': '11/12',
+        },
+      ],
+    });
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -114,6 +162,34 @@ void main() {
     test('a draft is not final', () {
       expect(aDraft().isFinal, isFalse);
       expect(aDraft().toJson()['final'], isFalse);
+    });
+
+    test('AI metadata and answer evidence survive a JSON round trip', () {
+      final d = MarkingDraft.fromJson(aiDraft().toJson());
+      expect(d.isAI, isTrue);
+      expect(d.aiModel, 'gemini-3.8-flash');
+      expect(d.aiCostPesewas, 37);
+      expect(d.aiConfidence, 0.91);
+      expect(d.answers[0].confidence, 0.95);
+      expect(d.answers[0].explanation, contains('equivalent'));
+      expect(d.answers[0].expectedAnswer, '2/4');
+      expect(d.toJson()['evaluator'], 'ai');
+      expect(d.toJson()['aiCostPesewas'], 37);
+    });
+
+    test('a processing draft is not editable and not final', () {
+      final d = aiDraft(status: 'processing');
+      expect(d.isProcessing, isTrue);
+      expect(d.isFinal, isFalse);
+      expect(reviewBlocker(d, {}), isNotNull);
+    });
+
+    test('a text correction sits beside the reading, never over it', () {
+      const decision = DraftDecision(marks: 2, answer: '2/4');
+      final back = DraftDecision.fromJson(decision.toJson());
+      expect(back.answer, '2/4');
+      expect(back.copyWith(clearAnswer: true).answer, isNull);
+      expect(back.marks, 2);
     });
   });
 
@@ -189,6 +265,76 @@ void main() {
       expect(find.text('Finalized: 7 / 9'), findsOneWidget);
       expect(find.widgetWithText(FilledButton, 'Finalize'), findsNothing);
       expect(find.widgetWithText(TextField, 'Your mark'), findsNothing);
+      expect(find.text('Reopen for correction'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('reopening asks for confirmation first', (tester) async {
+      await pumpReview(tester, aDraft(status: 'finalized', finals: [2, 1, 4]));
+      await tester.tap(find.text('Reopen for correction'));
+      await tester.pumpAndSettle();
+      expect(find.text('Reopen this paper?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Reopen for correction'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('an AI draft shows the model, confidence and expected answer', (tester) async {
+      await pumpReview(tester, aiDraft());
+      expect(find.text('AI draft — not recorded until you finalize'), findsOneWidget);
+      expect(find.textContaining('gemini-3.8-flash'), findsOneWidget);
+      expect(find.textContaining('95% confidence'), findsOneWidget);
+      expect(find.text('Expected answer'), findsWidgets);
+      expect(find.textContaining('equivalent to one half'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Finalize'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a processing AI draft shows progress and no finalize', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final draft = aiDraft(status: 'processing');
+      await LocalStore().saveMarkingDrafts([draft]);
+      await tester.pumpWidget(MaterialApp(
+        home: DraftReviewScreen(draftId: draft.id, studentName: 'Akosua Boaduwaa'),
+      ));
+      // Do not pumpAndSettle: the screen deliberately reschedules a poll.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('AI is evaluating the paper'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Finalize'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a failed AI draft says no marks were recorded', (tester) async {
+      final failed = MarkingDraft.fromJson({
+        ...aiDraft(status: 'failed').toJson(),
+        'warnings': ['model unavailable'],
+      });
+      await pumpReview(tester, failed);
+      expect(find.text('AI evaluation did not complete'), findsOneWidget);
+      expect(find.textContaining('model unavailable'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Finalize'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a teacher can correct the extracted text', (tester) async {
+      await pumpReview(tester, aiDraft());
+      await tester.tap(find.text('Correct text').first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('extracted text'), findsOneWidget);
+      final field = find.descendant(
+          of: find.byType(AlertDialog), matching: find.byType(TextField));
+      await tester.enterText(field, '2/4 (teacher correction)');
+      await tester.tap(find.text('Use this text'));
+      await tester.pumpAndSettle();
+      expect(find.text('2/4 (teacher correction)'), findsOneWidget);
+      final saved = await MarkingDraftsRepository().decisionsFor('MD-AI-1');
+      expect(saved['SQ-1']!.answer, '2/4 (teacher correction)');
       expect(tester.takeException(), isNull);
     });
 

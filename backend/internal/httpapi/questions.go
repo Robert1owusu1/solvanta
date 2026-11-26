@@ -243,6 +243,7 @@ type ocrSummary struct {
 	Lines      int          `json:"lines"`
 	Confidence float64      `json:"confidence"`
 	Warnings   []string     `json:"warnings"`
+	Words      []ocr.Word   `json:"words,omitempty"`
 	Confirmed  bool         `json:"confirmed"`
 }
 
@@ -259,6 +260,7 @@ func summarize(res *ocr.Result) ocrSummary {
 		Lines:      res.Lines,
 		Confidence: res.Confidence,
 		Warnings:   w,
+		Words:      res.Words,
 		Confirmed:  false,
 	}
 }

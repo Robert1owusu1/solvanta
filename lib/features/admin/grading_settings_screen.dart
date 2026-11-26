@@ -54,23 +54,25 @@ class _GradingSettingsScreenState extends State<GradingSettingsScreen> {
       {for (final c in _classes) c.name.toUpperCase()}.toList()..sort();
 
   void _replace(List<GradingScheme> schemes) => setState(() {
-        _config = GradingConfig(
-          schoolId: _config.schoolId,
-          schemes: schemes,
-          updatedAt: _config.updatedAt,
-          updatedBy: _config.updatedBy,
-        );
-        _dirty = true;
-      });
+    _config = GradingConfig(
+      schoolId: _config.schoolId,
+      schemes: schemes,
+      updatedAt: _config.updatedAt,
+      updatedBy: _config.updatedBy,
+    );
+    _dirty = true;
+  });
 
   Future<void> _edit({GradingScheme? existing, GradingScheme? preset}) async {
-    final start = existing ??
+    final start =
+        existing ??
         (preset ?? letterPreset).copyWith(
           name: '',
           classNames: const [],
           isDefault: false,
         );
-    final id = existing?.id ?? 'scheme-${DateTime.now().millisecondsSinceEpoch}';
+    final id =
+        existing?.id ?? 'scheme-${DateTime.now().millisecondsSinceEpoch}';
     final taken = <String, String>{
       for (final s in _config.schemes)
         if (s.id != existing?.id)
@@ -108,7 +110,8 @@ class _GradingSettingsScreenState extends State<GradingSettingsScreen> {
     final ok = await svConfirm(
       context,
       title: 'Remove "${scheme.name}"?',
-      message: 'Its classes will follow the default scheme '
+      message:
+          'Its classes will follow the default scheme '
           '"${_config.defaultScheme.name}" once you save.',
       confirmLabel: 'Remove',
       destructive: true,
@@ -181,7 +184,9 @@ class _GradingSettingsScreenState extends State<GradingSettingsScreen> {
             if (snap.hasError) {
               return SvErrorState(
                 title: "Couldn't load the grading set-up",
-                onRetry: () => setState(() { _loading = _load(); }),
+                onRetry: () => setState(() {
+                  _loading = _load();
+                }),
               );
             }
             final problem = _config.problem();
@@ -191,7 +196,8 @@ class _GradingSettingsScreenState extends State<GradingSettingsScreen> {
                 if (!_canEdit)
                   _Notice(
                     icon: Icons.lock_outline,
-                    text: 'Only the school admin can change grading. '
+                    text:
+                        'Only the school admin can change grading. '
                         'This is what report cards currently use.',
                   ),
                 if (_config.updatedBy.isNotEmpty)
@@ -232,9 +238,10 @@ class _GradingSettingsScreenState extends State<GradingSettingsScreen> {
                             Icon(Icons.add),
                             SizedBox(width: 6),
                             Flexible(
-                              child: Text('Add scheme for other classes',
-                                  style:
-                                      TextStyle(fontWeight: FontWeight.w600)),
+                              child: Text(
+                                'Add scheme for other classes',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
                             ),
                           ],
                         ),
@@ -243,7 +250,11 @@ class _GradingSettingsScreenState extends State<GradingSettingsScreen> {
                   ),
                 ],
                 if (_dirty && problem != null)
-                  _Notice(icon: Icons.error_outline, text: problem, error: true),
+                  _Notice(
+                    icon: Icons.error_outline,
+                    text: problem,
+                    error: true,
+                  ),
               ],
             );
           },
@@ -264,7 +275,9 @@ class _GradingSettingsScreenState extends State<GradingSettingsScreen> {
                               width: 18,
                               height: 18,
                               child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.white),
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
                             )
                           : const Icon(Icons.save_outlined),
                       label: Text(_saving ? 'Saving…' : 'Save grading'),
@@ -334,9 +347,13 @@ class _SchemeCard extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: Text(scheme.name,
-                        style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w700)),
+                    child: Text(
+                      scheme.name,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                   if (scheme.isDefault)
                     SvStatusBadge(
@@ -351,7 +368,9 @@ class _SchemeCard extends StatelessWidget {
                         const PopupMenuItem(value: 'edit', child: Text('Edit')),
                         if (!scheme.isDefault)
                           const PopupMenuItem(
-                              value: 'delete', child: Text('Remove')),
+                            value: 'delete',
+                            child: Text('Remove'),
+                          ),
                       ],
                     ),
                 ],
@@ -361,7 +380,7 @@ class _SchemeCard extends StatelessWidget {
                 scheme.classNames.isEmpty
                     ? 'Every class not listed in another scheme'
                     : 'Classes: ${scheme.classNames.join(', ')}'
-                        '${scheme.isDefault ? ' (and any class not listed elsewhere)' : ''}',
+                          '${scheme.isDefault ? ' (and any class not listed elsewhere)' : ''}',
                 style: TextStyle(color: AppColors.muted),
               ),
               const SizedBox(height: 4),
@@ -369,6 +388,12 @@ class _SchemeCard extends StatelessWidget {
               if (scheme.decidesPromotion || scheme.interventionBelow != null)
                 Text(
                   'End of year: ${scheme.yearRulesLine}',
+                  style: TextStyle(color: AppColors.muted, fontSize: 12.5),
+                ),
+              if (scheme.hasPerformanceBands)
+                Text(
+                  'Performance: on track ${_num(scheme.effectiveOnTrackAt)}'
+                  ' · critical below ${_num(scheme.effectiveCriticalBelow)}',
                   style: TextStyle(color: AppColors.muted, fontSize: 12.5),
                 ),
               if (scheme.showAggregate)
@@ -414,9 +439,9 @@ class _SchemeEditor extends StatefulWidget {
 
 class _BandRow {
   _BandRow(GradeBand b)
-      : min = TextEditingController(text: _num(b.min)),
-        grade = TextEditingController(text: b.grade),
-        remark = TextEditingController(text: b.remark);
+    : min = TextEditingController(text: _num(b.min)),
+      grade = TextEditingController(text: b.grade),
+      remark = TextEditingController(text: b.remark);
 
   final TextEditingController min;
   final TextEditingController grade;
@@ -424,7 +449,9 @@ class _BandRow {
 
   GradeBand? get band {
     final m = double.tryParse(min.text.trim());
-    return m == null ? null : GradeBand(m, grade.text.trim(), remark.text.trim());
+    return m == null
+        ? null
+        : GradeBand(m, grade.text.trim(), remark.text.trim());
   }
 
   void dispose() {
@@ -438,22 +465,34 @@ String _num(double v) =>
     v == v.roundToDouble() ? v.toInt().toString() : v.toString();
 
 class _SchemeEditorState extends State<_SchemeEditor> {
-  late final TextEditingController _name =
-      TextEditingController(text: widget.initial.name);
+  late final TextEditingController _name = TextEditingController(
+    text: widget.initial.name,
+  );
   late final TextEditingController _otherLevel = TextEditingController();
   late final Set<String> _classNames = {...widget.initial.classNames};
   late bool _isDefault = widget.initial.isDefault || widget.isOnlyScheme;
   late double _classWeight = widget.initial.classWeight;
-  late List<_BandRow> _bands = [for (final b in widget.initial.bands) _BandRow(b)];
+  late List<_BandRow> _bands = [
+    for (final b in widget.initial.bands) _BandRow(b),
+  ];
   late bool _showAggregate = widget.initial.showAggregate;
   late Set<String> _cores = {...widget.initial.coreSubjects};
   late int _bestOthers = widget.initial.bestOthers;
-  late final TextEditingController _promoteAt =
-      TextEditingController(text: _opt(widget.initial.promoteAt));
-  late final TextEditingController _repeatBelow =
-      TextEditingController(text: _opt(widget.initial.repeatBelow));
-  late final TextEditingController _interventionBelow =
-      TextEditingController(text: _opt(widget.initial.interventionBelow));
+  late final TextEditingController _promoteAt = TextEditingController(
+    text: _opt(widget.initial.promoteAt),
+  );
+  late final TextEditingController _repeatBelow = TextEditingController(
+    text: _opt(widget.initial.repeatBelow),
+  );
+  late final TextEditingController _interventionBelow = TextEditingController(
+    text: _opt(widget.initial.interventionBelow),
+  );
+  late final TextEditingController _perfOnTrack = TextEditingController(
+    text: _opt(widget.initial.performanceOnTrackAt),
+  );
+  late final TextEditingController _perfCritical = TextEditingController(
+    text: _opt(widget.initial.performanceCriticalBelow),
+  );
   String? _error;
 
   static String _opt(double? v) => v == null ? '' : _num(v);
@@ -465,6 +504,8 @@ class _SchemeEditorState extends State<_SchemeEditor> {
     _promoteAt.dispose();
     _repeatBelow.dispose();
     _interventionBelow.dispose();
+    _perfOnTrack.dispose();
+    _perfCritical.dispose();
     for (final b in _bands) {
       b.dispose();
     }
@@ -524,20 +565,34 @@ class _SchemeEditorState extends State<_SchemeEditor> {
           : const [],
       bestOthers: _showAggregate && grades ? _bestOthers : 0,
     );
-    // Blank turns a year rule off; anything else must be a number.
+    // Blank turns a rule off; anything else must be a number.
     double? rule(TextEditingController c) => double.tryParse(c.text.trim());
-    for (final c in [_promoteAt, _repeatBelow, _interventionBelow]) {
+    for (final c in [
+      _promoteAt,
+      _repeatBelow,
+      _interventionBelow,
+      _perfOnTrack,
+      _perfCritical,
+    ]) {
       if (c.text.trim().isNotEmpty && rule(c) == null) {
-        setState(() => _error = 'End-of-year marks must be numbers (0–100), '
-            'or left blank.');
+        setState(
+          () => _error =
+              'Thresholds must be numbers (0–100), '
+              'or left blank.',
+        );
         return null;
       }
     }
-    final withRules = scheme.withYearRules(
-      promoteAt: rule(_promoteAt),
-      repeatBelow: rule(_repeatBelow),
-      interventionBelow: rule(_interventionBelow),
-    );
+    final withRules = scheme
+        .withYearRules(
+          promoteAt: rule(_promoteAt),
+          repeatBelow: rule(_repeatBelow),
+          interventionBelow: rule(_interventionBelow),
+        )
+        .withPerformanceRules(
+          onTrackAt: rule(_perfOnTrack),
+          criticalBelow: rule(_perfCritical),
+        );
     final problem = withRules.problem();
     if (problem != null) {
       setState(() => _error = problem);
@@ -549,8 +604,9 @@ class _SchemeEditorState extends State<_SchemeEditor> {
   @override
   Widget build(BuildContext context) {
     final levels = {...widget.levels, ..._classNames}.toList()..sort();
-    final numeric = _bands
-        .every((r) => int.tryParse(r.grade.text.trim()) != null);
+    final numeric = _bands.every(
+      (r) => int.tryParse(r.grade.text.trim()) != null,
+    );
     return Scaffold(
       appBar: SvScreenHeader(
         title: widget.initial.name.isEmpty ? 'New scheme' : 'Edit scheme',
@@ -583,7 +639,8 @@ class _SchemeEditorState extends State<_SchemeEditor> {
             contentPadding: EdgeInsets.zero,
             title: const Text('Default scheme'),
             subtitle: const Text(
-                'Also used for any class not listed in another scheme'),
+              'Also used for any class not listed in another scheme',
+            ),
             value: _isDefault,
             onChanged: widget.isOnlyScheme || widget.initial.isDefault
                 ? null
@@ -595,14 +652,15 @@ class _SchemeEditorState extends State<_SchemeEditor> {
             children: [
               for (final l in levels)
                 FilterChip(
-                  label: Text(widget.taken[l] == null
-                      ? l
-                      : '$l · ${widget.taken[l]}'),
+                  label: Text(
+                    widget.taken[l] == null ? l : '$l · ${widget.taken[l]}',
+                  ),
                   selected: _classNames.contains(l),
                   onSelected: widget.taken[l] != null
                       ? null
-                      : (v) => setState(() =>
-                          v ? _classNames.add(l) : _classNames.remove(l)),
+                      : (v) => setState(
+                          () => v ? _classNames.add(l) : _classNames.remove(l),
+                        ),
                 ),
             ],
           ),
@@ -655,7 +713,8 @@ class _SchemeEditorState extends State<_SchemeEditor> {
             'Grade bands',
             trailing: TextButton.icon(
               onPressed: () => setState(
-                  () => _bands.add(_BandRow(const GradeBand(0, '', '')))),
+                () => _bands.add(_BandRow(const GradeBand(0, '', ''))),
+              ),
               icon: const Icon(Icons.add),
               label: const Text('Band'),
             ),
@@ -675,10 +734,13 @@ class _SchemeEditorState extends State<_SchemeEditor> {
                     width: 72,
                     child: TextField(
                       controller: r.min,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
                       decoration: const InputDecoration(
-                          labelText: 'From', isDense: true),
+                        labelText: 'From',
+                        isDense: true,
+                      ),
                       onChanged: (_) => setState(() {}),
                     ),
                   ),
@@ -689,7 +751,10 @@ class _SchemeEditorState extends State<_SchemeEditor> {
                       controller: r.grade,
                       maxLength: 4,
                       decoration: const InputDecoration(
-                          labelText: 'Grade', isDense: true, counterText: ''),
+                        labelText: 'Grade',
+                        isDense: true,
+                        counterText: '',
+                      ),
                       onChanged: (_) => setState(() {}),
                     ),
                   ),
@@ -699,7 +764,10 @@ class _SchemeEditorState extends State<_SchemeEditor> {
                       controller: r.remark,
                       maxLength: 24,
                       decoration: const InputDecoration(
-                          labelText: 'Remark', isDense: true, counterText: ''),
+                        labelText: 'Remark',
+                        isDense: true,
+                        counterText: '',
+                      ),
                     ),
                   ),
                   IconButton(
@@ -716,17 +784,22 @@ class _SchemeEditorState extends State<_SchemeEditor> {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Print an aggregate (e.g. BECE best 6)'),
-            subtitle: Text(numeric
-                ? 'Sum of the chosen core subjects plus the best others — '
-                    'lower is better'
-                : 'Needs whole-number grades (1, 2, 3…)'),
+            subtitle: Text(
+              numeric
+                  ? 'Sum of the chosen core subjects plus the best others — '
+                        'lower is better'
+                  : 'Needs whole-number grades (1, 2, 3…)',
+            ),
             value: _showAggregate && numeric,
-            onChanged:
-                numeric ? (v) => setState(() => _showAggregate = v) : null,
+            onChanged: numeric
+                ? (v) => setState(() => _showAggregate = v)
+                : null,
           ),
           if (_showAggregate && numeric) ...[
-            const Text('Core subjects (always counted)',
-                style: TextStyle(fontWeight: FontWeight.w600)),
+            const Text(
+              'Core subjects (always counted)',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
             const SizedBox(height: 4),
             Wrap(
               spacing: 8,
@@ -737,7 +810,8 @@ class _SchemeEditorState extends State<_SchemeEditor> {
                     label: Text(s.name),
                     selected: _cores.contains(s.id),
                     onSelected: (v) => setState(
-                        () => v ? _cores.add(s.id) : _cores.remove(s.id)),
+                      () => v ? _cores.add(s.id) : _cores.remove(s.id),
+                    ),
                   ),
               ],
             ),
@@ -752,9 +826,13 @@ class _SchemeEditorState extends State<_SchemeEditor> {
                       ? null
                       : () => setState(() => _bestOthers--),
                 ),
-                Text('$_bestOthers',
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w700)),
+                Text(
+                  '$_bestOthers',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
                 IconButton(
                   tooltip: 'More',
                   icon: const Icon(Icons.add_circle_outline),
@@ -765,6 +843,43 @@ class _SchemeEditorState extends State<_SchemeEditor> {
               ],
             ),
           ],
+          const SvSectionTitle('Performance status'),
+          Text(
+            'These are the school\'s own bands for class and pupil analysis. '
+            'A pupil at or above the on-track mark is performing; between the '
+            'two marks needs a little help; below the critical mark is not '
+            'doing well. Leave a box blank to reuse the parent-meeting / '
+            'repeat marks, then 50 / 40.',
+            style: TextStyle(color: AppColors.muted, fontSize: 12.5),
+          ),
+          const SizedBox(height: 8),
+          for (final (c, label, help) in [
+            (
+              _perfOnTrack,
+              'On track at (average or above)',
+              'Green: the pupil is performing',
+            ),
+            (
+              _perfCritical,
+              'Critical below',
+              'Red: the pupil is not doing well at all',
+            ),
+          ])
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: TextField(
+                controller: c,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: label,
+                  helperText: help,
+                  suffixText: '/ 100',
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ),
           const SvSectionTitle('End of year'),
           Text(
             'Decided on the full-year average: each term counts its average '
@@ -794,8 +909,9 @@ class _SchemeEditorState extends State<_SchemeEditor> {
               padding: const EdgeInsets.only(bottom: 10),
               child: TextField(
                 controller: c,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: InputDecoration(
                   labelText: label,
                   helperText: help,

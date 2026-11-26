@@ -14,7 +14,13 @@ whole-team transfer/erasure. The phase plan and decisions live in
 Core & assessment: manual scores, score sheet/gradebook, CSV/XLSX import
 (scores, payments, students), year-end promotions, timetable, OCR background
 queue (scan → read → confirm), homework upload (photo capture → crop → submit,
-backend + UI).
+backend + UI), AI answer evaluation (Gemini provider, economy/complex routing,
+schema validation, usage/cost ledger, background workers) and a
+student-by-student marking workspace (roster status/progress/search, multi-page
+capture, whole-paper OCR draft, previous/next student), audited reopen of an
+approved paper, a school-configurable parent result-release policy, a durable
+AI job queue, filesystem/S3 object storage, PaddleOCR as an explicit provider,
+and an operator accuracy/cost harness.
 
 Tenancy & commercial: independent teacher workspaces, plans/pricing
 (contact-sales; only the free tier is self-serve — the platform never takes

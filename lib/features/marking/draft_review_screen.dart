@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/models/marking_draft.dart';
@@ -14,17 +16,20 @@ String _marks(double v) {
 
 /// What each matching method means, in a teacher's words.
 String methodLabel(String method) => switch (method) {
-      'exact' => 'Exact match',
-      'normalized' => 'Match (spacing/case ignored)',
-      'numeric' => 'Same number',
-      'equivalent_form' => 'Same value, different form',
-      'unit_mismatch' => 'Unit missing or different',
-      'rounded' => 'Rounded answer',
-      'misconception' => 'Known wrong answer',
-      'none' => 'Not in the scheme',
-      'blank' => 'No answer found',
-      _ => method,
-    };
+  'exact' => 'Exact match',
+  'normalized' => 'Match (spacing/case ignored)',
+  'numeric' => 'Same number',
+  'equivalent_form' => 'Same value, different form',
+  'unit_mismatch' => 'Unit missing or different',
+  'rounded' => 'Rounded answer',
+  'misconception' => 'Known wrong answer',
+  'none' => 'Not in the scheme',
+  'blank' => 'No answer found',
+  'ai' => 'AI evaluation',
+  'ai_pending' => 'AI evaluating',
+  'ai_failed' => 'AI did not evaluate',
+  _ => method,
+};
 
 /// Drafts waiting for a teacher (Phase 6): the entry point to reviewing what
 /// the matching engine proposed.
@@ -52,12 +57,13 @@ class _DraftReviewQueueScreenState extends State<DraftReviewQueueScreen> {
     return (drafts, names);
   }
 
-  void _reload() => setState(() { _data = _load(); });
+  void _reload() => setState(() {
+    _data = _load();
+  });
 
   Future<void> _newDraft() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const NewDraftScreen()),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const NewDraftScreen()));
     _reload();
   }
 
@@ -77,14 +83,18 @@ class _DraftReviewQueueScreenState extends State<DraftReviewQueueScreen> {
             return const SvLoading(message: 'Loading drafts…');
           }
           if (snap.hasError) {
-            return SvErrorState(message: "Couldn't load drafts", onRetry: _reload);
+            return SvErrorState(
+              message: "Couldn't load drafts",
+              onRetry: _reload,
+            );
           }
           final (drafts, names) = snap.data!;
           if (drafts.isEmpty) {
             return SvEmptyState(
               icon: Icons.fact_check_outlined,
               title: 'Nothing to review',
-              message: 'Drafted papers wait here until you finalize their marks.',
+              message:
+                  'Drafted papers wait here until you finalize their marks.',
               actionLabel: 'Draft marks',
               onAction: _newDraft,
             );
@@ -99,7 +109,8 @@ class _DraftReviewQueueScreenState extends State<DraftReviewQueueScreen> {
                 final flagged = d.needsReview;
                 return SvAvatarTile(
                   title: names[d.studentId] ?? d.studentId,
-                  meta: '${d.targetKind == 'assignment' ? 'Assignment' : 'Assessment'} · '
+                  meta:
+                      '${d.targetKind == 'assignment' ? 'Assignment' : 'Assessment'} · '
                       'draft ${_marks(d.draftTotal)}/${_marks(d.maxTotal)}',
                   icon: Icons.assignment_ind,
                   trailing: flagged > 0
@@ -114,12 +125,14 @@ class _DraftReviewQueueScreenState extends State<DraftReviewQueueScreen> {
                           color: AppColors.correct,
                         ),
                   onTap: () async {
-                    await Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => DraftReviewScreen(
-                        draftId: d.id,
-                        studentName: names[d.studentId] ?? d.studentId,
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => DraftReviewScreen(
+                          draftId: d.id,
+                          studentName: names[d.studentId] ?? d.studentId,
+                        ),
                       ),
-                    ));
+                    );
                     _reload();
                   },
                 );
@@ -136,7 +149,11 @@ class _DraftReviewQueueScreenState extends State<DraftReviewQueueScreen> {
 /// and the teacher's decision for each question. Finalizing is an explicit,
 /// confirmed action; until then nothing is recorded.
 class DraftReviewScreen extends StatefulWidget {
-  const DraftReviewScreen({super.key, required this.draftId, required this.studentName});
+  const DraftReviewScreen({
+    super.key,
+    required this.draftId,
+    required this.studentName,
+  });
 
   final String draftId;
   final String studentName;
@@ -154,6 +171,7 @@ class _DraftReviewScreenState extends State<DraftReviewScreen> {
   bool _loading = true;
   bool _working = false;
   String _error = '';
+  Timer? _poll;
 
   @override
   void initState() {
@@ -163,6 +181,7 @@ class _DraftReviewScreenState extends State<DraftReviewScreen> {
 
   @override
   void dispose() {
+    _poll?.cancel();
     for (final c in [..._markFields.values, ..._noteFields.values]) {
       c.dispose();
     }
@@ -171,25 +190,47 @@ class _DraftReviewScreenState extends State<DraftReviewScreen> {
 
   Future<void> _load() async {
     final draft = await _repo.load(widget.draftId);
-    final decisions = draft == null ? <String, DraftDecision>{} : await _repo.decisionsFor(draft.id);
+    final decisions = draft == null
+        ? <String, DraftDecision>{}
+        : await _repo.decisionsFor(draft.id);
     if (!mounted) return;
     setState(() {
       _draft = draft;
       _decisions = decisions;
       _loading = false;
       if (draft != null) {
+        for (final c in [..._markFields.values, ..._noteFields.values]) {
+          c.dispose();
+        }
+        _markFields.clear();
+        _noteFields.clear();
         for (final a in draft.answers) {
-          final shown = draft.isFinal ? a.finalMarks : decisions[a.schemeQuestionId]?.marks;
-          _markFields[a.schemeQuestionId] =
-              TextEditingController(text: shown == null ? '' : _marks(shown));
+          final shown = draft.isFinal
+              ? a.finalMarks
+              : decisions[a.schemeQuestionId]?.marks;
+          _markFields[a.schemeQuestionId] = TextEditingController(
+            text: shown == null ? '' : _marks(shown),
+          );
           _noteFields[a.schemeQuestionId] = TextEditingController(
-              text: draft.isFinal ? a.teacherNote : (decisions[a.schemeQuestionId]?.note ?? ''));
+            text: draft.isFinal
+                ? a.teacherNote
+                : (decisions[a.schemeQuestionId]?.note ?? ''),
+          );
         }
       }
     });
+    _poll?.cancel();
+    if (draft != null && draft.isProcessing) {
+      _poll = Timer(const Duration(seconds: 3), () {
+        if (mounted) _load();
+      });
+    }
   }
 
-  Future<void> _update(String id, DraftDecision Function(DraftDecision) change) async {
+  Future<void> _update(
+    String id,
+    DraftDecision Function(DraftDecision) change,
+  ) async {
     final next = Map<String, DraftDecision>.from(_decisions);
     next[id] = change(next[id] ?? const DraftDecision());
     setState(() => _decisions = next);
@@ -206,10 +247,123 @@ class _DraftReviewScreenState extends State<DraftReviewScreen> {
     await _repo.saveDecisions(_draft!.id, next);
   }
 
+  Future<void> _editAnswer(MarkingDraftAnswer a) async {
+    final id = a.schemeQuestionId;
+    final decided = _decisions[id]?.answer ?? '';
+    final current = decided.isNotEmpty ? decided : a.correctedAnswer;
+    var text = current;
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Question ${a.questionNumber} — extracted text'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'The original reading is kept for audit. Correct it only if you can see what the student actually wrote.',
+                  style: TextStyle(fontSize: 12, color: AppColors.muted),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  initialValue: current,
+                  maxLines: 5,
+                  onChanged: (v) => text = v,
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    hintText: 'What the student wrote',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, text.trim()),
+            child: const Text('Use this text'),
+          ),
+        ],
+      ),
+    );
+    if (saved == null) return;
+    await _update(id, (d) => d.copyWith(answer: saved));
+  }
+
+  Future<void> _reopen() async {
+    final draft = _draft!;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reopen this paper?'),
+        content: const SingleChildScrollView(
+          child: Text(
+            'The recorded marks stay in place until you finalize the paper again. '
+            'The previous marks are written to the audit trail, and the parent is '
+            'notified only when you finalize the corrected paper.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Reopen'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _working = true;
+      _error = '';
+    });
+    try {
+      final done = await _repo.reopen(draft);
+      // Put the recorded marks into the review fields, so a correction starts
+      // from what was approved rather than a blank page.
+      final decisions = <String, DraftDecision>{};
+      for (final a in done.answers) {
+        decisions[a.schemeQuestionId] = DraftDecision(
+          marks: a.finalMarks,
+          note: a.teacherNote,
+          answer: a.correctedAnswer,
+          checked: !a.needsReview,
+        );
+      }
+      await _repo.saveDecisions(done.id, decisions);
+      if (!mounted) return;
+      setState(() {
+        _draft = done;
+        _decisions = decisions;
+        _working = false;
+      });
+      await _load();
+    } on FinalizeException catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.message;
+          _working = false;
+        });
+      }
+    }
+  }
+
   Future<void> _finalize() async {
     final draft = _draft!;
     final total = draft.answers.fold<double>(
-        0, (sum, a) => sum + (_decisions[a.schemeQuestionId]?.marks ?? 0));
+      0,
+      (sum, a) => sum + (_decisions[a.schemeQuestionId]?.marks ?? 0),
+    );
     final changed = draft.answers
         .where((a) => _decisions[a.schemeQuestionId]?.marks != a.draftMarks)
         .length;
@@ -223,8 +377,14 @@ class _DraftReviewScreenState extends State<DraftReviewScreen> {
           'This records the marks for this paper and tells the parent.',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Finalize')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Finalize'),
+          ),
         ],
       ),
     );
@@ -238,7 +398,11 @@ class _DraftReviewScreenState extends State<DraftReviewScreen> {
       if (!mounted) return;
       setState(() => _draft = done);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Marks recorded: ${_marks(done.finalTotal)} / ${_marks(done.maxTotal)}')),
+        SnackBar(
+          content: Text(
+            'Marks recorded: ${_marks(done.finalTotal)} / ${_marks(done.maxTotal)}',
+          ),
+        ),
       );
     } on FinalizeException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -255,55 +419,146 @@ class _DraftReviewScreenState extends State<DraftReviewScreen> {
       body: _loading
           ? const SvLoading(message: 'Loading draft…')
           : draft == null
-              ? SvErrorState(message: 'This draft is not on this device and the server could not be reached.', onRetry: _load)
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
-                  children: [
-                    _summary(draft),
-                    if (draft.unassigned.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      _unassigned(draft),
-                    ],
-                    const SizedBox(height: 12),
-                    for (final a in draft.answers) ...[
-                      _questionCard(draft, a),
-                      const SizedBox(height: 12),
-                    ],
-                  ],
-                ),
-      bottomNavigationBar: draft == null || draft.isFinal ? null : _actions(draft),
+          ? SvErrorState(
+              message: 'This draft is not on this device and the server could not be reached.',
+              onRetry: _load,
+            )
+          : draft.isProcessing
+          ? _processingView(draft)
+          : draft.isFailed
+          ? _failedView(draft)
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
+              children: [
+                _summary(draft),
+                if (draft.warnings.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  _warnings(draft),
+                ],
+                if (draft.unassigned.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  _unassigned(draft),
+                ],
+                const SizedBox(height: 12),
+                for (final a in draft.answers) ...[
+                  _questionCard(draft, a),
+                  const SizedBox(height: 12),
+                ],
+              ],
+            ),
+      bottomNavigationBar: draft == null
+          ? null
+          : draft.isFinal
+          ? _reopenActions()
+          : draft.status == 'draft'
+          ? _actions(draft)
+          : null,
     );
   }
+
+  Widget _processingView(MarkingDraft draft) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const SizedBox(height: 24),
+        const Center(child: CircularProgressIndicator()),
+        const SizedBox(height: 20),
+        Text(
+          'AI is evaluating the paper',
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          '${draft.answers.length} question(s). This screen refreshes automatically; you can leave it and come back.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: AppColors.muted),
+        ),
+        const SizedBox(height: 20),
+        _notice(
+          Icons.shield_outlined,
+          AppColors.info,
+          'No marks are recorded yet',
+          'AI proposals are provisional. You will review every question before finalizing.',
+        ),
+      ],
+    );
+  }
+
+  Widget _failedView(MarkingDraft draft) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _notice(
+          Icons.error_outline,
+          AppColors.danger,
+          'AI evaluation did not complete',
+          draft.warnings.isEmpty
+              ? 'No marks were recorded. Try again, or draft with the matching engine.'
+              : draft.warnings.join('\n'),
+        ),
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: () => Navigator.of(context).pop(),
+          icon: const Icon(Icons.arrow_back),
+          label: const Text('Back to drafts'),
+        ),
+      ],
+    );
+  }
+
+  Widget _warnings(MarkingDraft draft) => _notice(
+    Icons.warning_amber_rounded,
+    AppColors.warning,
+    'Review notes',
+    draft.warnings.join('\n'),
+  );
 
   Widget _summary(MarkingDraft draft) {
     final total = draft.isFinal
         ? draft.finalTotal
-        : draft.answers.fold<double>(0, (s, a) => s + (_decisions[a.schemeQuestionId]?.marks ?? 0));
+        : draft.answers.fold<double>(
+            0,
+            (s, a) => s + (_decisions[a.schemeQuestionId]?.marks ?? 0),
+          );
+    final pct = draft.maxTotal > 0
+        ? 100 * draft.draftTotal / draft.maxTotal
+        : 0.0;
+    final aiLine = draft.isAI
+        ? '\n${draft.aiModel.isEmpty ? 'AI' : draft.aiModel} · confidence '
+              '${(draft.aiConfidence * 100).round()}% · cost GHS '
+              '${(draft.aiCostPesewas / 100).toStringAsFixed(2)}'
+        : '';
     return _notice(
-      draft.isFinal ? Icons.verified : Icons.edit_note,
+      draft.isFinal
+          ? Icons.verified
+          : (draft.isAI ? Icons.auto_awesome : Icons.edit_note),
       draft.isFinal ? AppColors.success : AppColors.info,
       draft.isFinal
           ? 'Finalized: ${_marks(draft.finalTotal)} / ${_marks(draft.maxTotal)}'
-          : 'Draft — not recorded until you finalize',
-      draft.isFinal
-          ? 'These marks are recorded. The system proposed ${_marks(draft.draftTotal)}.'
-          : 'The system proposes ${_marks(draft.draftTotal)} / ${_marks(draft.maxTotal)}. '
-              'Your marks so far: ${_marks(total)}. '
-              '${draft.needsReview} question(s) flagged for you to check.',
+          : '${draft.isAI ? 'AI draft' : 'Draft'} — not recorded until you finalize',
+      (draft.isFinal
+              ? 'These marks are recorded. The system proposed ${_marks(draft.draftTotal)}.'
+              : 'The system proposes ${_marks(draft.draftTotal)} / ${_marks(draft.maxTotal)} '
+                    '(${pct.toStringAsFixed(0)}%). Your marks so far: ${_marks(total)}. '
+                    '${draft.needsReview} question(s) flagged for you to check.') +
+          aiLine,
     );
   }
 
   Widget _unassigned(MarkingDraft draft) => _notice(
-        Icons.help_outline,
-        AppColors.warning,
-        'Text not matched to any question',
-        draft.unassigned.join('\n'),
-      );
+    Icons.help_outline,
+    AppColors.warning,
+    'Text not matched to any question',
+    draft.unassigned.join('\n'),
+  );
 
   Widget _questionCard(MarkingDraft draft, MarkingDraftAnswer a) {
     final id = a.schemeQuestionId;
     final d = _decisions[id] ?? const DraftDecision();
     final flagged = a.needsReview;
+    final corrected = (d.answer ?? '').trim();
+    final shown = corrected.isNotEmpty ? corrected : a.shownAnswer;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -315,27 +570,96 @@ class _DraftReviewScreenState extends State<DraftReviewScreen> {
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Text('Question ${a.questionNumber}',
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                Text(
+                  'Question ${a.questionNumber}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                  ),
+                ),
                 flagged
-                    ? SvStatusBadge(label: 'Check this', icon: Icons.flag, color: AppColors.needsReview)
-                    : SvStatusBadge(label: methodLabel(a.method), icon: Icons.check_circle, color: AppColors.correct),
-                Text('Proposed ${_marks(a.draftMarks)} / ${_marks(a.totalMarks)}',
-                    style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                    ? SvStatusBadge(
+                        label: 'Check this',
+                        icon: Icons.flag,
+                        color: AppColors.needsReview,
+                      )
+                    : SvStatusBadge(
+                        label: methodLabel(a.method),
+                        icon: Icons.check_circle,
+                        color: AppColors.correct,
+                      ),
+                Text(
+                  'Proposed ${_marks(a.draftMarks)} / ${_marks(a.totalMarks)}',
+                  style: TextStyle(color: AppColors.muted, fontSize: 12),
+                ),
+                if (a.confidence > 0)
+                  SvStatusBadge(
+                    label: '${(a.confidence * 100).round()}% confidence',
+                    icon: Icons.speed,
+                    color: a.confidence >= 0.72
+                        ? AppColors.correct
+                        : AppColors.needsReview,
+                  ),
               ],
             ),
             const SizedBox(height: 10),
-            Text('What was read', style: TextStyle(fontSize: 11, color: AppColors.muted)),
-            Text(a.studentAnswer.isEmpty ? '(no answer found)' : a.studentAnswer,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'What was read',
+                    style: TextStyle(fontSize: 11, color: AppColors.muted),
+                  ),
+                ),
+                if (!draft.isFinal)
+                  TextButton.icon(
+                    onPressed: () => _editAnswer(a),
+                    icon: const Icon(Icons.edit_outlined, size: 16),
+                    label: const Text('Correct text'),
+                  ),
+              ],
+            ),
+            Text(
+              shown.isEmpty ? '(no answer found)' : shown,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+            if (corrected.isNotEmpty)
+              Text(
+                'Corrected by you; the original reading is kept for audit.',
+                style: TextStyle(fontSize: 11, color: AppColors.info),
+              ),
+            if (a.expectedAnswer.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Expected answer',
+                style: TextStyle(fontSize: 11, color: AppColors.muted),
+              ),
+              Text(a.expectedAnswer, style: const TextStyle(fontSize: 13.5)),
+            ],
             if (a.working.isNotEmpty) ...[
               const SizedBox(height: 6),
-              Text('Working', style: TextStyle(fontSize: 11, color: AppColors.muted)),
-              for (final w in a.working) Text(w, style: const TextStyle(fontSize: 13)),
+              Text(
+                'Working',
+                style: TextStyle(fontSize: 11, color: AppColors.muted),
+              ),
+              for (final w in a.working)
+                Text(w, style: const TextStyle(fontSize: 13)),
             ],
             const SizedBox(height: 10),
             Text('Why', style: TextStyle(fontSize: 11, color: AppColors.muted)),
-            if (flagged) Text(methodLabel(a.method), style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (flagged)
+              Text(
+                methodLabel(a.method),
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            if (a.explanation.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  a.explanation,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
             for (final r in a.reasons)
               Padding(
                 padding: const EdgeInsets.only(top: 2),
@@ -344,17 +668,30 @@ class _DraftReviewScreenState extends State<DraftReviewScreen> {
             if (a.likelyCause.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: Text('Likely cause: ${a.likelyCause}',
-                    style: TextStyle(fontSize: 13, color: AppColors.warning, fontWeight: FontWeight.w600)),
+                child: Text(
+                  'Likely cause: ${a.likelyCause}',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: AppColors.warning,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             if (a.steps.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text('Mark breakdown', style: TextStyle(fontSize: 11, color: AppColors.muted)),
+              Text(
+                'Mark breakdown',
+                style: TextStyle(fontSize: 11, color: AppColors.muted),
+              ),
               for (final s in a.steps)
                 Text(
                   '${s.criteria.isEmpty ? s.type : s.criteria}: '
                   '${s.status == 'awarded' ? _marks(s.awarded) : '–'} / ${_marks(s.marks)}'
-                  '${s.status == 'needs_review' ? ' (your judgement)' : s.status == 'set_by_answer' ? ' (set by the answer)' : ''}',
+                  '${s.status == 'needs_review'
+                      ? ' (your judgement)'
+                      : s.status == 'set_by_answer'
+                      ? ' (set by the answer)'
+                      : ''}',
                   style: const TextStyle(fontSize: 13),
                 ),
             ],
@@ -369,7 +706,9 @@ class _DraftReviewScreenState extends State<DraftReviewScreen> {
             else ...[
               TextField(
                 controller: _markFields[id],
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: InputDecoration(
                   labelText: 'Your mark',
                   suffixText: '/ ${_marks(a.totalMarks)}',
@@ -379,7 +718,12 @@ class _DraftReviewScreenState extends State<DraftReviewScreen> {
                 ),
                 onChanged: (v) {
                   final m = double.tryParse(v.trim());
-                  _update(id, (d) => m == null ? d.copyWith(clearMarks: true) : d.copyWith(marks: m));
+                  _update(
+                    id,
+                    (d) => m == null
+                        ? d.copyWith(clearMarks: true)
+                        : d.copyWith(marks: m),
+                  );
                 },
               ),
               if (d.marks != null && d.marks != a.draftMarks) ...[
@@ -400,9 +744,43 @@ class _DraftReviewScreenState extends State<DraftReviewScreen> {
                   controlAffinity: ListTileControlAffinity.leading,
                   value: d.checked,
                   title: const Text("I've checked this question"),
-                  onChanged: (v) => _update(id, (d) => d.copyWith(checked: v ?? false)),
+                  onChanged: (v) =>
+                      _update(id, (d) => d.copyWith(checked: v ?? false)),
                 ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _reopenActions() {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_error.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(
+                  _error,
+                  style: TextStyle(color: AppColors.danger, fontSize: 12.5),
+                ),
+              ),
+            OutlinedButton.icon(
+              onPressed: _working ? null : _reopen,
+              icon: const Icon(Icons.lock_open_outlined),
+              label: Text(_working ? 'Reopening…' : 'Reopen for correction'),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Reopening does not change the recorded result. Finalizing again recalculates it and writes an audit record.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11, color: AppColors.muted),
+            ),
           ],
         ),
       ),
@@ -421,26 +799,38 @@ class _DraftReviewScreenState extends State<DraftReviewScreen> {
             if (_error.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
-                child: Text(_error, style: TextStyle(color: AppColors.danger, fontSize: 12.5)),
+                child: Text(
+                  _error,
+                  style: TextStyle(color: AppColors.danger, fontSize: 12.5),
+                ),
               )
             else if (blocker != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
-                child: Text(blocker, style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+                child: Text(
+                  blocker,
+                  style: TextStyle(color: AppColors.muted, fontSize: 12.5),
+                ),
               ),
             Row(
               children: [
                 Expanded(
                   child: OutlinedButton(
                     onPressed: _working ? null : _acceptConfident,
-                    child: const Text('Accept confident', overflow: TextOverflow.ellipsis),
+                    child: const Text(
+                      'Accept confident',
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: FilledButton(
                     onPressed: _working || blocker != null ? null : _finalize,
-                    child: Text(_working ? 'Recording…' : 'Finalize', overflow: TextOverflow.ellipsis),
+                    child: Text(
+                      _working ? 'Recording…' : 'Finalize',
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
               ],
@@ -468,7 +858,10 @@ class _DraftReviewScreenState extends State<DraftReviewScreen> {
               Icon(icon, color: color, size: 18),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(title, style: TextStyle(fontWeight: FontWeight.w700, color: color)),
+                child: Text(
+                  title,
+                  style: TextStyle(fontWeight: FontWeight.w700, color: color),
+                ),
               ),
             ],
           ),

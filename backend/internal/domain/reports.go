@@ -155,7 +155,14 @@ type ReportCardSnapshot struct {
 	TemplateID    string               `json:"templateId,omitempty"`
 	TemplateName  string               `json:"templateName,omitempty"`
 	Layout        string               `json:"layout,omitempty"`
-	PublishedAt   string               `json:"publishedAt"`
+	// The grading policy used for this snapshot. A published card is frozen;
+	// these fields make the policy it was calculated under explicit and keep
+	// old results readable after the school changes its live configuration.
+	GradingSchemeID   string  `json:"gradingSchemeId,omitempty"`
+	GradingSchemeName string  `json:"gradingSchemeName,omitempty"`
+	ClassWeight       float64 `json:"classWeight,omitempty"`
+	ExamWeight        float64 `json:"examWeight,omitempty"`
+	PublishedAt       string  `json:"publishedAt"`
 }
 
 // ReportCardTemplate is a server-managed layout. Config is the layout's own

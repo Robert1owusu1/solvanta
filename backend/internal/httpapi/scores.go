@@ -104,6 +104,7 @@ func validateScore(a domain.Assessment, in scoreInput) string {
 // writing, when the existing score was marked by AI and the caller did not
 // confirm an override.
 func (s *Server) applyManualScore(c *gin.Context, a domain.Assessment, st domain.Student, in scoreInput) (domain.Submission, bool, error) {
+	u := currentUser(c)
 	prev, had := s.db(c).SubmissionFor(a.ID, st.ID)
 	if had && prev.EffectiveSource() == domain.SourceAI && !in.Override {
 		return domain.Submission{}, true, nil
@@ -141,6 +142,7 @@ func (s *Server) applyManualScore(c *gin.Context, a domain.Assessment, st domain
 	s.audit(c, "score.manual", sub.ID,
 		"Manual score for "+st.FullName()+" on "+a.Title+": "+describeScore(a, prev, had)+" → "+describeScore(a, sub, true),
 		reason)
+	s.notifyReportCardStale(c, st, termForDate(s.db(c), st.SchoolID, a.Date), u.ID)
 	return sub, false, nil
 }
 

@@ -318,6 +318,16 @@ func (s *Server) deleteRecord(c *gin.Context) {
 // 2400×3200 at quality 90, which lands well under this.
 const maxScanImage = 8 << 20
 
+// scanImageKey namespaces the stored image. The processed page is the base
+// image; the untouched capture is kept beside it under "#original" so a
+// teacher can always compare the reading with what the camera actually saw.
+func scanImageKey(id, variant string) string {
+	if strings.EqualFold(strings.TrimSpace(variant), "original") {
+		return id + "#original"
+	}
+	return id
+}
+
 // putScanImage stores the photo for a scan page that already has a record.
 func (s *Server) putScanImage(c *gin.Context) {
 	u := currentUser(c)
@@ -348,10 +358,11 @@ func (s *Server) putScanImage(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "Empty image")
 		return
 	}
-	if writeFailed(c, s.db(c).SaveScanImage(r.ID, ct, data)) {
+	key := scanImageKey(r.ID, c.Query("variant"))
+	if writeFailed(c, s.objects.Put(c.Request.Context(), s.db(c).School().ID, key, ct, data)) {
 		return
 	}
-	sendJSON(c, gin.H{"stored": r.ID, "bytes": len(data)})
+	sendJSON(c, gin.H{"stored": key, "bytes": len(data)})
 }
 
 func (s *Server) getScanImage(c *gin.Context) {
@@ -361,8 +372,13 @@ func (s *Server) getScanImage(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Scan not found")
 		return
 	}
-	ct, data, ok := s.db(c).ScanImage(r.ID)
-	if !ok {
+	key := scanImageKey(r.ID, c.Query("variant"))
+	ct, data, found, err := s.objects.Get(c.Request.Context(), s.db(c).School().ID, key)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "Could not read the image")
+		return
+	}
+	if !found {
 		fail(c, http.StatusNotFound, "No image uploaded for this scan")
 		return
 	}
@@ -434,8 +450,8 @@ func (s *Server) putSubmissionPageImage(c *gin.Context) {
 	}
 	// No explicit size check here: limitRequestBody already caps every PUT
 	// ending in "/image" at maxScanImage and turns an overflow into 413.
-	key := submissionPageKey(r.ID, page)
-	if writeFailed(c, s.db(c).SaveScanImage(key, ct, data)) {
+	key := scanImageKey(submissionPageKey(r.ID, page), c.Query("variant"))
+	if writeFailed(c, s.objects.Put(c.Request.Context(), s.db(c).School().ID, key, ct, data)) {
 		return
 	}
 	sendJSON(c, gin.H{"stored": r.ID, "page": page, "bytes": len(data)})
@@ -453,8 +469,13 @@ func (s *Server) getSubmissionPageImage(c *gin.Context) {
 	if !okPage {
 		return
 	}
-	ct, data, ok := s.db(c).ScanImage(submissionPageKey(r.ID, page))
-	if !ok {
+	ct, data, found, err := s.objects.Get(c.Request.Context(), s.db(c).School().ID,
+		scanImageKey(submissionPageKey(r.ID, page), c.Query("variant")))
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "Could not read the page image")
+		return
+	}
+	if !found {
 		fail(c, http.StatusNotFound, "No image uploaded for this page")
 		return
 	}

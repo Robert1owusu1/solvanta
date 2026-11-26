@@ -32,12 +32,19 @@ type draftAnswerInput struct {
 
 type createDraftRequest struct {
 	SchemeID string `json:"schemeId"`
+	// RequestID makes a retried create idempotent: the client's own request id
+	// becomes the draft id, so a lost response cannot buy the same AI paper
+	// twice. Optional for older clients.
+	RequestID string `json:"requestId"`
 	// SubmissionID names the paper. Required for an assignment; optional for
 	// an assessment, whose one paper per student is found from the scheme's
 	// assessment and the student — the app's local id for a captured paper
 	// is not the server's.
 	SubmissionID string `json:"submissionId"`
 	StudentID    string `json:"studentId"`
+	// UseAI asks for provider-backed evaluation instead of the deterministic
+	// matching engine. The teacher still reviews and finalizes every mark.
+	UseAI bool `json:"useAi"`
 	// Exactly one source: confirmed OCR readings (read from the teacher's
 	// own ocr_jobs records, never from this body), or answers typed by the
 	// teacher — the manual route when there is no usable photo.
@@ -154,9 +161,74 @@ func (s *Server) createMarkingDraft(c *gin.Context) {
 		}
 	}
 
+	// AI usage is a billable resource. Count distinct papers processed this
+	// month (a paper with ten questions is still one page) and let the plan's
+	// ai_pages_per_month limit decide. Testing mode and an unlimited plan pass.
+	draftID := newID("MD")
+	if body.RequestID != "" {
+		if len(body.RequestID) > 80 || strings.ContainsAny(body.RequestID, " \t\r\n/") {
+			fail(c, http.StatusBadRequest, "requestId must be a short identifier without spaces or slashes")
+			return
+		}
+		if existing, ok := s.db(c).MarkingDraftByID(body.RequestID); ok {
+			if existing.StudentID != st.ID || existing.SchemeID != scheme.ID {
+				fail(c, http.StatusConflict, "That requestId belongs to a different paper")
+				return
+			}
+			// A retried create is the same operation: return the draft that
+			// already exists instead of buying a second AI evaluation.
+			respondDraft(c, http.StatusOK, existing)
+			return
+		}
+		draftID = body.RequestID
+	}
+
+	if body.UseAI {
+		if s.ai == nil || !s.ai.Ready() {
+			fail(c, http.StatusServiceUnavailable,
+				"AI marking is not configured on this server. Set GEMINI_API_KEY, or use the matching engine.")
+			return
+		}
+		if !s.planAllowsMore(c, domain.LimitAIPagesPerMonth, s.aiPagesThisMonth(c)) {
+			refusePlanLimit(c, domain.LimitAIPagesPerMonth)
+			return
+		}
+		draft := s.pendingAIDraft(draftID, scheme, kind, body.SubmissionID, st, classID, u,
+			source, body.OcrJobIDs, questions, answers, unassigned)
+		if writeFailed(c, s.db(c).SaveMarkingDraft(draft)) {
+			return
+		}
+		for _, d := range previous {
+			if d.Status == domain.DraftStatusDraft || d.Status == domain.DraftStatusProcessing {
+				_ = s.db(c).SetMarkingDraftStatus(d.ID, domain.DraftStatusDiscarded)
+			}
+		}
+		s.audit(c, "marking.ai.queued", draft.ID,
+			fmt.Sprintf("Queued AI evaluation for %s against scheme v%d (%d questions)",
+				st.FullName(), scheme.Version, len(questions)), "")
+		if msg := s.enqueueAIJob(aiJob{
+			st: s.db(c), actor: u.Name, draftID: draft.ID,
+		}); msg != "" {
+			draft.Status = domain.DraftStatusFailed
+			draft.Warnings = append(draft.Warnings, msg)
+			_ = s.db(c).SaveMarkingDraft(draft)
+			fail(c, http.StatusServiceUnavailable, msg)
+			return
+		}
+		if s.cfg.AIInline {
+			if done, ok := s.db(c).MarkingDraftByID(draft.ID); ok {
+				draft = done
+			}
+			respondDraft(c, http.StatusOK, draft)
+			return
+		}
+		respondDraft(c, http.StatusAccepted, draft)
+		return
+	}
+
 	result := matching.MarkScript(questions, answers, unassigned)
 	draft := domain.MarkingDraft{
-		ID:            newID("MD"),
+		ID:            draftID,
 		SchemeID:      scheme.ID,
 		SchemeVersion: scheme.Version,
 		TargetKind:    kind,
@@ -172,13 +244,15 @@ func (s *Server) createMarkingDraft(c *gin.Context) {
 		NeedsReview:   result.NeedsReview,
 		CreatedBy:     u.ID,
 		CreatedAt:     now(),
+		Evaluator:     domain.DraftEvaluatorMatching,
 		Answers:       draftAnswers(result),
 	}
+	attachExpectedAnswers(&draft, questions)
 	if writeFailed(c, s.db(c).SaveMarkingDraft(draft)) {
 		return
 	}
 	for _, d := range previous {
-		if d.Status == domain.DraftStatusDraft {
+		if d.Status == domain.DraftStatusDraft || d.Status == domain.DraftStatusProcessing {
 			_ = s.db(c).SetMarkingDraftStatus(d.ID, domain.DraftStatusDiscarded)
 		}
 	}
@@ -284,6 +358,18 @@ func draftAnswers(r matching.Result) []domain.MarkingDraftAnswer {
 	return out
 }
 
+// attachExpectedAnswers puts the scheme's expected answer beside each drafted
+// question, so the review screen can show the evidence without a second read.
+func attachExpectedAnswers(d *domain.MarkingDraft, questions []domain.SchemeQuestion) {
+	byID := map[string]string{}
+	for _, q := range questions {
+		byID[q.ID] = expectedAnswerText(q)
+	}
+	for i := range d.Answers {
+		d.Answers[i].ExpectedAnswer = byID[d.Answers[i].SchemeQuestionID]
+	}
+}
+
 // listMarkingDrafts returns a paper's drafts (?submissionId=, with answers,
 // newest last) or the review queue (?status=draft, headers only) for the
 // classes the caller marks.
@@ -294,10 +380,11 @@ func (s *Server) listMarkingDrafts(c *gin.Context) {
 	switch {
 	case submissionID != "":
 		drafts = s.db(c).MarkingDraftsForSubmission(submissionID)
-	case status == domain.DraftStatusDraft || status == domain.DraftStatusFinalized:
+	case status == domain.DraftStatusDraft || status == domain.DraftStatusFinalized ||
+		status == domain.DraftStatusProcessing || status == domain.DraftStatusFailed:
 		drafts = s.db(c).MarkingDraftsWithStatus(status)
 	default:
-		fail(c, http.StatusBadRequest, "Give submissionId, or status=draft|finalized")
+		fail(c, http.StatusBadRequest, "Give submissionId, or status=draft|finalized|processing|failed")
 		return
 	}
 	out := []draftResponse{}
@@ -315,6 +402,9 @@ type finalizeRequest struct {
 		SchemeQuestionID string  `json:"schemeQuestionId"`
 		Marks            float64 `json:"marks"`
 		Note             string  `json:"note"`
+		// Answer is the teacher's correction of the extracted text. Optional;
+		// empty leaves the engine's reading untouched.
+		Answer string `json:"answer"`
 	} `json:"marks"`
 }
 
@@ -340,14 +430,18 @@ func (s *Server) finalizeMarkingDraft(c *gin.Context) {
 	}
 	_, assessmentType := s.schemeTarget(c, scheme)
 	if !canFinalizeDraft(u, d.ClassID, assessmentType) {
-		if assessmentType == "" {
-			fail(c, http.StatusForbidden,
-				"Classroom work is finalized by the teacher whose class it is")
-		} else {
-			fail(c, http.StatusForbidden,
-				"Only the teacher whose class this is can finalize a "+assessmentType+" draft")
+		// A leader who reopened this paper is allowed to finish the correction
+		// even when the paper would normally be the owning teacher's alone.
+		if !(isLeader(u) && d.ReopenedBy != "") {
+			if assessmentType == "" {
+				fail(c, http.StatusForbidden,
+					"Classroom work is finalized by the teacher whose class it is")
+			} else {
+				fail(c, http.StatusForbidden,
+					"Only the teacher whose class this is can finalize a "+assessmentType+" draft")
+			}
+			return
 		}
-		return
 	}
 	if d.Status != domain.DraftStatusDraft {
 		fail(c, http.StatusConflict, "Only a current draft can be finalized (this one is "+d.Status+")")
@@ -386,6 +480,7 @@ func (s *Server) finalizeMarkingDraft(c *gin.Context) {
 		v := m.Marks
 		a.FinalMarks = &v
 		a.TeacherNote = strings.TrimSpace(m.Note)
+		a.CorrectedAnswer = strings.TrimSpace(m.Answer)
 	}
 
 	d.Status = domain.DraftStatusFinalized
@@ -420,13 +515,26 @@ func (s *Server) finalizeMarkingDraft(c *gin.Context) {
 	st, _ := s.db(c).StudentByID(d.StudentID)
 	total := d.FinalTotal()
 	if st.ParentUserID != "" {
-		var pct float64
-		if d.MaxTotal > 0 {
-			pct = 100 * total / d.MaxTotal
+		body := ""
+		if s.db(c).School().ParentsWaitForPublication() {
+			body = "Marks for " + st.FullName() + " have been recorded. They will appear after the school releases the report card."
+		} else {
+			var pct float64
+			if d.MaxTotal > 0 {
+				pct = 100 * total / d.MaxTotal
+			}
+			scheme := gradingSchemeFor(s.db(c), st.ID, d.ClassID, s.db(c).Term())
+			body = st.FullName() + " scored " + formatMarks(total) + "/" + formatMarks(d.MaxTotal) +
+				" (" + scheme.BandFor(pct).Grade + ")."
 		}
-		s.notify(c, st.ParentUserID, domain.NotifMarking, "Work marked",
-			st.FullName()+" scored "+formatMarks(total)+"/"+formatMarks(d.MaxTotal)+" ("+marking.GradeLetter(pct)+").",
-			st.ID)
+		s.notify(c, st.ParentUserID, domain.NotifMarking, "Work marked", body, st.ID)
+	}
+	if d.TargetKind == domain.DraftTargetAssessment {
+		if a, ok := s.db(c).AssessmentByID(scheme.AssessmentID); ok {
+			s.notifyReportCardStale(c, st, termForDate(s.db(c), st.SchoolID, a.Date), u.ID)
+		}
+	} else {
+		s.notifyReportCardStale(c, st, s.db(c).Term(), u.ID)
 	}
 	overridden := 0
 	for _, a := range d.Answers {
@@ -436,6 +544,76 @@ func (s *Server) finalizeMarkingDraft(c *gin.Context) {
 	}
 	s.audit(c, "marking.finalize", d.ID, fmt.Sprintf("Finalized %s/%s for %s (%d of %d marks changed from the draft)",
 		formatMarks(total), formatMarks(d.MaxTotal), st.FullName(), overridden, len(d.Answers)), "")
+	respondDraft(c, http.StatusOK, d)
+}
+
+// reopenMarkingDraft returns a finalized paper to review so a teacher can
+// correct an approved mark. The recorded result stays in place until the paper
+// is finalized again; reopening only changes the draft's status and records
+// the previous marks in the audit trail.
+func (s *Server) reopenMarkingDraft(c *gin.Context) {
+	u := currentUser(c)
+	d, ok := s.db(c).MarkingDraftByID(c.Param("id"))
+	if !ok || !s.teacherCoversClass(c, u, d.ClassID) {
+		fail(c, http.StatusNotFound, "Draft not found")
+		return
+	}
+	scheme, ok := s.db(c).MarkingSchemeByID(d.SchemeID)
+	if !ok {
+		fail(c, http.StatusConflict, "The scheme this draft used no longer exists")
+		return
+	}
+	_, assessmentType := s.schemeTarget(c, scheme)
+	// A leader may authorize a correction of a paper they would not normally
+	// finalize (for example a classroom exercise in a finished term). The
+	// ReopenedBy marker below lets the finalize step accept that correction.
+	if !canFinalizeDraft(u, d.ClassID, assessmentType) && !isLeader(u) {
+		fail(c, http.StatusForbidden, "Only the teacher whose class this is, or a school leader, can reopen this paper")
+		return
+	}
+	if d.Status != domain.DraftStatusFinalized {
+		fail(c, http.StatusConflict, "Only a finalized paper can be reopened")
+		return
+	}
+
+	// A finished term is a historical record. A leader may still authorize a
+	// correction, but not every teacher may edit a closed term.
+	previous := ""
+	if scheme.AssessmentID != "" {
+		a, ok := s.db(c).AssessmentByID(scheme.AssessmentID)
+		if !ok {
+			fail(c, http.StatusConflict, "The assessment this draft marks no longer exists")
+			return
+		}
+		if s.termFinished(c, a.Date) && !isLeader(u) {
+			fail(c, http.StatusForbidden, "This term is finished; ask a school leader to authorize the correction")
+			return
+		}
+		if sub, found := s.db(c).SubmissionFor(a.ID, d.StudentID); found {
+			marks, _ := json.Marshal(sub.TeacherMarks)
+			previous = fmt.Sprintf(" (previous %s/%s, question marks %s)",
+				formatMarks(sub.Earned), formatMarks(a.EffectiveTotal()), string(marks))
+		}
+	} else {
+		previous = fmt.Sprintf(" (previous %s/%s)",
+			formatMarks(d.FinalTotal()), formatMarks(d.MaxTotal))
+	}
+
+	d.Status = domain.DraftStatusDraft
+	d.FinalizedBy = ""
+	d.FinalizedAt = ""
+	if isLeader(u) {
+		d.ReopenedBy = u.ID
+		d.ReopenedAt = now()
+	} else {
+		d.ReopenedBy = ""
+		d.ReopenedAt = ""
+	}
+	if writeFailed(c, s.db(c).SaveMarkingDraft(d)) {
+		return
+	}
+	auditAs(s.db(c), u.Name, "marking.reopen", d.ID,
+		"Reopened a finalized paper for correction"+previous, "")
 	respondDraft(c, http.StatusOK, d)
 }
 
@@ -477,6 +655,11 @@ func (s *Server) finalizedSubmission(c *gin.Context, scheme domain.MarkingScheme
 	sub.TeacherMarks = marks
 	sub.MarkingSchemeID = scheme.ID
 	sub.MarkingSchemeVersion = scheme.Version
+	if d.Evaluator == domain.DraftEvaluatorAI {
+		sub.Source = domain.SourceAI
+	} else if sub.Source == "" {
+		sub.Source = domain.SourceOnline
+	}
 	sub.Earned = marking.ComputeEarned(a.Questions, sub.Answers, sub.TeacherMarks)
 	return sub, ""
 }

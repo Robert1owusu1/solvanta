@@ -4,8 +4,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/gin-gonic/gin"
 
 	"solvanta/backend/internal/domain"
 	"solvanta/backend/internal/marking"
@@ -55,9 +58,18 @@ func termsForTranscript(st store.Store) []domain.SchoolTerm {
 // class (the report card's rule); a transcript instead follows the student's
 // own submissions, so a pupil who changed class keeps their earlier marks.
 // Absences are not zeros and never drag an average down.
+//
+// The total is the school's weighted total: the mean of class work and the
+// mean of end-of-term examinations, split by the grading scheme's
+// classWeight/examWeight. With only one side present, that side is the total —
+// the same rule the app's report card uses. Grades and remarks come from the
+// school's configured bands, never a hard-coded scale.
 func subjectResults(st store.Store, studentID, classID string, term domain.SchoolTerm, classScoped bool) []domain.ReportCardSubject {
-	sum := map[string]float64{}
-	count := map[string]int{}
+	type acc struct {
+		classSum, examSum float64
+		classN, examN     int
+	}
+	bySubject := map[string]*acc{}
 	for _, a := range st.Assessments() {
 		if a.Date != "" && !term.Contains(a.Date) {
 			continue
@@ -73,10 +85,150 @@ func subjectResults(st store.Store, studentID, classID string, term domain.Schoo
 		if total <= 0 {
 			continue
 		}
-		sum[a.SubjectID] += 100 * sub.Earned / total
-		count[a.SubjectID]++
+		pct := 100 * sub.Earned / total
+		x := bySubject[a.SubjectID]
+		if x == nil {
+			x = &acc{}
+			bySubject[a.SubjectID] = x
+		}
+		if a.Type == domain.TypeEndTerm {
+			x.examSum += pct
+			x.examN++
+		} else {
+			x.classSum += pct
+			x.classN++
+		}
 	}
-	return buildSubjectRows(sum, count)
+	scheme := gradingSchemeFor(st, studentID, classID, term)
+
+	order := make([]string, 0, len(bySubject))
+	seen := map[string]bool{}
+	for _, s := range domain.Subjects {
+		if bySubject[s.ID] != nil {
+			order = append(order, s.ID)
+			seen[s.ID] = true
+		}
+	}
+	extra := make([]string, 0)
+	for id := range bySubject {
+		if !seen[id] {
+			extra = append(extra, id)
+		}
+	}
+	sort.Strings(extra)
+	order = append(order, extra...)
+
+	out := make([]domain.ReportCardSubject, 0, len(order))
+	for _, id := range order {
+		x := bySubject[id]
+		classPct, examPct := 0.0, 0.0
+		if x.classN > 0 {
+			classPct = x.classSum / float64(x.classN)
+		}
+		if x.examN > 0 {
+			examPct = x.examSum / float64(x.examN)
+		}
+		total := classPct
+		switch {
+		case x.classN > 0 && x.examN > 0:
+			total = classPct*scheme.ClassWeight/100 + examPct*scheme.ExamWeight/100
+		case x.examN > 0:
+			total = examPct
+		}
+		band := scheme.BandFor(total)
+		out = append(out, domain.ReportCardSubject{
+			SubjectID:   id,
+			SubjectName: domain.SubjectName(id),
+			Average:     round1(total),
+			Grade:       band.Grade,
+			Remark:      band.Remark,
+			Assessments: x.classN + x.examN,
+		})
+	}
+	return out
+}
+
+// resultsReleased reports whether the current caller may see a student's
+// result. Staff always may. A parent is gated by the school's release policy:
+// under "published", a report card must exist for the term containing the
+// result (or the current term when date is empty).
+func (s *Server) resultsReleased(c *gin.Context, st domain.Student, date string) bool {
+	if currentUser(c).Role != domain.RoleParent {
+		return true
+	}
+	if !s.db(c).School().ParentsWaitForPublication() {
+		return true
+	}
+	term := termForDate(s.db(c), st.SchoolID, date)
+	for _, card := range s.db(c).PublishedReportCards() {
+		if card.StudentID == st.ID && card.Term == term.Name && card.Year == term.Year {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) requireReleasedForParent(c *gin.Context, st domain.Student, date string) bool {
+	if s.resultsReleased(c, st, date) {
+		return true
+	}
+	fail(c, http.StatusForbidden, "These results have not been released yet. They appear after the school publishes the report card.")
+	return false
+}
+
+// notifyReportCardStale warns the person who corrected marks that a report
+// card already exists for that term. Published cards are frozen; the school
+// has to publish a new version to include the correction.
+func (s *Server) notifyReportCardStale(c *gin.Context, st domain.Student, term domain.SchoolTerm, userID string) {
+	if userID == "" {
+		return
+	}
+	for _, card := range s.db(c).PublishedReportCards() {
+		if card.StudentID != st.ID || card.Term != term.Name || card.Year != term.Year {
+			continue
+		}
+		s.notify(c, userID, domain.NotifMarking, "Report card is out of date",
+			"Marks for "+st.FullName()+" changed after the "+term.Label()+
+				" report card was published. Republish it to include the correction.", st.ID)
+		return
+	}
+}
+
+// gradingSchemeFor finds the scheme in force for a student's class. A finished
+// term carries the grading set-up it ended under, so old results are always
+// read the way they were awarded; the current term uses the school's live
+// configuration, falling back to the GES default when none was saved.
+func gradingSchemeFor(st store.Store, studentID, classID string, term domain.SchoolTerm) domain.GradingScheme {
+	schoolID := st.School().ID
+	if student, ok := st.StudentByID(studentID); ok && student.SchoolID != "" {
+		schoolID = student.SchoolID
+	}
+	for _, ft := range st.FinishedTerms(schoolID) {
+		if ft.Name == term.Name && ft.Year == term.Year {
+			return ft.Grading.SchemeFor(classID, st.Classes())
+		}
+	}
+	cfg, ok := st.GradingConfig(schoolID)
+	if !ok {
+		cfg = domain.DefaultGradingConfig(schoolID)
+	}
+	return cfg.SchemeFor(classID, st.Classes())
+}
+
+// termForDate returns the current term when the date belongs to it, otherwise
+// the finished term that contains the date. Grading an old assessment must use
+// the policy in force when it was sat.
+func termForDate(st store.Store, schoolID, date string) domain.SchoolTerm {
+	current := st.Term()
+	if date == "" || current.Contains(date) {
+		return current
+	}
+	for _, ft := range st.FinishedTerms(schoolID) {
+		if ft.Contains(date) {
+			return ft.SchoolTerm
+		}
+	}
+	return current
 }
 
 // buildSubjectRows builds the ordered subject list from raw aggregates. Kept
@@ -139,7 +291,7 @@ func attendanceSummary(st store.Store, studentID string, term domain.SchoolTerm)
 	return att
 }
 
-func overallOf(subjects []domain.ReportCardSubject) (float64, string) {
+func overallOf(subjects []domain.ReportCardSubject, scheme domain.GradingScheme) (float64, string) {
 	if len(subjects) == 0 {
 		return 0, ""
 	}
@@ -148,7 +300,7 @@ func overallOf(subjects []domain.ReportCardSubject) (float64, string) {
 		sum += s.Average
 	}
 	avg := sum / float64(len(subjects))
-	return round1(avg), marking.GradeLetter(avg)
+	return round1(avg), scheme.BandFor(avg).Grade
 }
 
 func gradeSchoolName(st store.Store) (name, motto string) {
@@ -177,7 +329,8 @@ func reportForTerm(st store.Store, studentID string, term domain.SchoolTerm) ter
 // the family already holds.
 func buildReportCardSnapshot(st store.Store, student domain.Student, term domain.SchoolTerm, tmpl domain.ReportCardTemplate) domain.ReportCardSnapshot {
 	subjects := subjectResults(st, student.ID, student.ClassID, term, true)
-	overall, overallGrade := overallOf(subjects)
+	scheme := gradingSchemeFor(st, student.ID, student.ClassID, term)
+	overall, overallGrade := overallOf(subjects, scheme)
 	report := reportForTerm(st, student.ID, term)
 	for i := range subjects {
 		if remark := strings.TrimSpace(report.SubjectRemarks[subjects[i].SubjectID]); remark != "" {
@@ -186,26 +339,30 @@ func buildReportCardSnapshot(st store.Store, student domain.Student, term domain
 	}
 	name, motto := gradeSchoolName(st)
 	return domain.ReportCardSnapshot{
-		SchoolName:    name,
-		SchoolMotto:   motto,
-		StudentID:     student.ID,
-		StudentName:   student.FullName(),
-		ClassID:       student.ClassID,
-		Term:          term.Name,
-		Year:          term.Year,
-		Subjects:      subjects,
-		Overall:       overall,
-		OverallGrade:  overallGrade,
-		Attendance:    attendanceSummary(st, student.ID, term),
-		TeacherRemark: report.TeacherRemark,
-		HeadRemark:    report.HeadRemark,
-		Conduct:       report.Conduct,
-		Attitude:      report.Attitude,
-		Interest:      report.Interest,
-		TemplateID:    tmpl.ID,
-		TemplateName:  tmpl.Name,
-		Layout:        tmpl.Layout,
-		PublishedAt:   now(),
+		SchoolName:        name,
+		SchoolMotto:       motto,
+		StudentID:         student.ID,
+		StudentName:       student.FullName(),
+		ClassID:           student.ClassID,
+		Term:              term.Name,
+		Year:              term.Year,
+		Subjects:          subjects,
+		Overall:           overall,
+		OverallGrade:      overallGrade,
+		Attendance:        attendanceSummary(st, student.ID, term),
+		TeacherRemark:     report.TeacherRemark,
+		HeadRemark:        report.HeadRemark,
+		Conduct:           report.Conduct,
+		Attitude:          report.Attitude,
+		Interest:          report.Interest,
+		TemplateID:        tmpl.ID,
+		TemplateName:      tmpl.Name,
+		Layout:            tmpl.Layout,
+		GradingSchemeID:   scheme.ID,
+		GradingSchemeName: scheme.Name,
+		ClassWeight:       scheme.ClassWeight,
+		ExamWeight:        scheme.ExamWeight,
+		PublishedAt:       now(),
 	}
 }
 
@@ -228,7 +385,8 @@ func buildTranscriptSnapshot(st store.Store, student domain.Student) (domain.Tra
 		if len(subjects) == 0 {
 			continue
 		}
-		avg, grade := overallOf(subjects)
+		scheme := gradingSchemeFor(st, student.ID, student.ClassID, term)
+		avg, grade := overallOf(subjects, scheme)
 		att := attendanceSummary(st, student.ID, term)
 		rows := make([]domain.TranscriptSubject, 0, len(subjects))
 		for _, s := range subjects {

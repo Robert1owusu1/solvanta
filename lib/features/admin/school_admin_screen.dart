@@ -46,6 +46,7 @@ class _SchoolAdminScreenState extends State<SchoolAdminScreen> {
     final email = TextEditingController(text: school.email);
     final region = TextEditingController(text: school.region);
     var mode = school.markingMode;
+    var release = school.resultRelease;
     if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
@@ -102,6 +103,34 @@ class _SchoolAdminScreenState extends State<SchoolAdminScreen> {
                 ],
                 onChanged: (v) => setSheet(() => mode = v ?? MarkingMode.both),
               ),
+              const SizedBox(height: 16),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text('When parents see results',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700, color: AppColors.ink)),
+              ),
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '“Published” hides marks from parents until the school '
+                  'publishes the report card for that term.',
+                  style: TextStyle(fontSize: 12, color: AppColors.body),
+                ),
+              ),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<ResultRelease>(
+                isExpanded: true,
+                initialValue: release,
+                decoration: const InputDecoration(labelText: 'Result release policy'),
+                items: [
+                  for (final r in ResultRelease.values)
+                    DropdownMenuItem(value: r, child: Text(r.label)),
+                ],
+                onChanged: (v) => setSheet(
+                    () => release = v ?? ResultRelease.immediate),
+              ),
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
@@ -118,6 +147,7 @@ class _SchoolAdminScreenState extends State<SchoolAdminScreen> {
                       email: email.text.trim(),
                       region: region.text.trim(),
                       markingMode: mode,
+                      resultRelease: release,
                     ));
                     await AuditRepository().log(
                       action: 'school.update',

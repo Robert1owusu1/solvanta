@@ -13,7 +13,11 @@ import 'page_quality.dart';
 
 /// Pops the cropped, straightened-and-rotated photo bytes, or null when the
 /// teacher backs out.
-typedef PageCropResult = ({Uint8List bytes, List<String> warnings});
+typedef PageCropResult = ({
+  Uint8List bytes,
+  List<String> warnings,
+  Uint8List original,
+});
 
 /// Crop, rotate and quality-check one page before it joins a submission.
 ///
@@ -124,8 +128,11 @@ class _AssignmentCropScreenState extends State<AssignmentCropScreen> {
     if (!mounted) return;
     if (png == null) {
       setState(() => _working = false);
-      svSnack(context, 'Could not prepare that page. Please try again.',
-          error: true);
+      svSnack(
+        context,
+        'Could not prepare that page. Please try again.',
+        error: true,
+      );
       return;
     }
     setState(() => _working = false);
@@ -134,6 +141,7 @@ class _AssignmentCropScreenState extends State<AssignmentCropScreen> {
     Navigator.of(context).pop((
       bytes: png,
       warnings: _verdict.recordedWarnings,
+      original: widget.bytes,
     ));
   }
 
@@ -144,8 +152,8 @@ class _AssignmentCropScreenState extends State<AssignmentCropScreen> {
       body: _working
           ? const SvLoading(message: 'Preparing the page…')
           : _error != null
-              ? SvErrorState(message: _error!, onRetry: _decode)
-              : _buildEditor(),
+          ? SvErrorState(message: _error!, onRetry: _decode)
+          : _buildEditor(),
     );
   }
 
@@ -198,7 +206,12 @@ class _AssignmentCropScreenState extends State<AssignmentCropScreen> {
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  RawImage(image: preview, width: w, height: h, fit: BoxFit.fill),
+                  RawImage(
+                    image: preview,
+                    width: w,
+                    height: h,
+                    fit: BoxFit.fill,
+                  ),
                   // Dimmed surround, so the kept region reads clearly.
                   CustomPaint(
                     size: Size(w, h),
@@ -289,12 +302,14 @@ class _AssignmentCropScreenState extends State<AssignmentCropScreen> {
     final dy = delta.dy / h;
     var l = (_bounds.left + dx).clamp(0.0, 1.0 - _bounds.width);
     var t = (_bounds.top + dy).clamp(0.0, 1.0 - _bounds.height);
-    setState(() => _bounds = PageBounds(
-          left: l,
-          top: t,
-          right: l + _bounds.width,
-          bottom: t + _bounds.height,
-        ));
+    setState(
+      () => _bounds = PageBounds(
+        left: l,
+        top: t,
+        right: l + _bounds.width,
+        bottom: t + _bounds.height,
+      ),
+    );
   }
 
   Widget _buildControls(PageQualityVerdict verdict) {
@@ -351,14 +366,17 @@ class _AssignmentCropScreenState extends State<AssignmentCropScreen> {
                     onPressed: _confirm,
                     style: blocking.isNotEmpty
                         ? FilledButton.styleFrom(
-                            backgroundColor: AppColors.danger)
+                            backgroundColor: AppColors.danger,
+                          )
                         : null,
-                    icon: Icon(blocking.isNotEmpty
-                        ? Icons.warning_amber_rounded
-                        : Icons.check),
-                    label: Text(blocking.isNotEmpty
-                        ? 'Upload anyway'
-                        : 'Use this page'),
+                    icon: Icon(
+                      blocking.isNotEmpty
+                          ? Icons.warning_amber_rounded
+                          : Icons.check,
+                    ),
+                    label: Text(
+                      blocking.isNotEmpty ? 'Upload anyway' : 'Use this page',
+                    ),
                   ),
                 ),
               ],
@@ -396,9 +414,10 @@ class _AssignmentCropScreenState extends State<AssignmentCropScreen> {
                 Icon(icon, color: color, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(title,
-                      style: TextStyle(
-                          fontWeight: FontWeight.w700, color: color)),
+                  child: Text(
+                    title,
+                    style: TextStyle(fontWeight: FontWeight.w700, color: color),
+                  ),
                 ),
               ],
             ),
@@ -502,13 +521,25 @@ class _AlignmentGuidePainter extends CustomPainter {
     canvas.drawLine(rect.topRight, rect.topRight - const Offset(t, 0), tick);
     canvas.drawLine(rect.topRight, rect.topRight + const Offset(0, t), tick);
     canvas.drawLine(
-        rect.bottomLeft, rect.bottomLeft + const Offset(t, 0), tick);
+      rect.bottomLeft,
+      rect.bottomLeft + const Offset(t, 0),
+      tick,
+    );
     canvas.drawLine(
-        rect.bottomLeft, rect.bottomLeft - const Offset(0, t), tick);
+      rect.bottomLeft,
+      rect.bottomLeft - const Offset(0, t),
+      tick,
+    );
     canvas.drawLine(
-        rect.bottomRight, rect.bottomRight - const Offset(t, 0), tick);
+      rect.bottomRight,
+      rect.bottomRight - const Offset(t, 0),
+      tick,
+    );
     canvas.drawLine(
-        rect.bottomRight, rect.bottomRight - const Offset(0, t), tick);
+      rect.bottomRight,
+      rect.bottomRight - const Offset(0, t),
+      tick,
+    );
 
     // Centre cross, to line the page up on.
     final c = rect.center;
@@ -521,11 +552,11 @@ class _AlignmentGuidePainter extends CustomPainter {
   }
 
   List<({Offset start, Offset end})> _sides(Rect r) => [
-        (start: r.topLeft, end: r.topRight),
-        (start: r.topRight, end: r.bottomRight),
-        (start: r.bottomRight, end: r.bottomLeft),
-        (start: r.bottomLeft, end: r.topLeft),
-      ];
+    (start: r.topLeft, end: r.topRight),
+    (start: r.topRight, end: r.bottomRight),
+    (start: r.bottomRight, end: r.bottomLeft),
+    (start: r.bottomLeft, end: r.topLeft),
+  ];
 
   @override
   bool shouldRepaint(_AlignmentGuidePainter old) => false;

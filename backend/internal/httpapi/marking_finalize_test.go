@@ -252,3 +252,98 @@ func TestDraftFindsTheAssessmentPaperByStudent(t *testing.T) {
 		t.Errorf("assignment without submissionId: got %d, want 404", code)
 	}
 }
+
+// TestFinalizeKeepsTheOriginalReadingBesideACorrection: a teacher who
+// corrects the OCR text must not destroy what the engine actually read. The
+// correction sits beside the original on the same draft answer.
+func TestFinalizeKeepsTheOriginalReadingBesideACorrection(t *testing.T) {
+	r := newTestServer(t, Config{})
+	teacher := login(t, r, "efua.mensah@school.gh", "teacher123")
+	head := login(t, r, "head@school.gh", "head123")
+	_, d := draftForSTU002(t, r, teacher, head)
+	if len(d.Answers) != 3 {
+		t.Fatalf("answers = %d", len(d.Answers))
+	}
+	body := fmt.Sprintf(`{"marks":[
+		{"schemeQuestionId":%q,"marks":2,"answer":"2/4 (teacher correction)"},
+		{"schemeQuestionId":%q,"marks":3},
+		{"schemeQuestionId":%q,"marks":4}]}`,
+		d.Answers[0].SchemeQuestionID, d.Answers[1].SchemeQuestionID, d.Answers[2].SchemeQuestionID)
+	rec := do(r, "POST", "/api/marking-drafts/"+d.ID+"/finalize", body, bearer(teacher))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("finalize: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = do(r, "GET", "/api/marking-drafts/"+d.ID, "", bearer(teacher))
+	var done draftReply
+	_ = json.Unmarshal(rec.Body.Bytes(), &done)
+	if done.Answers[0].StudentAnswer != "2/4" {
+		t.Fatalf("original reading was overwritten: %q", done.Answers[0].StudentAnswer)
+	}
+	if done.Answers[0].CorrectedAnswer != "2/4 (teacher correction)" {
+		t.Fatalf("correction not stored: %+v", done.Answers[0])
+	}
+}
+
+// TestReopenFinalizedDraftAllowsACorrectedResult: reopening is the authorized
+// correction path. The previous question marks are written to the audit trail,
+// the recorded result stays in place until the paper is finalized again, and
+// the second finalize recalculates the submission.
+func TestReopenFinalizedDraftAllowsACorrectedResult(t *testing.T) {
+	r, st := newTestServerWithStore(t, Config{})
+	teacher := login(t, r, "efua.mensah@school.gh", "teacher123")
+	head := login(t, r, "head@school.gh", "head123")
+	_, d := draftForSTU002(t, r, teacher, head)
+
+	rec := do(r, "POST", "/api/marking-drafts/"+d.ID+"/finalize",
+		finalizeBody(d, map[int]float64{1: 2, 2: 0, 3: 4}, nil), bearer(teacher))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("first finalize: %d %s", rec.Code, rec.Body.String())
+	}
+	if sub, _ := st.SubmissionFor("ASSMT-MAT-HALF", "STU-002"); sub.Earned != 6 {
+		t.Fatalf("first earned = %v, want 6", sub.Earned)
+	}
+
+	rec = do(r, "POST", "/api/marking-drafts/"+d.ID+"/reopen", "", bearer(teacher))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reopen: %d %s", rec.Code, rec.Body.String())
+	}
+	var reopened draftReply
+	_ = json.Unmarshal(rec.Body.Bytes(), &reopened)
+	if reopened.Status != domain.DraftStatusDraft || reopened.FinalizedAt != "" {
+		t.Fatalf("reopened draft = %+v", reopened)
+	}
+	// The recorded result remains until the corrected paper is finalized.
+	if sub, _ := st.SubmissionFor("ASSMT-MAT-HALF", "STU-002"); sub.Earned != 6 {
+		t.Fatalf("reopen changed the recorded result to %v", sub.Earned)
+	}
+
+	rec = do(r, "POST", "/api/marking-drafts/"+d.ID+"/finalize",
+		finalizeBody(d, map[int]float64{1: 2, 2: 1, 3: 4}, nil), bearer(teacher))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("corrected finalize: %d %s", rec.Code, rec.Body.String())
+	}
+	if sub, _ := st.SubmissionFor("ASSMT-MAT-HALF", "STU-002"); sub.Earned != 7 {
+		t.Fatalf("corrected earned = %v, want 7", sub.Earned)
+	}
+	foundReopen, foundFinal := false, false
+	for _, a := range st.AuditLogs() {
+		if a.Action == "marking.reopen" && strings.Contains(a.Detail, "previous 6/9") {
+			foundReopen = true
+		}
+		if a.Action == "marking.finalize" {
+			foundFinal = true
+		}
+	}
+	if !foundReopen || !foundFinal {
+		t.Fatalf("audit missing reopen/finalize records: %+v", st.AuditLogs())
+	}
+
+	// Reopen once more, then a second reopen must be refused because the
+	// paper is already an open draft.
+	if rec := do(r, "POST", "/api/marking-drafts/"+d.ID+"/reopen", "", bearer(teacher)); rec.Code != http.StatusOK {
+		t.Fatalf("reopen corrected paper: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(r, "POST", "/api/marking-drafts/"+d.ID+"/reopen", "", bearer(teacher)); rec.Code != http.StatusConflict {
+		t.Fatalf("reopen an open draft: %d, want 409", rec.Code)
+	}
+}

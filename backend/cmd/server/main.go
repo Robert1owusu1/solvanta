@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"solvanta/backend/internal/httpapi"
+	"solvanta/backend/internal/objects"
 	"solvanta/backend/internal/store"
 )
 
@@ -68,6 +69,10 @@ func main() {
 		tenants = store.NewMemoryTenants(def)
 	}
 	cfg.Platform = platform
+	cfg.Objects = objects.FromEnv(tenants)
+	if cfg.Production && os.Getenv("OBJECT_STORE_DIR") == "" && os.Getenv("OBJECT_STORE_URL") == "" {
+		log.Println("WARNING: neither OBJECT_STORE_DIR nor OBJECT_STORE_URL is set; examination images are stored in PostgreSQL")
+	}
 
 	// Gin's debug mode prints every route at boot and warns on each start;
 	// production runs quiet unless GIN_MODE is set explicitly.
@@ -87,6 +92,7 @@ func main() {
 	// deployment that meant to buy a key can run for weeks on the mock with
 	// nothing in the logs to say so.
 	log.Println(server.OCRStatus())
+	log.Println(server.AIStatus())
 	log.Println(server.SMSStatus())
 	if err := r.Run(addr); err != nil {
 		log.Fatal(err)

@@ -11,13 +11,16 @@ class GradeBand {
   const GradeBand(this.min, this.grade, this.remark);
 
   factory GradeBand.fromJson(Map<String, dynamic> json) => GradeBand(
-        ((json['min'] ?? 0) as num).toDouble(),
-        (json['grade'] ?? '') as String,
-        (json['remark'] ?? '') as String,
-      );
+    ((json['min'] ?? 0) as num).toDouble(),
+    (json['grade'] ?? '') as String,
+    (json['remark'] ?? '') as String,
+  );
 
-  Map<String, dynamic> toJson() =>
-      {'min': min, 'grade': grade, 'remark': remark};
+  Map<String, dynamic> toJson() => {
+    'min': min,
+    'grade': grade,
+    'remark': remark,
+  };
 }
 
 /// How one range of classes is scored and graded (mirrors the server's
@@ -55,6 +58,13 @@ class GradingScheme {
   final double? repeatBelow;
   final double? interventionBelow;
 
+  /// The school's own analytics bands. Blank falls back to
+  /// [interventionBelow] / [repeatBelow], then to 50 / 40. They are separate
+  /// from the end-of-year rules because a Term 1 status can use a different
+  /// policy from promotion.
+  final double? performanceOnTrackAt;
+  final double? performanceCriticalBelow;
+
   const GradingScheme({
     required this.id,
     required this.name,
@@ -69,47 +79,55 @@ class GradingScheme {
     this.promoteAt,
     this.repeatBelow,
     this.interventionBelow,
+    this.performanceOnTrackAt,
+    this.performanceCriticalBelow,
   });
 
   factory GradingScheme.fromJson(Map<String, dynamic> json) => GradingScheme(
-        id: (json['id'] ?? '') as String,
-        name: (json['name'] ?? '') as String,
-        classNames: [
-          for (final n in (json['classNames'] ?? const []) as List) n as String
-        ],
-        isDefault: (json['isDefault'] ?? false) as bool,
-        classWeight: ((json['classWeight'] ?? 30) as num).toDouble(),
-        examWeight: ((json['examWeight'] ?? 70) as num).toDouble(),
-        bands: [
-          for (final b in (json['bands'] ?? const []) as List)
-            GradeBand.fromJson(b as Map<String, dynamic>)
-        ]..sort((a, b) => b.min.compareTo(a.min)),
-        showAggregate: (json['showAggregate'] ?? false) as bool,
-        coreSubjects: [
-          for (final s in (json['coreSubjects'] ?? const []) as List)
-            s as String
-        ],
-        bestOthers: ((json['bestOthers'] ?? 0) as num).toInt(),
-        promoteAt: (json['promoteAt'] as num?)?.toDouble(),
-        repeatBelow: (json['repeatBelow'] as num?)?.toDouble(),
-        interventionBelow: (json['interventionBelow'] as num?)?.toDouble(),
-      );
+    id: (json['id'] ?? '') as String,
+    name: (json['name'] ?? '') as String,
+    classNames: [
+      for (final n in (json['classNames'] ?? const []) as List) n as String,
+    ],
+    isDefault: (json['isDefault'] ?? false) as bool,
+    classWeight: ((json['classWeight'] ?? 30) as num).toDouble(),
+    examWeight: ((json['examWeight'] ?? 70) as num).toDouble(),
+    bands: [
+      for (final b in (json['bands'] ?? const []) as List)
+        GradeBand.fromJson(b as Map<String, dynamic>),
+    ]..sort((a, b) => b.min.compareTo(a.min)),
+    showAggregate: (json['showAggregate'] ?? false) as bool,
+    coreSubjects: [
+      for (final s in (json['coreSubjects'] ?? const []) as List) s as String,
+    ],
+    bestOthers: ((json['bestOthers'] ?? 0) as num).toInt(),
+    promoteAt: (json['promoteAt'] as num?)?.toDouble(),
+    repeatBelow: (json['repeatBelow'] as num?)?.toDouble(),
+    interventionBelow: (json['interventionBelow'] as num?)?.toDouble(),
+    performanceOnTrackAt: (json['performanceOnTrackAt'] as num?)?.toDouble(),
+    performanceCriticalBelow: (json['performanceCriticalBelow'] as num?)
+        ?.toDouble(),
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'classNames': classNames,
-        'isDefault': isDefault,
-        'classWeight': classWeight,
-        'examWeight': examWeight,
-        'bands': bands.map((b) => b.toJson()).toList(),
-        'showAggregate': showAggregate,
-        'coreSubjects': coreSubjects,
-        'bestOthers': bestOthers,
-        if (promoteAt != null) 'promoteAt': promoteAt,
-        if (repeatBelow != null) 'repeatBelow': repeatBelow,
-        if (interventionBelow != null) 'interventionBelow': interventionBelow,
-      };
+    'id': id,
+    'name': name,
+    'classNames': classNames,
+    'isDefault': isDefault,
+    'classWeight': classWeight,
+    'examWeight': examWeight,
+    'bands': bands.map((b) => b.toJson()).toList(),
+    'showAggregate': showAggregate,
+    'coreSubjects': coreSubjects,
+    'bestOthers': bestOthers,
+    if (promoteAt != null) 'promoteAt': promoteAt,
+    if (repeatBelow != null) 'repeatBelow': repeatBelow,
+    if (interventionBelow != null) 'interventionBelow': interventionBelow,
+    if (performanceOnTrackAt != null)
+      'performanceOnTrackAt': performanceOnTrackAt,
+    if (performanceCriticalBelow != null)
+      'performanceCriticalBelow': performanceCriticalBelow,
+  };
 
   GradingScheme copyWith({
     String? name,
@@ -121,22 +139,23 @@ class GradingScheme {
     bool? showAggregate,
     List<String>? coreSubjects,
     int? bestOthers,
-  }) =>
-      GradingScheme(
-        id: id,
-        name: name ?? this.name,
-        classNames: classNames ?? this.classNames,
-        isDefault: isDefault ?? this.isDefault,
-        classWeight: classWeight ?? this.classWeight,
-        examWeight: examWeight ?? this.examWeight,
-        bands: bands ?? this.bands,
-        showAggregate: showAggregate ?? this.showAggregate,
-        coreSubjects: coreSubjects ?? this.coreSubjects,
-        bestOthers: bestOthers ?? this.bestOthers,
-        promoteAt: promoteAt,
-        repeatBelow: repeatBelow,
-        interventionBelow: interventionBelow,
-      );
+  }) => GradingScheme(
+    id: id,
+    name: name ?? this.name,
+    classNames: classNames ?? this.classNames,
+    isDefault: isDefault ?? this.isDefault,
+    classWeight: classWeight ?? this.classWeight,
+    examWeight: examWeight ?? this.examWeight,
+    bands: bands ?? this.bands,
+    showAggregate: showAggregate ?? this.showAggregate,
+    coreSubjects: coreSubjects ?? this.coreSubjects,
+    bestOthers: bestOthers ?? this.bestOthers,
+    promoteAt: promoteAt,
+    repeatBelow: repeatBelow,
+    interventionBelow: interventionBelow,
+    performanceOnTrackAt: performanceOnTrackAt,
+    performanceCriticalBelow: performanceCriticalBelow,
+  );
 
   /// This scheme with its end-of-year thresholds set exactly as given
   /// (`null` turns one off) — [copyWith] can't clear a field.
@@ -144,25 +163,53 @@ class GradingScheme {
     double? promoteAt,
     double? repeatBelow,
     double? interventionBelow,
-  }) =>
-      GradingScheme.fromJson({
-        ...toJson()
-          ..remove('promoteAt')
-          ..remove('repeatBelow')
-          ..remove('interventionBelow'),
-        'promoteAt': ?promoteAt,
-        'repeatBelow': ?repeatBelow,
-        'interventionBelow': ?interventionBelow,
-      });
+  }) => GradingScheme.fromJson({
+    ...toJson()
+      ..remove('promoteAt')
+      ..remove('repeatBelow')
+      ..remove('interventionBelow'),
+    'promoteAt': ?promoteAt,
+    'repeatBelow': ?repeatBelow,
+    'interventionBelow': ?interventionBelow,
+  });
+
+  /// This scheme with its analytics bands set exactly as given (`null` turns
+  /// one off) — [copyWith] can't clear a field.
+  GradingScheme withPerformanceRules({
+    double? onTrackAt,
+    double? criticalBelow,
+  }) => GradingScheme.fromJson({
+    ...toJson()
+      ..remove('performanceOnTrackAt')
+      ..remove('performanceCriticalBelow'),
+    'performanceOnTrackAt': ?onTrackAt,
+    'performanceCriticalBelow': ?criticalBelow,
+  });
+
+  /// The school's on-track mark: its own analytics setting first, then its
+  /// parent-meeting rule, then the conventional 50.
+  double get effectiveOnTrackAt =>
+      performanceOnTrackAt ?? interventionBelow ?? 50;
+
+  /// The school's critical mark: its own analytics setting first, then its
+  /// repeat rule, then the conventional 40. Never above the on-track mark.
+  double get effectiveCriticalBelow {
+    final crit = performanceCriticalBelow ?? repeatBelow ?? 40;
+    return crit > effectiveOnTrackAt ? effectiveOnTrackAt : crit;
+  }
+
+  /// True when the school has set its own analytics bands.
+  bool get hasPerformanceBands =>
+      performanceOnTrackAt != null || performanceCriticalBelow != null;
 
   /// The year rules as one line (`Promoted at 50 or above · Repeats below
   /// 40 · Parent meeting below 45`), or `''` when none are set.
   String get yearRulesLine => [
-        if (promoteAt != null) 'Promoted at ${_fmt(promoteAt!)} or above',
-        if (repeatBelow != null) 'Repeats below ${_fmt(repeatBelow!)}',
-        if (interventionBelow != null)
-          'Parent meeting below ${_fmt(interventionBelow!)}',
-      ].join(' · ');
+    if (promoteAt != null) 'Promoted at ${_fmt(promoteAt!)} or above',
+    if (repeatBelow != null) 'Repeats below ${_fmt(repeatBelow!)}',
+    if (interventionBelow != null)
+      'Parent meeting below ${_fmt(interventionBelow!)}',
+  ].join(' · ');
 
   /// True when the school has set an automatic promotion rule.
   bool get decidesPromotion => promoteAt != null || repeatBelow != null;
@@ -184,7 +231,8 @@ class GradingScheme {
 
   /// True when a running year [average] calls for a parent conference.
   bool needsIntervention(double average) =>
-      interventionBelow != null && (average * 10).round() / 10 < interventionBelow!;
+      interventionBelow != null &&
+      (average * 10).round() / 10 < interventionBelow!;
 
   /// The band a 0–100 [total] falls in (rounded, as printed).
   /// Conventional pass mark for basic-school subjects (50%). Used by the
@@ -241,13 +289,25 @@ class GradingScheme {
     if (showAggregate && !numericGrades) {
       return '$name: an aggregate needs whole-number grades (1, 2, 3…).';
     }
-    for (final t in [promoteAt, repeatBelow, interventionBelow]) {
+    for (final t in [
+      promoteAt,
+      repeatBelow,
+      interventionBelow,
+      performanceOnTrackAt,
+      performanceCriticalBelow,
+    ]) {
       if (t != null && (t < 0 || t > 100)) {
-        return '$name: year-average thresholds must be between 0 and 100.';
+        return '$name: thresholds must be between 0 and 100.';
       }
     }
     if (promoteAt != null && repeatBelow != null && repeatBelow! > promoteAt!) {
       return "$name: the repeat mark can't be above the promotion mark.";
+    }
+    if (performanceOnTrackAt != null &&
+        performanceCriticalBelow != null &&
+        performanceCriticalBelow! > performanceOnTrackAt!) {
+      return "$name: the critical performance mark can't be above the "
+          'on-track mark.';
     }
     return null;
   }
@@ -280,21 +340,21 @@ class GradingConfig {
   });
 
   factory GradingConfig.fromJson(Map<String, dynamic> json) => GradingConfig(
-        schoolId: (json['schoolId'] ?? '') as String,
-        schemes: [
-          for (final s in (json['schemes'] ?? const []) as List)
-            GradingScheme.fromJson(s as Map<String, dynamic>)
-        ],
-        updatedAt: (json['updatedAt'] ?? '') as String,
-        updatedBy: (json['updatedBy'] ?? '') as String,
-      );
+    schoolId: (json['schoolId'] ?? '') as String,
+    schemes: [
+      for (final s in (json['schemes'] ?? const []) as List)
+        GradingScheme.fromJson(s as Map<String, dynamic>),
+    ],
+    updatedAt: (json['updatedAt'] ?? '') as String,
+    updatedBy: (json['updatedBy'] ?? '') as String,
+  );
 
   Map<String, dynamic> toJson() => {
-        'schoolId': schoolId,
-        'schemes': schemes.map((s) => s.toJson()).toList(),
-        if (updatedAt.isNotEmpty) 'updatedAt': updatedAt,
-        if (updatedBy.isNotEmpty) 'updatedBy': updatedBy,
-      };
+    'schoolId': schoolId,
+    'schemes': schemes.map((s) => s.toJson()).toList(),
+    if (updatedAt.isNotEmpty) 'updatedAt': updatedAt,
+    if (updatedBy.isNotEmpty) 'updatedBy': updatedBy,
+  };
 
   /// What every school grades with until its admin saves its own — the
   /// server's `DefaultGradingConfig`.
@@ -310,8 +370,10 @@ class GradingConfig {
   /// The scheme for class [classId] (`JHS2A`). The class's level comes from
   /// [classes] when it is listed there, otherwise from the longest scheme
   /// class name [classId] starts with (`JHS2A` → `JHS2`).
-  GradingScheme schemeFor(String classId,
-      [List<ClassRoom> classes = const []]) {
+  GradingScheme schemeFor(
+    String classId, [
+    List<ClassRoom> classes = const [],
+  ]) {
     final id = classId.toUpperCase();
     final level = classes
         .where((c) => c.id.toUpperCase() == id)
@@ -446,12 +508,14 @@ class FinishedTerm {
   const FinishedTerm(this.term, this.grading);
 
   factory FinishedTerm.fromJson(Map<String, dynamic> json) => FinishedTerm(
-        SchoolTerm.fromJson(json),
-        json['grading'] is Map<String, dynamic>
-            ? GradingConfig.fromJson(json['grading'] as Map<String, dynamic>)
-            : GradingConfig.fallback,
-      );
+    SchoolTerm.fromJson(json),
+    json['grading'] is Map<String, dynamic>
+        ? GradingConfig.fromJson(json['grading'] as Map<String, dynamic>)
+        : GradingConfig.fallback,
+  );
 
-  Map<String, dynamic> toJson() =>
-      {...term.toJson(), 'grading': grading.toJson()};
+  Map<String, dynamic> toJson() => {
+    ...term.toJson(),
+    'grading': grading.toJson(),
+  };
 }

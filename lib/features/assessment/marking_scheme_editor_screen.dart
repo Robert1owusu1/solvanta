@@ -63,8 +63,7 @@ class _MarkingSchemeEditorScreenState extends State<MarkingSchemeEditorScreen> {
   String get _targetLabel =>
       widget.assessment?.title ?? widget.assignment?.title ?? 'Untitled';
 
-  String get _targetId =>
-      widget.assessment?.id ?? widget.assignment?.id ?? '';
+  String get _targetId => widget.assessment?.id ?? widget.assignment?.id ?? '';
 
   void _hydrate(MarkingScheme scheme) {
     _questions
@@ -153,12 +152,14 @@ class _MarkingSchemeEditorScreenState extends State<MarkingSchemeEditorScreen> {
 
       if (!mounted) return;
       final saved = MarkingScheme.fromJson(raw as Map<String, dynamic>);
-      final newVersionCreated = _existingScheme != null &&
-          saved.id != _existingScheme!.id;
+      final newVersionCreated =
+          _existingScheme != null && saved.id != _existingScheme!.id;
       setState(() => _existingScheme = saved);
-      _toast(newVersionCreated
-          ? 'Saved as v${saved.version} — a new version, submissions already existed'
-          : 'Saved v${saved.version}');
+      _toast(
+        newVersionCreated
+            ? 'Saved as v${saved.version} — a new version, submissions already existed'
+            : 'Saved v${saved.version}',
+      );
       Navigator.of(context).pop(saved);
     } on ApiException catch (e) {
       _toast(e.message, danger: true);
@@ -190,11 +191,13 @@ class _MarkingSchemeEditorScreenState extends State<MarkingSchemeEditorScreen> {
       final q = _EditableQuestion(number: _questions.length + 1);
       // Seed one step so the mark-breakdown sum always equals the total,
       // matching the backend's `chk_mark_breakdown_sum` constraint.
-      q.steps.add(_StepRow(
-        type: 'final_answer',
-        criteria: TextEditingController(),
-        marks: TextEditingController(text: q.totalMarks.toStringAsFixed(1)),
-      ));
+      q.steps.add(
+        _StepRow(
+          type: 'final_answer',
+          criteria: TextEditingController(),
+          marks: TextEditingController(text: q.totalMarks.toStringAsFixed(1)),
+        ),
+      );
       _questions.add(q);
     });
   }
@@ -256,9 +259,11 @@ class _MarkingSchemeEditorScreenState extends State<MarkingSchemeEditorScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(_existingScheme == null
-            ? 'Create marking scheme'
-            : 'Edit marking scheme (v${_existingScheme!.version})'),
+        title: Text(
+          _existingScheme == null
+              ? 'Create marking scheme'
+              : 'Edit marking scheme (v${_existingScheme!.version})',
+        ),
         actions: [
           IconButton(
             tooltip: 'Preview',
@@ -279,7 +284,9 @@ class _MarkingSchemeEditorScreenState extends State<MarkingSchemeEditorScreen> {
                     Text(
                       'Questions (${_questions.length})',
                       style: const TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 16),
+                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                      ),
                     ),
                     const Spacer(),
                     TextButton.icon(
@@ -320,9 +327,11 @@ class _MarkingSchemeEditorScreenState extends State<MarkingSchemeEditorScreen> {
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : Text(_existingScheme == null
-                          ? 'Save marking scheme'
-                          : 'Save changes'),
+                      : Text(
+                          _existingScheme == null
+                              ? 'Save marking scheme'
+                              : 'Save changes',
+                        ),
                 ),
               ],
             ),
@@ -345,12 +354,17 @@ class _MarkingSchemeEditorScreenState extends State<MarkingSchemeEditorScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Target',
-                      style:
-                          TextStyle(fontSize: 12, color: AppColors.muted)),
-                  Text(_targetLabel,
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 16)),
+                  Text(
+                    'Target',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted),
+                  ),
+                  Text(
+                    _targetLabel,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 16,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -376,14 +390,20 @@ class _MarkingSchemeEditorScreenState extends State<MarkingSchemeEditorScreen> {
         padding: const EdgeInsets.all(24),
         child: Column(
           children: [
-            Icon(Icons.assignment_add,
-                size: 48, color: AppColors.brand.withValues(alpha: .5)),
+            Icon(
+              Icons.assignment_add,
+              size: 48,
+              color: AppColors.brand.withValues(alpha: .5),
+            ),
             const SizedBox(height: 12),
-            Text('No questions yet',
-                style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.brand)),
+            Text(
+              'No questions yet',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: AppColors.brand,
+              ),
+            ),
             const SizedBox(height: 4),
             Text(
               'Tap "Add question" to start building the marking scheme',
@@ -422,10 +442,10 @@ class _StepRow {
   _StepRow({required this.type, required this.criteria, required this.marks});
 
   factory _StepRow.blank(int index, double marks) => _StepRow(
-        type: 'method',
-        criteria: TextEditingController(),
-        marks: TextEditingController(text: marks.toStringAsFixed(1)),
-      );
+    type: 'method',
+    criteria: TextEditingController(),
+    marks: TextEditingController(text: marks.toStringAsFixed(1)),
+  );
 
   String type;
   final TextEditingController criteria;
@@ -449,10 +469,10 @@ class _AnswerRow {
   });
 
   factory _AnswerRow.blank({int? id, required double marks}) => _AnswerRow(
-        id: id,
-        text: TextEditingController(),
-        marks: TextEditingController(text: marks.toStringAsFixed(1)),
-      );
+    id: id,
+    text: TextEditingController(),
+    marks: TextEditingController(text: marks.toStringAsFixed(1)),
+  );
 
   int? id;
   final TextEditingController text;
@@ -477,11 +497,11 @@ class _MisconceptionRow {
   });
 
   factory _MisconceptionRow.blank({int? id}) => _MisconceptionRow(
-        id: id,
-        pattern: TextEditingController(),
-        cause: TextEditingController(),
-        marks: TextEditingController(text: '0'),
-      );
+    id: id,
+    pattern: TextEditingController(),
+    cause: TextEditingController(),
+    marks: TextEditingController(text: '0'),
+  );
 
   int? id;
   final TextEditingController pattern;
@@ -507,29 +527,35 @@ class _EditableQuestion {
       id: q.id,
       totalMarks: q.totalMarks,
     );
-    eq.steps.addAll(q.markBreakdown.map(
-      (s) => _StepRow(
-        type: s.type,
-        criteria: TextEditingController(text: s.criteria),
-        marks: TextEditingController(text: s.marks.toStringAsFixed(1)),
+    eq.steps.addAll(
+      q.markBreakdown.map(
+        (s) => _StepRow(
+          type: s.type,
+          criteria: TextEditingController(text: s.criteria),
+          marks: TextEditingController(text: s.marks.toStringAsFixed(1)),
+        ),
       ),
-    ));
-    eq.answers.addAll(q.acceptedAnswers.map(
-      (a) => _AnswerRow(
-        id: a.id,
-        text: TextEditingController(text: a.answerText),
-        marks: TextEditingController(text: a.marksAwarded.toStringAsFixed(1)),
-        isPrimary: a.isPrimary,
+    );
+    eq.answers.addAll(
+      q.acceptedAnswers.map(
+        (a) => _AnswerRow(
+          id: a.id,
+          text: TextEditingController(text: a.answerText),
+          marks: TextEditingController(text: a.marksAwarded.toStringAsFixed(1)),
+          isPrimary: a.isPrimary,
+        ),
       ),
-    ));
-    eq.misconceptions.addAll(q.misconceptions.map(
-      (m) => _MisconceptionRow(
-        id: m.id,
-        pattern: TextEditingController(text: m.wrongAnswerPattern),
-        cause: TextEditingController(text: m.likelyCause),
-        marks: TextEditingController(text: m.marksAwarded.toStringAsFixed(1)),
+    );
+    eq.misconceptions.addAll(
+      q.misconceptions.map(
+        (m) => _MisconceptionRow(
+          id: m.id,
+          pattern: TextEditingController(text: m.wrongAnswerPattern),
+          cause: TextEditingController(text: m.likelyCause),
+          marks: TextEditingController(text: m.marksAwarded.toStringAsFixed(1)),
+        ),
       ),
-    ));
+    );
     return eq;
   }
 
@@ -551,8 +577,7 @@ class _EditableQuestion {
     totalMarksController.text = totalMarks.toStringAsFixed(1);
   }
 
-  double get breakdownSum =>
-      steps.fold(0.0, (sum, s) => sum + s.marksValue);
+  double get breakdownSum => steps.fold(0.0, (sum, s) => sum + s.marksValue);
 
   bool get breakdownOk => (breakdownSum - totalMarks).abs() < 0.01;
 
@@ -606,8 +631,9 @@ class _EditableQuestion {
           {
             'id': misconceptions[i].id ?? (number * 1000 + 500 + i + 1),
             'schemeQuestionId': qid,
-            'wrongAnswerPattern':
-                storedMisconceptionPattern(misconceptions[i].pattern.text),
+            'wrongAnswerPattern': storedMisconceptionPattern(
+              misconceptions[i].pattern.text,
+            ),
             'likelyCause': misconceptions[i].cause.text,
             'marksAwarded': misconceptions[i].marksValue,
             'createdAt': now,
@@ -642,6 +668,55 @@ class _QuestionCard extends StatelessWidget {
   final VoidCallback onMoveDown;
   final VoidCallback onDelete;
 
+  /// Replaces the mark breakdown with a subject-appropriate rubric whose
+  /// marks sum exactly to the question total. The teacher can then edit every
+  /// criterion; this is a starting point, not a locked template.
+  void _applyRubric(String preset) {
+    final total = question.totalMarks > 0 ? question.totalMarks : 5.0;
+    final specs = switch (preset) {
+      'essay' => <(String, String, double)>[
+        ('other', 'Content: accurate, relevant and developed', .40),
+        ('other', 'Organisation: introduction, body and conclusion', .30),
+        ('other', 'Language: grammar, vocabulary and clarity', .30),
+      ],
+      'diagram' => <(String, String, double)>[
+        ('other', 'Accuracy: correct structures and relationships', .50),
+        ('other', 'Labels: every required part is named', .30),
+        ('other', 'Presentation: clear, neat and readable', .20),
+      ],
+      'maths' => <(String, String, double)>[
+        ('method', 'Correct method or formula chosen', .40),
+        ('working', 'Working shown and logically followed', .40),
+        ('final_answer', 'Final answer correct and in the right units', .20),
+      ],
+      _ => <(String, String, double)>[
+        ('other', 'Required points present and accurate', .70),
+        ('other', 'Clarity, relevance and completeness', .30),
+      ],
+    };
+
+    for (final s in question.steps) {
+      s.dispose();
+    }
+    question.steps.clear();
+    var allocated = 0.0;
+    for (var i = 0; i < specs.length; i++) {
+      final (type, criteria, weight) = specs[i];
+      final marks = i == specs.length - 1
+          ? total - allocated
+          : double.parse((total * weight).toStringAsFixed(1));
+      allocated += marks;
+      question.steps.add(
+        _StepRow(
+          type: type,
+          criteria: TextEditingController(text: criteria),
+          marks: TextEditingController(text: marks.toStringAsFixed(1)),
+        ),
+      );
+    }
+    onChanged();
+  }
+
   @override
   Widget build(BuildContext context) {
     question.ensureTotalSeeded();
@@ -654,16 +729,24 @@ class _QuestionCard extends StatelessWidget {
         initiallyExpanded: index == 0,
         leading: CircleAvatar(
           backgroundColor: AppTheme.brand.withValues(alpha: .12),
-          child: Text('Q${question.number}',
-              style: TextStyle(
-                  color: AppColors.brand, fontWeight: FontWeight.w800)),
+          child: Text(
+            'Q${question.number}',
+            style: TextStyle(
+              color: AppColors.brand,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
         ),
-        title: Text('Question ${question.number}',
-            style: const TextStyle(fontWeight: FontWeight.w700)),
+        title: Text(
+          'Question ${question.number}',
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
         subtitle: Row(
           children: [
-            Text('${question.totalMarks.toStringAsFixed(1)} marks',
-                style: TextStyle(color: AppColors.muted, fontSize: 12)),
+            Text(
+              '${question.totalMarks.toStringAsFixed(1)} marks',
+              style: TextStyle(color: AppColors.muted, fontSize: 12),
+            ),
             const SizedBox(width: 10),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -711,8 +794,9 @@ class _QuestionCard extends StatelessWidget {
               children: [
                 TextFormField(
                   controller: question.totalMarksController,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   decoration: const InputDecoration(
                     labelText: 'Total marks',
                     prefixIcon: Icon(Icons.grade_outlined),
@@ -742,20 +826,62 @@ class _QuestionCard extends StatelessWidget {
                   ),
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () {
-                      final remaining = question.totalMarks -
-                          question.breakdownSum;
-                      question.steps.add(
-                        _StepRow.blank(
-                          question.steps.length + 1,
-                          remaining <= 0 ? 0 : remaining,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      TextButton.icon(
+                        onPressed: () {
+                          final remaining =
+                              question.totalMarks - question.breakdownSum;
+                          question.steps.add(
+                            _StepRow.blank(
+                              question.steps.length + 1,
+                              remaining <= 0 ? 0 : remaining,
+                            ),
+                          );
+                          onChanged();
+                        },
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('Add step'),
+                      ),
+                      PopupMenuButton<String>(
+                        tooltip: 'Insert a rubric preset',
+                        onSelected: _applyRubric,
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: 'essay',
+                            child: Text('Essay rubric'),
+                          ),
+                          PopupMenuItem(
+                            value: 'diagram',
+                            child: Text('Diagram rubric'),
+                          ),
+                          PopupMenuItem(
+                            value: 'maths',
+                            child: Text('Maths steps'),
+                          ),
+                          PopupMenuItem(
+                            value: 'short',
+                            child: Text('Short-answer rubric'),
+                          ),
+                        ],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 10,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: const [
+                              Icon(Icons.auto_awesome, size: 18),
+                              SizedBox(width: 6),
+                              Text('Rubric preset'),
+                            ],
+                          ),
                         ),
-                      );
-                      onChanged();
-                    },
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Add step'),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -784,8 +910,8 @@ class _QuestionCard extends StatelessWidget {
                           id: question.answers.isEmpty
                               ? null
                               : question.answers.last.id == null
-                                  ? null
-                                  : question.answers.length + 1,
+                              ? null
+                              : question.answers.length + 1,
                           marks: question.totalMarks,
                         ),
                       );
@@ -806,9 +932,10 @@ class _QuestionCard extends StatelessWidget {
                 if (question.misconceptions.isEmpty)
                   Padding(
                     padding: const EdgeInsets.only(left: 4, bottom: 4),
-                    child: Text('None added',
-                        style:
-                            TextStyle(fontSize: 12, color: AppColors.muted)),
+                    child: Text(
+                      'None added',
+                      style: TextStyle(fontSize: 12, color: AppColors.muted),
+                    ),
                   ),
                 for (var i = 0; i < question.misconceptions.length; i++)
                   _MisconceptionRowCard(
@@ -825,8 +952,7 @@ class _QuestionCard extends StatelessWidget {
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
                     onPressed: () {
-                      question.misconceptions
-                          .add(_MisconceptionRow.blank());
+                      question.misconceptions.add(_MisconceptionRow.blank());
                       onChanged();
                     },
                     icon: const Icon(Icons.add, size: 18),
@@ -854,14 +980,17 @@ class _SectionHeader extends StatelessWidget {
       padding: const EdgeInsets.only(top: 4, bottom: 6),
       child: Row(
         children: [
-          Text(title,
-              style:
-                  const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+          Text(
+            title,
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+          ),
           if (subtitle != null) ...[
             const SizedBox(width: 8),
             Expanded(
-              child: Text(subtitle!,
-                  style: TextStyle(fontSize: 11, color: AppColors.muted)),
+              child: Text(
+                subtitle!,
+                style: TextStyle(fontSize: 11, color: AppColors.muted),
+              ),
             ),
           ],
         ],
@@ -892,12 +1021,15 @@ class _BreakdownRow extends StatelessWidget {
         children: [
           SizedBox(
             width: 22,
-            child: Text('$index',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.muted)),
+            child: Text(
+              '$index',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.muted,
+              ),
+            ),
           ),
           const SizedBox(width: 6),
           Expanded(
@@ -907,7 +1039,10 @@ class _BreakdownRow extends StatelessWidget {
               isDense: true,
               items: [
                 for (final t in kBreakdownTypes)
-                  DropdownMenuItem(value: t, child: Text(t, style: const TextStyle(fontSize: 12))),
+                  DropdownMenuItem(
+                    value: t,
+                    child: Text(t, style: const TextStyle(fontSize: 12)),
+                  ),
               ],
               onChanged: (v) {
                 step.type = v ?? 'method';
@@ -921,7 +1056,9 @@ class _BreakdownRow extends StatelessWidget {
             child: TextFormField(
               controller: step.criteria,
               decoration: const InputDecoration(
-                  labelText: 'Criteria', isDense: true),
+                labelText: 'Criteria',
+                isDense: true,
+              ),
               onChanged: (_) => onChanged(),
             ),
           ),
@@ -930,10 +1067,13 @@ class _BreakdownRow extends StatelessWidget {
             width: 64,
             child: TextFormField(
               controller: step.marks,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration:
-                  const InputDecoration(labelText: 'Marks', isDense: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Marks',
+                isDense: true,
+              ),
               onChanged: (_) => onChanged(),
             ),
           ),
@@ -980,12 +1120,15 @@ class _AnswerRowCard extends StatelessWidget {
               children: [
                 SizedBox(
                   width: 22,
-                  child: Text('$index',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.muted)),
+                  child: Text(
+                    '$index',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.muted,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 4),
                 Tooltip(
@@ -1013,7 +1156,9 @@ class _AnswerRowCard extends StatelessWidget {
                   child: TextFormField(
                     controller: answer.text,
                     decoration: const InputDecoration(
-                        labelText: 'Answer text', isDense: true),
+                      labelText: 'Answer text',
+                      isDense: true,
+                    ),
                     onChanged: (_) => onChanged(),
                   ),
                 ),
@@ -1022,10 +1167,13 @@ class _AnswerRowCard extends StatelessWidget {
                   width: 64,
                   child: TextFormField(
                     controller: answer.marks,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     decoration: const InputDecoration(
-                        labelText: 'Marks', isDense: true),
+                      labelText: 'Marks',
+                      isDense: true,
+                    ),
                     onChanged: (_) => onChanged(),
                   ),
                 ),
@@ -1078,12 +1226,15 @@ class _MisconceptionRowCard extends StatelessWidget {
           children: [
             SizedBox(
               width: 22,
-              child: Text('$index',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.muted)),
+              child: Text(
+                '$index',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.muted,
+                ),
+              ),
             ),
             const SizedBox(width: 6),
             Expanded(
@@ -1116,10 +1267,13 @@ class _MisconceptionRowCard extends StatelessWidget {
               width: 64,
               child: TextFormField(
                 controller: entry.marks,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: const InputDecoration(
-                    labelText: 'Marks', isDense: true),
+                  labelText: 'Marks',
+                  isDense: true,
+                ),
                 onChanged: (_) => onChanged(),
               ),
             ),
@@ -1143,17 +1297,15 @@ class _ValidationSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final total = questions.length;
-    final validBreakdowns =
-        questions.where((q) => q.breakdownOk).length;
-    final validPrimaries =
-        questions.where((q) => q.primaryCount == 1).length;
-    final allValid = total > 0 &&
-        validBreakdowns == total &&
-        validPrimaries == total;
+    final validBreakdowns = questions.where((q) => q.breakdownOk).length;
+    final validPrimaries = questions.where((q) => q.primaryCount == 1).length;
+    final allValid =
+        total > 0 && validBreakdowns == total && validPrimaries == total;
 
     return Card(
-      color: (allValid ? AppColors.success : AppColors.warning)
-          .withValues(alpha: .08),
+      color: (allValid ? AppColors.success : AppColors.warning).withValues(
+        alpha: .08,
+      ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -1162,11 +1314,8 @@ class _ValidationSummary extends StatelessWidget {
             Row(
               children: [
                 Icon(
-                  allValid
-                      ? Icons.check_circle
-                      : Icons.warning_amber_rounded,
-                  color:
-                      allValid ? AppColors.success : AppColors.warning,
+                  allValid ? Icons.check_circle : Icons.warning_amber_rounded,
+                  color: allValid ? AppColors.success : AppColors.warning,
                 ),
                 const SizedBox(width: 8),
                 Text(
@@ -1175,18 +1324,13 @@ class _ValidationSummary extends StatelessWidget {
                       : 'Fix issues before saving',
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
-                    color:
-                        allValid ? AppColors.success : AppColors.warning,
+                    color: allValid ? AppColors.success : AppColors.warning,
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            _ValidationRow(
-              label: 'Questions',
-              value: '$total',
-              ok: total > 0,
-            ),
+            _ValidationRow(label: 'Questions', value: '$total', ok: total > 0),
             _ValidationRow(
               label: 'Breakdown sums match totals',
               value: '$validBreakdowns / $total',
@@ -1227,9 +1371,7 @@ class _ValidationRow extends StatelessWidget {
             color: ok ? AppColors.success : AppColors.danger,
           ),
           const SizedBox(width: 8),
-          Expanded(
-            child: Text(label, style: const TextStyle(fontSize: 13)),
-          ),
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
           Text(
             value,
             style: TextStyle(
@@ -1301,11 +1443,14 @@ class _PreviewTile extends StatelessWidget {
               ),
             if (question.misconceptions.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text('Misconceptions',
-                  style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.danger)),
+              Text(
+                'Misconceptions',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.danger,
+                ),
+              ),
               for (var i = 0; i < question.misconceptions.length; i++)
                 Padding(
                   padding: const EdgeInsets.only(left: 8, top: 2),

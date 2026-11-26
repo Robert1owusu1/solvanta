@@ -19,9 +19,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"solvanta/backend/internal/ai"
 	"solvanta/backend/internal/domain"
 	"solvanta/backend/internal/email"
 	"solvanta/backend/internal/metrics"
+	"solvanta/backend/internal/objects"
 	"solvanta/backend/internal/ocr"
 	"solvanta/backend/internal/payments"
 	"solvanta/backend/internal/push"
@@ -59,6 +61,15 @@ type Server struct {
 	// once at startup from the environment: absent credentials are the normal
 	// state today and must leave the server answering, not failing to boot.
 	ocrs *ocr.Router
+
+	// ai evaluates an answer against a marking scheme (Gemini first). It is
+	// built from the environment once; without a key it reports not-ready and
+	// AI marking is refused while the deterministic draft remains available.
+	ai *ai.Engine
+
+	// objects stores scan/page images outside the relational tables when a
+	// directory is configured.
+	objects objects.Store
 
 	// platform holds the platform-wide billing data (mode switch, plans,
 	// subscriptions, usage) that lives in `public`, shared by every tenant.
@@ -120,6 +131,14 @@ func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
 	if payer == nil {
 		payer = payments.NewMock()
 	}
+	aiEngine := cfg.AI
+	if aiEngine == nil {
+		aiEngine = ai.FromEnv()
+	}
+	objStore := cfg.Objects
+	if objStore == nil {
+		objStore = objects.NewMemory()
+	}
 	srv := &Server{
 		tenants:  t,
 		sms:      sender,
@@ -129,6 +148,8 @@ func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
 		cfg:      cfg,
 		secret:   []byte(cfg.Secret),
 		ocrs:     ocr.NewRouter(ocr.FromEnv()),
+		ai:       aiEngine,
+		objects:  objStore,
 		platform: platform,
 		payments: payer,
 		metrics:  metrics.New(),
@@ -137,6 +158,19 @@ func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
 	if !cfg.SMSInline {
 		srv.smsJobs = make(chan smsJob, 1000)
 		go srv.smsWorker()
+	}
+	if aiEngine.Ready() && !cfg.AIInline {
+		workers := cfg.AIWorkers
+		if workers <= 0 {
+			workers = 2
+		}
+		for i := 0; i < workers; i++ {
+			go srv.aiWorker()
+		}
+		// A paper left processing by a previous process is safe to resume:
+		// the provider call is not transactional, but the draft is still a
+		// proposal and the teacher has not approved anything.
+		srv.recoverAllAIJobs()
 	}
 	return srv, nil
 }
@@ -155,6 +189,17 @@ func (s *Server) SMSStatus() string {
 
 func (s *Server) OCRStatus() string {
 	return s.ocrs.Status()
+}
+
+// AIStatus is the startup summary of the AI evaluation provider. It never
+// prints the API key.
+func (s *Server) AIStatus() string {
+	if s.ai == nil || !s.ai.Ready() {
+		return "AI marking: not configured — set GEMINI_API_KEY to enable provider-backed evaluation"
+	}
+	st := s.ai.Status()
+	return "AI marking: " + st.Provider + " — economy " + st.EconomyModel +
+		", complex " + st.ComplexModel + ", routing " + st.RoutingMode
 }
 
 // sign issues a full session token for a user for the given ttl.
@@ -941,6 +986,14 @@ func (s *Server) Router() *gin.Engine {
 		assessments.POST("/bulk-create-with-marks", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.requireManualScoresAllowed(), s.bulkCreateAssessmentsWithMarks)
 		assessments.PUT("/:id", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.updateAssessment)
 		assessments.GET("/:id", s.assessmentDetail)
+		// Student-by-student marking: roster status, progress and the
+		// whole-paper processing action.
+		assessments.GET("/:id/marking-workspace", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.markingWorkspace)
+		assessments.POST("/:id/students/:studentId/process", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
+			s.requirePlanFeature(domain.FeatMarkingAI), s.requireAIMarkingAllowed(), s.processStudentPaper)
+		// Printable paper and personalized answer sheet.
+		assessments.GET("/:id/paper.pdf", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.assessmentPaperPDF)
+		assessments.GET("/:id/students/:studentId/answer-sheet.pdf", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.studentAnswerSheetPDF)
 		// Mint a signed, expiring read-only preview link for a draft paper.
 		assessments.POST("/:id/draft-link", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createDraftPreviewLink)
 		assessments.POST("/:id/blueprint", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.blueprintGenerate)
@@ -990,7 +1043,15 @@ func (s *Server) Router() *gin.Engine {
 		drafts.GET("", s.listMarkingDrafts)
 		drafts.GET("/:id", s.getMarkingDraft)
 		drafts.POST("/:id/finalize", s.requirePlanFeature(domain.FeatMarkingAI), s.finalizeMarkingDraft)
+		drafts.POST("/:id/reopen", s.requirePlanFeature(domain.FeatMarkingAI), s.reopenMarkingDraft)
 	}
+
+	// AI provider status and spend. Status is safe for teachers (the UI uses
+	// it to offer AI drafting); spend is for school leaders.
+	api.GET("/ai/status", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin,
+		domain.RoleHeadteacher, domain.RoleTeacher), s.aiStatus)
+	api.GET("/ai/usage", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin,
+		domain.RoleHeadteacher), s.aiUsage)
 
 	api.GET("/submissions", s.schoolScope(), s.listSubmissions)
 
@@ -1033,6 +1094,8 @@ func (s *Server) Router() *gin.Engine {
 	{
 		classAnalysis.GET("/overview", s.classAnalysisOverview)
 		classAnalysis.GET("/assessment-statistics", s.classAssessmentStatistics)
+		classAnalysis.GET("/subjects", s.classSubjectPerformance)
+		classAnalysis.GET("/assessment-types", s.classAssessmentTypes)
 		classAnalysis.GET("/attendance-breakdown", s.classAttendanceBreakdown)
 		classAnalysis.GET("/attendance-trends", s.classAttendanceTrends)
 		classAnalysis.GET("/performance-trends", s.classPerformanceTrends)
@@ -1395,6 +1458,7 @@ func (s *Server) Router() *gin.Engine {
 	reportCards := api.Group("/report-cards", s.schoolScope())
 	{
 		reportCards.GET("", requireRole(reportReaders...), s.listPublishedReportCards)
+		reportCards.GET("/stale", requireRole(reportManagers...), s.staleReportCards)
 		reportCards.POST("/publish", requireRole(reportManagers...), s.publishReportCard)
 		reportCards.POST("/batch-pdf", requireRole(reportManagers...), s.batchReportCardPDF)
 		reportCards.GET("/preview/pdf", requireRole(reportReaders...), s.previewReportCardPDF)

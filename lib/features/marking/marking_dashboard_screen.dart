@@ -8,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/ui/ui_kit.dart';
 import '../assessment/assessment_repository.dart';
 import '../students/students_repository.dart';
+import 'ai_marking_screen.dart';
 import 'draft_review_screen.dart';
 import 'marking_screen.dart';
 
@@ -46,7 +47,14 @@ class _MarkingDashboardScreenState extends State<MarkingDashboardScreen> {
         title: 'Marking Dashboard',
         actions: [
           IconButton(
-            icon: const Icon(Icons.fact_check_outlined),
+            icon: const Icon(Icons.auto_awesome_outlined, color: Colors.white),
+            tooltip: 'AI marking',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const AiMarkingScreen()),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.fact_check_outlined, color: Colors.white),
             tooltip: 'AI Marking Review',
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const DraftReviewQueueScreen()),

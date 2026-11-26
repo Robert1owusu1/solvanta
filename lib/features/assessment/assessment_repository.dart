@@ -1,4 +1,9 @@
+import 'dart:typed_data';
+
+import '../../core/api/api_client.dart';
 import '../../core/models/assessment.dart';
+import '../../core/models/marking_draft.dart';
+import '../../core/models/marking_workspace.dart';
 import '../../core/models/question.dart';
 import '../../core/models/submission.dart';
 import '../../core/storage/local_store.dart';
@@ -35,12 +40,46 @@ class AssessmentRepository {
 
   Future<void> deleteBankQuestion(String id) async {
     final all = await _store.loadQuestionBank();
-    await _store.saveQuestionBank(
-        all.where((q) => q.id != id).toList());
+    await _store.saveQuestionBank(all.where((q) => q.id != id).toList());
     await ServerSync.instance.send('DELETE', '/api/questions/$id');
   }
 
   Future<List<Assessment>> assessments() => _store.loadAssessments();
+
+  /// Roster, scan/draft/result status and progress for one assessment. Online:
+  /// the server computes it from the same records the teacher sees.
+  Future<MarkingWorkspace> markingWorkspace(String assessmentId) async {
+    final res = await ApiClient().get(
+      '/api/assessments/$assessmentId/marking-workspace',
+    );
+    return MarkingWorkspace.fromJson(res as Map<String, dynamic>);
+  }
+
+  /// Reads every captured page for one student and creates a whole-paper
+  /// draft. The server uses AI when configured, else the matching engine.
+  Future<MarkingDraft> processStudentPaper({
+    required String assessmentId,
+    required String studentId,
+  }) async {
+    final res = await ApiClient().request(
+      'POST',
+      '/api/assessments/$assessmentId/students/$studentId/process',
+      offlineQueue: false,
+    );
+    return MarkingDraft.fromJson(res as Map<String, dynamic>);
+  }
+
+  /// The printable examination paper (no answer key) as PDF bytes.
+  Future<Uint8List> paperPdf(String assessmentId) =>
+      ApiClient().getBytes('/api/assessments/$assessmentId/paper.pdf');
+
+  /// The personalized answer sheet with the unique submission barcode.
+  Future<Uint8List> answerSheetPdf({
+    required String assessmentId,
+    required String studentId,
+  }) => ApiClient().getBytes(
+    '/api/assessments/$assessmentId/students/$studentId/answer-sheet.pdf',
+  );
 
   Future<Assessment?> assessmentById(String id) async {
     for (final a in await _store.loadAssessments()) {
@@ -71,11 +110,12 @@ class AssessmentRepository {
     );
   }
 
-  Future<List<AssessmentSubmission>> submissions() =>
-      _store.loadSubmissions();
+  Future<List<AssessmentSubmission>> submissions() => _store.loadSubmissions();
 
   Future<AssessmentSubmission?> submissionFor(
-      String assessmentId, String studentId) async {
+    String assessmentId,
+    String studentId,
+  ) async {
     final subs = await _store.loadSubmissions();
     for (final s in subs) {
       if (s.assessmentId == assessmentId && s.studentId == studentId) {
@@ -92,8 +132,7 @@ class AssessmentRepository {
     required Map<String, double> teacherMarks,
   }) async {
     final subs = await _store.loadSubmissions();
-    final earned = computeEarned(
-        assessment.questions, answers, teacherMarks);
+    final earned = computeEarned(assessment.questions, answers, teacherMarks);
     final date = _today();
     final sub = AssessmentSubmission(
       id: 'SUB-${DateTime.now().millisecondsSinceEpoch}',
@@ -105,8 +144,9 @@ class AssessmentRepository {
       teacherMarks: teacherMarks,
       earned: earned,
     );
-    subs.removeWhere((s) =>
-        s.assessmentId == assessment.id && s.studentId == studentId);
+    subs.removeWhere(
+      (s) => s.assessmentId == assessment.id && s.studentId == studentId,
+    );
     await _store.saveSubmissions([...subs, sub]);
 
     // The API auto-marks the answers, then takes the teacher's marks as
@@ -144,8 +184,9 @@ class AssessmentRepository {
     bool override = false,
   }) async {
     final subs = await _store.loadSubmissions();
-    final existing = subs.where((s) =>
-        s.assessmentId == assessment.id && s.studentId == studentId);
+    final existing = subs.where(
+      (s) => s.assessmentId == assessment.id && s.studentId == studentId,
+    );
     final id = existing.isNotEmpty
         ? existing.first.id
         : 'SUB-${DateTime.now().millisecondsSinceEpoch}';
@@ -165,8 +206,9 @@ class AssessmentRepository {
       remark: remark,
       absent: absent,
     );
-    subs.removeWhere((s) =>
-        s.assessmentId == assessment.id && s.studentId == studentId);
+    subs.removeWhere(
+      (s) => s.assessmentId == assessment.id && s.studentId == studentId,
+    );
     await _store.saveSubmissions([...subs, sub]);
 
     await ServerSync.instance.send(
@@ -195,27 +237,31 @@ class AssessmentRepository {
       final absent = (row['absent'] ?? false) as bool;
       final score = (row['score'] as num?)?.toDouble();
       final remark = (row['remark'] ?? '') as String;
-      final existing = subs.where((s) =>
-          s.assessmentId == assessment.id && s.studentId == studentId);
+      final existing = subs.where(
+        (s) => s.assessmentId == assessment.id && s.studentId == studentId,
+      );
       final id = existing.isNotEmpty
           ? existing.first.id
           : 'SUB-${DateTime.now().microsecondsSinceEpoch}-$studentId';
       subs
-        ..removeWhere((s) =>
-            s.assessmentId == assessment.id && s.studentId == studentId)
-        ..add(AssessmentSubmission(
-          id: id,
-          assessmentId: assessment.id,
-          studentId: studentId,
-          classId: assessment.classId,
-          date: _today(),
-          answers: const {},
-          teacherMarks: const {},
-          earned: absent ? 0 : (score ?? 0),
-          source: SubmissionSource.manual,
-          remark: remark,
-          absent: absent,
-        ));
+        ..removeWhere(
+          (s) => s.assessmentId == assessment.id && s.studentId == studentId,
+        )
+        ..add(
+          AssessmentSubmission(
+            id: id,
+            assessmentId: assessment.id,
+            studentId: studentId,
+            classId: assessment.classId,
+            date: _today(),
+            answers: const {},
+            teacherMarks: const {},
+            earned: absent ? 0 : (score ?? 0),
+            source: SubmissionSource.manual,
+            remark: remark,
+            absent: absent,
+          ),
+        );
     }
     await _store.saveSubmissions(subs);
 
@@ -227,11 +273,10 @@ class AssessmentRepository {
   }
 
   Future<List<({Assessment assessment, AssessmentSubmission? submission})>>
-      resultsForStudent(String studentId) async {
+  resultsForStudent(String studentId) async {
     final assessments = await _store.loadAssessments();
     final subs = await _store.loadSubmissions();
-    final out =
-        <({Assessment assessment, AssessmentSubmission? submission})>[];
+    final out = <({Assessment assessment, AssessmentSubmission? submission})>[];
     for (final a in assessments) {
       AssessmentSubmission? match;
       for (final s in subs) {
@@ -251,9 +296,13 @@ class AssessmentRepository {
     String? subjectId,
     int count = 5,
   }) {
-    var pool = from.where((q) =>
-        (subjectId == null || q.subjectId == subjectId) &&
-        (topic == null || q.topic == topic)).toList();
+    var pool = from
+        .where(
+          (q) =>
+              (subjectId == null || q.subjectId == subjectId) &&
+              (topic == null || q.topic == topic),
+        )
+        .toList();
     if (pool.isEmpty) {
       pool = from
           .where((q) => subjectId == null || q.subjectId == subjectId)

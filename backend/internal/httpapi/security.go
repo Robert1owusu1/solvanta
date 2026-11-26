@@ -11,7 +11,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
+	"solvanta/backend/internal/ai"
 	"solvanta/backend/internal/email"
+	"solvanta/backend/internal/objects"
 	"solvanta/backend/internal/payments"
 	"solvanta/backend/internal/push"
 	sec "solvanta/backend/internal/security"
@@ -66,6 +68,19 @@ type Config struct {
 	Platform store.Platform
 	// Payments collects paid plan upgrades; nil uses the deterministic mock.
 	Payments payments.Provider
+	// AI is the answer-evaluation engine. nil builds one from the environment
+	// (GEMINI_API_KEY etc.); tests inject a fake provider here.
+	AI *ai.Engine
+	// AIInline runs an AI evaluation inside the request instead of in the
+	// background worker. For tests and single-user development only.
+	AIInline bool
+	// AIWorkers is the number of background AI evaluation workers. Zero uses
+	// two when a provider is configured.
+	AIWorkers int
+	// Objects stores examination images. nil uses an in-memory store for
+	// tests/development; main passes the filesystem or database adapter from
+	// OBJECT_STORE_DIR.
+	Objects objects.Store
 }
 
 // sharedPasswordHashes precomputes bcrypt hashes once per process so repeated

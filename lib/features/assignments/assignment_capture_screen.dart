@@ -51,8 +51,9 @@ class _AssignmentStudentPickerScreenState
   }
 
   Future<void> _load() async {
-    final students =
-        await StudentsRepository().byClass(widget.assignment.classId);
+    final students = await StudentsRepository().byClass(
+      widget.assignment.classId,
+    );
     if (!mounted) return;
     setState(() {
       _all = students;
@@ -68,21 +69,21 @@ class _AssignmentStudentPickerScreenState
       _filtered = needle.isEmpty
           ? _all
           : _all
-              .where((s) =>
-                  s.id.toLowerCase().contains(needle) ||
-                  s.admissionNo.toLowerCase().contains(needle) ||
-                  s.fullName.toLowerCase().contains(needle))
-              .toList();
+                .where(
+                  (s) =>
+                      s.id.toLowerCase().contains(needle) ||
+                      s.admissionNo.toLowerCase().contains(needle) ||
+                      s.fullName.toLowerCase().contains(needle),
+                )
+                .toList();
     });
   }
 
   Future<void> _open(Student s) async {
     final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => AssignmentCaptureScreen(
-          assignment: widget.assignment,
-          student: s,
-        ),
+        builder: (_) =>
+            AssignmentCaptureScreen(assignment: widget.assignment, student: s),
       ),
     );
     if (changed == true && mounted) Navigator.of(context).pop(true);
@@ -107,7 +108,8 @@ class _AssignmentStudentPickerScreenState
                       prefixIcon: const Icon(Icons.person_search_outlined),
                       // Made explicit that typing is the intended route, so
                       // nobody reads a missing camera as a dead end.
-                      helperText: 'No camera? Type the admission number instead.',
+                      helperText:
+                          'No camera? Type the admission number instead.',
                       border: const OutlineInputBorder(),
                     ),
                   ),
@@ -131,20 +133,29 @@ class _AssignmentStudentPickerScreenState
                         final s = _filtered[i];
                         return Card(
                           margin: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 4),
+                            horizontal: 16,
+                            vertical: 4,
+                          ),
                           child: ListTile(
                             leading: CircleAvatar(
-                              backgroundColor:
-                                  AppTheme.brand.withValues(alpha: .12),
-                              child: Text(s.initials,
-                                  style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.brand,
-                                      fontSize: 12)),
+                              backgroundColor: AppTheme.brand.withValues(
+                                alpha: .12,
+                              ),
+                              child: Text(
+                                s.initials,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.brand,
+                                  fontSize: 12,
+                                ),
+                              ),
                             ),
-                            title: Text(s.fullName,
-                                style:
-                                    const TextStyle(fontWeight: FontWeight.w600)),
+                            title: Text(
+                              s.fullName,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                             subtitle: Text(s.admissionNo),
                             trailing: const Icon(Icons.chevron_right),
                             onTap: () => _open(s),
@@ -176,7 +187,8 @@ class AssignmentCaptureScreen extends StatefulWidget {
   final Student student;
 
   @override
-  State<AssignmentCaptureScreen> createState() => _AssignmentCaptureScreenState();
+  State<AssignmentCaptureScreen> createState() =>
+      _AssignmentCaptureScreenState();
 }
 
 /// One page held in memory before the submission is written.
@@ -184,11 +196,13 @@ class _HeldPage {
   _HeldPage({
     required this.id,
     required this.bytes,
+    required this.originalBytes,
     required this.warnings,
   });
 
   final String id;
   final Uint8List bytes;
+  final Uint8List originalBytes;
   final List<String> warnings;
 }
 
@@ -222,7 +236,10 @@ class _AssignmentCaptureScreenState extends State<AssignmentCaptureScreen> {
   /// photographing a booklet across two sittings still produces one record
   /// rather than two that a marker has to reconcile.
   Future<void> _resume() async {
-    final existing = await _repo.openFor(widget.assignment.id, widget.student.id);
+    final existing = await _repo.openFor(
+      widget.assignment.id,
+      widget.student.id,
+    );
     final user = await AuthRepository().currentUser();
     if (!mounted) return;
     setState(() {
@@ -268,17 +285,23 @@ class _AssignmentCaptureScreenState extends State<AssignmentCaptureScreen> {
       setState(() => _working = false);
       if (result == null) return;
       setState(() {
-        _pages.add(_HeldPage(
-          id: 'APAGE-${DateTime.now().millisecondsSinceEpoch}',
-          bytes: result.bytes,
-          warnings: result.warnings,
-        ));
+        _pages.add(
+          _HeldPage(
+            id: 'APAGE-${DateTime.now().millisecondsSinceEpoch}',
+            bytes: result.bytes,
+            originalBytes: result.original,
+            warnings: result.warnings,
+          ),
+        );
       });
     } catch (_) {
       if (!mounted) return;
       setState(() => _working = false);
-      svSnack(context, 'Could not load that photo. Please try again.',
-          error: true);
+      svSnack(
+        context,
+        'Could not load that photo. Please try again.',
+        error: true,
+      );
     }
   }
 
@@ -289,8 +312,11 @@ class _AssignmentCaptureScreenState extends State<AssignmentCaptureScreen> {
   /// Writes ONE submission carrying every page, plus any manual notes.
   Future<void> _submit() async {
     if (_pages.isEmpty && _notes.text.trim().isEmpty) {
-      svSnack(context, 'Add at least one page, or type the answers instead.',
-          error: true);
+      svSnack(
+        context,
+        'Add at least one page, or type the answers instead.',
+        error: true,
+      );
       return;
     }
     setState(() => _saving = true);
@@ -311,14 +337,13 @@ class _AssignmentCaptureScreenState extends State<AssignmentCaptureScreen> {
             imagePath: '',
             capturedAt: _now(),
             qualityWarnings: _pages[i].warnings,
-          )
+          ),
       ],
       manualNotes: _notes.text.trim(),
       // A page that needed an override, or notes typed instead of a photo, is
       // exactly the case a second pair of eyes should catch — so it is flagged
       // rather than passed off as a clean capture.
-      status: _pages.any((p) => p.warnings.isNotEmpty) ||
-              _pages.isEmpty
+      status: _pages.any((p) => p.warnings.isNotEmpty) || _pages.isEmpty
           ? AssignmentSubmissionStatus.needsReview
           : AssignmentSubmissionStatus.queued,
     );
@@ -326,15 +351,17 @@ class _AssignmentCaptureScreenState extends State<AssignmentCaptureScreen> {
     try {
       await _repo.save(
         submission,
-        images: {
-          for (final p in _pages) p.id: p.bytes,
-        },
+        images: {for (final p in _pages) p.id: p.bytes},
+        originals: {for (final p in _pages) p.id: p.originalBytes},
       );
     } catch (_) {
       if (!mounted) return;
       setState(() => _saving = false);
-      svSnack(context, 'Could not save the submission. Please try again.',
-          error: true);
+      svSnack(
+        context,
+        'Could not save the submission. Please try again.',
+        error: true,
+      );
       return;
     }
 
@@ -366,7 +393,9 @@ class _AssignmentCaptureScreenState extends State<AssignmentCaptureScreen> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           child: FilledButton.icon(
             onPressed: _saving ? null : _submit,
-            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
             icon: _saving
                 ? const SizedBox(
                     width: 18,
@@ -374,11 +403,13 @@ class _AssignmentCaptureScreenState extends State<AssignmentCaptureScreen> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.upload),
-            label: Text(_saving
-                ? 'Saving…'
-                : _pages.isEmpty
-                    ? 'Submit typed answers'
-                    : 'Submit ${_pages.length} page${_pages.length == 1 ? '' : 's'}'),
+            label: Text(
+              _saving
+                  ? 'Saving…'
+                  : _pages.isEmpty
+                  ? 'Submit typed answers'
+                  : 'Submit ${_pages.length} page${_pages.length == 1 ? '' : 's'}',
+            ),
           ),
         ),
       ),
@@ -393,9 +424,10 @@ class _AssignmentCaptureScreenState extends State<AssignmentCaptureScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(widget.assignment.title,
-                style:
-                    const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+            Text(
+              widget.assignment.title,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+            ),
             const SizedBox(height: 4),
             Text(
               'Photograph every page of the work. They are kept together as '
@@ -419,9 +451,13 @@ class _AssignmentCaptureScreenState extends State<AssignmentCaptureScreen> {
               children: [
                 const Icon(Icons.collections_outlined, size: 20),
                 const SizedBox(width: 8),
-                Text('Pages (${_pages.length})',
-                    style: const TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.w700)),
+                Text(
+                  'Pages (${_pages.length})',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ],
             ),
             if (_pages.isEmpty)
@@ -438,7 +474,9 @@ class _AssignmentCaptureScreenState extends State<AssignmentCaptureScreen> {
               children: [
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: _working ? null : () => _addPage(ImageSource.camera),
+                    onPressed: _working
+                        ? null
+                        : () => _addPage(ImageSource.camera),
                     icon: const Icon(Icons.photo_camera),
                     label: const Text('Add page'),
                   ),
@@ -446,8 +484,9 @@ class _AssignmentCaptureScreenState extends State<AssignmentCaptureScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed:
-                        _working ? null : () => _addPage(ImageSource.gallery),
+                    onPressed: _working
+                        ? null
+                        : () => _addPage(ImageSource.gallery),
                     icon: const Icon(Icons.photo_library_outlined),
                     label: const Text('From gallery'),
                   ),
@@ -486,16 +525,24 @@ class _AssignmentCaptureScreenState extends State<AssignmentCaptureScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Page ${index + 1}',
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
+                Text(
+                  'Page ${index + 1}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
                 if (page.warnings.isEmpty)
-                  Text('Ready to submit',
-                      style: TextStyle(fontSize: 11.5, color: AppColors.muted))
+                  Text(
+                    'Ready to submit',
+                    style: TextStyle(fontSize: 11.5, color: AppColors.muted),
+                  )
                 else
                   for (final w in page.warnings)
-                    Text('Reshoot advised: $w',
-                        style: TextStyle(
-                            fontSize: 11.5, color: AppColors.warning)),
+                    Text(
+                      'Reshoot advised: $w',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.warning,
+                      ),
+                    ),
               ],
             ),
           ),
@@ -520,9 +567,10 @@ class _AssignmentCaptureScreenState extends State<AssignmentCaptureScreen> {
               children: [
                 const Icon(Icons.edit_note_outlined, size: 20),
                 const SizedBox(width: 8),
-                const Text('No camera? Type the answers',
-                    style:
-                        TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                const Text(
+                  'No camera? Type the answers',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                ),
               ],
             ),
             const SizedBox(height: 6),

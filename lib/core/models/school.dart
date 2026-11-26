@@ -26,6 +26,19 @@ enum SchoolKind {
       .firstWhere((k) => k.name == key, orElse: () => SchoolKind.school);
 }
 
+/// When families see approved marks. Mirrors Go's ResultRelease.
+enum ResultRelease {
+  immediate('Immediately after marking'),
+  published('Only when a report card is published');
+
+  const ResultRelease(this.label);
+
+  final String label;
+
+  static ResultRelease fromKey(String? key) => ResultRelease.values
+      .firstWhere((r) => r.name == key, orElse: () => ResultRelease.immediate);
+}
+
 class School {
   final String id;
   final String name;
@@ -35,6 +48,7 @@ class School {
   final String email;
   final String region;
   final MarkingMode markingMode;
+  final ResultRelease resultRelease;
   final SchoolKind kind;
   final String ownerUserId;
   final String dataProtectionAcceptedAt;
@@ -49,6 +63,7 @@ class School {
     this.email = '',
     this.region = '',
     this.markingMode = MarkingMode.both,
+    this.resultRelease = ResultRelease.immediate,
     this.kind = SchoolKind.school,
     this.ownerUserId = '',
     this.dataProtectionAcceptedAt = '',
@@ -68,6 +83,7 @@ class School {
         email: (json['email'] ?? '') as String,
         region: (json['region'] ?? '') as String,
         markingMode: MarkingMode.fromKey(json['markingMode'] as String?),
+        resultRelease: ResultRelease.fromKey(json['resultRelease'] as String?),
         kind: SchoolKind.fromKey(json['kind'] as String?),
         ownerUserId: (json['ownerUserId'] ?? '') as String,
         dataProtectionAcceptedAt:
@@ -84,7 +100,11 @@ class School {
         'email': email,
         'region': region,
         // Mirrors the Go `omitempty`: only sent when not the default.
-        if (markingMode != MarkingMode.both) 'markingMode': markingMode.name,
+        // Always send the two mutable policy fields: omitting a default would
+        // make the server preserve the previous value (e.g. switching back
+        // from AI-only to both, or from published to immediate).
+        'markingMode': markingMode.name,
+        'resultRelease': resultRelease.name,
         if (kind != SchoolKind.school) 'kind': kind.name,
         if (ownerUserId.isNotEmpty) 'ownerUserId': ownerUserId,
         if (dataProtectionAcceptedAt.isNotEmpty)
@@ -100,6 +120,7 @@ class School {
     String? email,
     String? region,
     MarkingMode? markingMode,
+    ResultRelease? resultRelease,
     SchoolKind? kind,
     String? ownerUserId,
     String? dataProtectionAcceptedAt,
@@ -114,6 +135,7 @@ class School {
         email: email ?? this.email,
         region: region ?? this.region,
         markingMode: markingMode ?? this.markingMode,
+        resultRelease: resultRelease ?? this.resultRelease,
         kind: kind ?? this.kind,
         ownerUserId: ownerUserId ?? this.ownerUserId,
         dataProtectionAcceptedAt:

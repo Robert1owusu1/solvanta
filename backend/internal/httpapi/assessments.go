@@ -455,10 +455,18 @@ func (s *Server) markVerdicts(c *gin.Context) {
 		pct = 100 * sub.Earned / tm
 	}
 	if st.ParentUserID != "" {
-		s.notify(c, st.ParentUserID, domain.NotifMarking, a.Title+" marked",
-			st.FullName()+" scored "+formatMarks(sub.Earned)+"/"+formatMarks(a.EffectiveTotal())+" ("+marking.GradeLetter(pct)+").",
-			st.ID)
+		body := ""
+		if s.db(c).School().ParentsWaitForPublication() {
+			body = "Marks for " + st.FullName() + " have been recorded. They will appear after the school releases the report card."
+		} else {
+			scheme := gradingSchemeFor(s.db(c), st.ID, a.ClassID,
+				termForDate(s.db(c), s.db(c).School().ID, a.Date))
+			body = st.FullName() + " scored " + formatMarks(sub.Earned) + "/" + formatMarks(a.EffectiveTotal()) +
+				" (" + scheme.BandFor(pct).Grade + ")."
+		}
+		s.notify(c, st.ParentUserID, domain.NotifMarking, a.Title+" marked", body, st.ID)
 	}
+	s.notifyReportCardStale(c, st, termForDate(s.db(c), st.SchoolID, a.Date), currentUser(c).ID)
 	s.audit(c, "marking.verdicts", sub.ID, "Marked "+a.Title+" for "+st.FullName(), "")
 	sendJSON(c, sub)
 }
@@ -481,6 +489,8 @@ func (s *Server) assessmentResults(c *gin.Context) {
 		Remark  string         `json:"remark,omitempty"`
 	}
 	total := a.EffectiveTotal()
+	term := termForDate(s.db(c), s.db(c).School().ID, a.Date)
+	scheme := gradingSchemeFor(s.db(c), "", a.ClassID, term)
 	var rows []row
 	dist := map[string]int{}
 	// Absent pupils still appear in the roster, but they are not graded and are
@@ -501,7 +511,7 @@ func (s *Server) assessmentResults(c *gin.Context) {
 		if total > 0 {
 			pct = 100 * sub.Earned / total
 		}
-		g := marking.GradeLetter(pct)
+		g := scheme.BandFor(pct).Grade
 		dist[g]++
 		avgSum += pct
 		graded++
@@ -639,9 +649,16 @@ func (s *Server) notifyAssessmentComplete(c *gin.Context, a domain.Assessment, s
 		pct = 100 * sub.Earned / tm
 	}
 	if st.ParentUserID != "" {
-		s.notify(c, st.ParentUserID, domain.NotifAssessment, a.Title+" — result available",
-			st.FullName()+" scored "+formatMarks(sub.Earned)+"/"+formatMarks(a.EffectiveTotal())+" ("+marking.GradeLetter(pct)+").",
-			st.ID)
+		body := ""
+		if s.db(c).School().ParentsWaitForPublication() {
+			body = "Marks for " + st.FullName() + " have been recorded. They will appear after the school releases the report card."
+		} else {
+			scheme := gradingSchemeFor(s.db(c), st.ID, a.ClassID,
+				termForDate(s.db(c), s.db(c).School().ID, a.Date))
+			body = st.FullName() + " scored " + formatMarks(sub.Earned) + "/" + formatMarks(a.EffectiveTotal()) +
+				" (" + scheme.BandFor(pct).Grade + ")."
+		}
+		s.notify(c, st.ParentUserID, domain.NotifAssessment, a.Title+" — result available", body, st.ID)
 	}
 }
 

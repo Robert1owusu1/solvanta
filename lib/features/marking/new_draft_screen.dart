@@ -35,11 +35,13 @@ class NewDraftScreen extends StatefulWidget {
 }
 
 class _NewDraftScreenState extends State<NewDraftScreen> {
-  late Future<(List<_Target>, List<Student>, List<OcrJob>)> _data;
+  late Future<(List<_Target>, List<Student>, List<OcrJob>, Map<String, dynamic>)>
+      _data;
   _Target? _target;
   MarkingScheme? _full; // the chosen scheme with its questions
   Student? _student;
   bool _typed = false;
+  bool _useAI = false;
   final Set<String> _readings = {};
   final Map<int, TextEditingController> _typedAnswers = {};
   bool _working = false;
@@ -59,7 +61,8 @@ class _NewDraftScreenState extends State<NewDraftScreen> {
     super.dispose();
   }
 
-  Future<(List<_Target>, List<Student>, List<OcrJob>)> _load() async {
+  Future<(List<_Target>, List<Student>, List<OcrJob>, Map<String, dynamic>)>
+      _load() async {
     final raw = await ApiClient().get('/api/marking-schemes');
     final schemes = (raw as List)
         .map((e) => MarkingScheme.fromJson(e as Map<String, dynamic>))
@@ -85,7 +88,8 @@ class _NewDraftScreenState extends State<NewDraftScreen> {
     targets.sort((a, b) => a.title.compareTo(b.title));
     final students = await StudentsRepository().all();
     final confirmed = (await OcrRepository().all()).where((j) => j.isConfirmed).toList();
-    return (targets, students, confirmed);
+    final ai = await MarkingDraftsRepository().aiStatus();
+    return (targets, students, confirmed, ai);
   }
 
   Future<void> _pickTarget(_Target? t) async {
@@ -142,6 +146,7 @@ class _NewDraftScreenState extends State<NewDraftScreen> {
                   if (e.value.text.trim().isNotEmpty) {'questionNumber': e.key, 'text': e.value.text.trim()},
               ]
             : const [],
+        useAi: _useAI,
       );
       final waiting = (await repo.pending()).where((r) => r.id == req.id).firstOrNull;
       if (waiting != null) {
@@ -151,11 +156,10 @@ class _NewDraftScreenState extends State<NewDraftScreen> {
         if (waiting.failed) await repo.dismiss(waiting.id);
         return;
       }
-      // Answered: open the new draft for review.
-      final queue = await repo.reviewQueue();
-      final draft = queue
-          .where((d) => d.studentId == student.id && d.schemeId == t.scheme.id)
-          .lastOrNull;
+      // Answered: open the new draft for review. The latest local draft
+      // includes one that is still processing, so the review screen can show
+      // the AI evaluation progress rather than making the teacher search for it.
+      final draft = await repo.latestFor(studentId: student.id, schemeId: t.scheme.id);
       if (!mounted) return;
       if (draft == null) {
         setState(() => _message = 'Drafted. Open AI Marking Review to see it.');
@@ -195,7 +199,9 @@ class _NewDraftScreenState extends State<NewDraftScreen> {
               onRetry: () => setState(() { _data = _load(); }),
             );
           }
-          final (targets, students, readings) = snap.data!;
+          final (targets, students, readings, ai) = snap.data!;
+          final aiReady = ai['ready'] == true;
+          final aiMessage = (ai['unavailableMessage'] ?? '') as String;
           if (targets.isEmpty) {
             return const SvEmptyState(
               icon: Icons.rule,
@@ -246,6 +252,27 @@ class _NewDraftScreenState extends State<NewDraftScreen> {
               ),
               const SizedBox(height: 12),
               if (!_typed) ..._readingChoices(readings) else ..._typedFields(),
+              const SizedBox(height: 8),
+              Card(
+                margin: EdgeInsets.zero,
+                child: SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                  value: _useAI && aiReady,
+                  onChanged: aiReady && !_working
+                      ? (v) => setState(() => _useAI = v)
+                      : null,
+                  title: const Text('Use AI evaluation'),
+                  subtitle: Text(
+                    aiReady
+                        ? 'The configured Gemini models read the answers against the scheme. Every mark still needs your review and final approval.'
+                        : (aiMessage.isEmpty
+                            ? 'AI marking is not configured on this server. The matching engine will be used.'
+                            : aiMessage),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  secondary: const Icon(Icons.auto_awesome),
+                ),
+              ),
               const SizedBox(height: 16),
               if (_message.isNotEmpty)
                 Padding(
@@ -255,11 +282,15 @@ class _NewDraftScreenState extends State<NewDraftScreen> {
               FilledButton.icon(
                 onPressed: _ready && !_working ? _submit : null,
                 icon: const Icon(Icons.auto_fix_high),
-                label: Text(_working ? 'Drafting…' : 'Draft marks'),
+                label: Text(_working
+                    ? (_useAI ? 'Evaluating…' : 'Drafting…')
+                    : (_useAI ? 'Evaluate with AI' : 'Draft marks')),
               ),
               const SizedBox(height: 8),
               Text(
-                'A draft is a proposal. You review every mark and finalize it yourself; nothing is recorded before then.',
+                _useAI
+                    ? 'AI proposes marks against the scheme. You review every question, correct anything and finalize the paper yourself.'
+                    : 'A draft is a proposal. You review every mark and finalize it yourself; nothing is recorded before then.',
                 style: TextStyle(fontSize: 12, color: AppColors.muted),
               ),
             ],

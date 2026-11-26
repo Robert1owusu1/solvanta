@@ -14,10 +14,10 @@ import 'assessment_builder_screen.dart';
 import 'assessment_permissions.dart';
 import 'assessment_repository.dart';
 import 'bulk_assessments_repository.dart';
-import 'capture_screen.dart';
 import 'draft_preview_screen.dart';
 import 'manual_scores/score_entry_screen.dart';
 import 'marking_scheme_editor_screen.dart';
+import 'marking_workspace_screen.dart';
 import 'score_sheet/score_sheet_screen.dart';
 
 /// Opens the right screen for an assessment: score-only papers go straight to
@@ -28,7 +28,7 @@ void _openAssessment(BuildContext context, Assessment a) {
     MaterialPageRoute(
       builder: (_) => a.isScoreOnly
           ? ScoreEntryScreen(assessment: a)
-          : CaptureScreen(assessment: a),
+          : AssessmentMarkingWorkspaceScreen(assessment: a),
     ),
   );
 }

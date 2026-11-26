@@ -71,6 +71,16 @@ const (
 	MarkingModeBoth   = "both"
 )
 
+// ResultRelease controls when families see approved marks.
+const (
+	// ResultReleaseImmediate is the historical behaviour: a parent sees a
+	// result as soon as the teacher finalizes it.
+	ResultReleaseImmediate = "immediate"
+	// ResultReleasePublished hides marks from parents until the school has
+	// published a report card for the student's term.
+	ResultReleasePublished = "published"
+)
+
 // SubmissionSource mirrors SubmissionSource.name values: where a submission's
 // score came from. An empty stored value is treated as the historical default,
 // Online (a question-by-question submission); AI is a finalized marking draft,
@@ -294,6 +304,10 @@ type School struct {
 	// Empty means the default (both); read it through EffectiveMarkingMode so
 	// an un-set school is never silently locked out of either path.
 	MarkingMode string `json:"markingMode,omitempty"`
+	// ResultRelease decides when families see marks: immediately after the
+	// teacher finalizes (the historical default), or only when the school
+	// publishes a report card. Read it through EffectiveResultRelease.
+	ResultRelease string `json:"resultRelease,omitempty"`
 	// Kind is `school` (default) or `independent`. An independent workspace is
 	// owned by OwnerUserID (the teacher who registered it) and may use only the
 	// features SchoolAllows lets it.
@@ -339,6 +353,21 @@ func (s School) AllowsAIMarking() bool {
 // score by hand (manual or both). In ai mode manual entry is closed.
 func (s School) AllowsManualScores() bool {
 	return s.EffectiveMarkingMode() != MarkingModeAI
+}
+
+// EffectiveResultRelease returns the school's release policy, defaulting to
+// immediate for a school that has not chosen one (backward compatibility).
+func (s School) EffectiveResultRelease() string {
+	if s.ResultRelease == ResultReleasePublished {
+		return ResultReleasePublished
+	}
+	return ResultReleaseImmediate
+}
+
+// ParentsWaitForPublication reports whether a parent must wait for a published
+// report card before seeing approved marks.
+func (s School) ParentsWaitForPublication() bool {
+	return s.EffectiveResultRelease() == ResultReleasePublished
 }
 
 // SchoolTerm mirrors the client SchoolTerm model (doc §7, §19).

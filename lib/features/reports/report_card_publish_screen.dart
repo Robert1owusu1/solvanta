@@ -37,6 +37,7 @@ typedef _PublishData = ({
   List<Student> students,
   List<ReportCardTemplate> templates,
   List<PublishedReportCard> cards,
+  List<StaleReportCard> stale,
   SchoolTerm term,
 });
 
@@ -65,6 +66,7 @@ class _ReportCardPublishScreenState extends State<ReportCardPublishScreen> {
         students: const <Student>[],
         templates: const <ReportCardTemplate>[],
         cards: const <PublishedReportCard>[],
+        stale: const <StaleReportCard>[],
         term: SchoolTerm.fallback,
       );
     }
@@ -77,9 +79,10 @@ class _ReportCardPublishScreenState extends State<ReportCardPublishScreen> {
       _repo.students(),
       _repo.templates(),
       _repo.publishedCards(),
+      _repo.staleCards(),
       _repo.term(),
     ]);
-    final term = results[4] as SchoolTerm;
+    final term = results[5] as SchoolTerm;
     if (!_seededTerm) {
       _term.text = term.label;
       _seededTerm = true;
@@ -94,6 +97,7 @@ class _ReportCardPublishScreenState extends State<ReportCardPublishScreen> {
       students: results[1] as List<Student>,
       templates: results[2] as List<ReportCardTemplate>,
       cards: results[3] as List<PublishedReportCard>,
+      stale: results[4] as List<StaleReportCard>,
       term: term,
     );
   }
@@ -282,6 +286,58 @@ class _ReportCardPublishScreenState extends State<ReportCardPublishScreen> {
     );
   }
 
+  Widget _staleBanner(List<StaleReportCard> stale) {
+    return Card(
+      margin: EdgeInsets.zero,
+      color: AppColors.warningBg,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, color: AppColors.warning),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${stale.length} published card${stale.length == 1 ? '' : 's'} out of date',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Marks changed after these cards were published. Choose one, then Publish again to create a corrected version.',
+              style: TextStyle(fontSize: 12, color: AppColors.body),
+            ),
+            for (final s in stale.take(5))
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(s.studentName),
+                subtitle: Text(s.termLabel),
+                trailing: TextButton(
+                  onPressed: () => setState(() {
+                    _classId = '';
+                    _studentId = s.studentId;
+                    _term.text = s.termLabel;
+                  }),
+                  child: const Text('Use'),
+                ),
+              ),
+            if (stale.length > 5)
+              Text(
+                '…and ${stale.length - 5} more.',
+                style: TextStyle(fontSize: 12, color: AppColors.muted),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _publishTab(_PublishData d) {
     final students = _classId.isEmpty
         ? d.students
@@ -290,6 +346,10 @@ class _ReportCardPublishScreenState extends State<ReportCardPublishScreen> {
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
+        if (d.stale.isNotEmpty) ...[
+          _staleBanner(d.stale),
+          const SizedBox(height: 10),
+        ],
         Card(
           margin: EdgeInsets.zero,
           child: Padding(

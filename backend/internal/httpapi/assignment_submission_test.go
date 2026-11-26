@@ -229,3 +229,39 @@ func TestAssignmentSubmissionsListIsScopedToVisibleStudents(t *testing.T) {
 		t.Error("teacher's own class submission missing from the list")
 	}
 }
+
+// TestSubmissionPageKeepsOriginalBesideProcessed: cropping and rotation must
+// not destroy the photo the camera actually took. The processed page is the
+// base image; the untouched capture is stored beside it under the original
+// variant, and both are readable by an authorized marker.
+func TestSubmissionPageKeepsOriginalBesideProcessed(t *testing.T) {
+	r := newTestServer(t, Config{})
+	token := login(t, r, demoAccounts["teacher"][0], demoAccounts["teacher"][1])
+	const subID = "ASUB-ORIG-001"
+	putSubmission(t, r, token, subID, "STU-001")
+	processed := fakePNG(7)
+	original := fakePNG(8)
+	hdr := map[string]string{
+		"Authorization": "Bearer " + token,
+		"Content-Type":  "image/png",
+	}
+	if rec := doBytes(r, "PUT", "/api/assignment-submissions/"+subID+"/pages/1/image", processed, hdr); rec.Code != http.StatusOK {
+		t.Fatalf("processed upload: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doBytes(r, "PUT", "/api/assignment-submissions/"+subID+"/pages/1/image?variant=original", original, hdr); rec.Code != http.StatusOK {
+		t.Fatalf("original upload: %d %s", rec.Code, rec.Body.String())
+	}
+	get := func(path string) []byte {
+		rec := doBytes(r, "GET", path, nil, map[string]string{"Authorization": "Bearer " + token})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("get %s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		return rec.Body.Bytes()
+	}
+	if got := get("/api/assignment-submissions/" + subID + "/pages/1/image"); !bytes.Equal(got, processed) {
+		t.Fatalf("processed image = %v", got)
+	}
+	if got := get("/api/assignment-submissions/" + subID + "/pages/1/image?variant=original"); !bytes.Equal(got, original) {
+		t.Fatalf("original image = %v", got)
+	}
+}

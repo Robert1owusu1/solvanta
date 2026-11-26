@@ -136,6 +136,25 @@ func (d *pdfDoc) strokeRect(x, y, w, h float64) {
 		pdfNum(w), pdfNum(h)))
 }
 
+// fillRect paints a solid rectangle in PDF user space. Used for barcode bars,
+// which must be filled rather than outlined to scan reliably.
+func (d *pdfDoc) fillRect(x, y, w, h float64) {
+	d.raw(fmt.Sprintf("%s %s %s %s re f", pdfNum(x), pdfNum(y),
+		pdfNum(w), pdfNum(h)))
+}
+
+// stampPageNumbers adds a centred "Page N of M" footer to every page. Called
+// after the document body is complete, when the total is known.
+func (d *pdfDoc) stampPageNumbers() {
+	n := len(d.pages)
+	for i := range d.ops {
+		label := fmt.Sprintf("Page %d of %d", i+1, n)
+		d.ops[i] = append(d.ops[i], fmt.Sprintf(
+			"BT /F1 8 Tf 1 0 0 1 %s 28 Tm (%s) Tj ET",
+			pdfNum(pdfPageWidth/2-24), pdfEscape(label)))
+	}
+}
+
 // labelAt prints one string at an absolute position, without advancing the
 // flowing text cursor. Used for sheet labels that belong beside a shape.
 func (d *pdfDoc) labelAt(x, y float64, text string, size float64, bold bool) {
