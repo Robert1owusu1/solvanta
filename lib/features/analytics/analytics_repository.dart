@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../core/api/api_client.dart';
 import '../../core/models/class_room.dart';
+import '../../core/models/grading.dart';
 import '../../core/models/school_term.dart';
 import '../../core/models/student.dart';
 import 'analytics_models.dart';
@@ -49,8 +50,35 @@ class AnalyticsRepository {
   Future<SchoolTerm> term() async =>
       SchoolTerm.fromJson(_map(await _api.get('/api/school/term')));
 
+  /// The current term first, then the terms the school has finished. Used by
+  /// the class-analysis term picker; the server resolves the term by name and
+  /// year so an old report and a live mark never mix.
+  Future<List<SchoolTerm>> terms() async {
+    final current = await term();
+    final raw = await _api.get('/api/school/terms');
+    final finished = <SchoolTerm>[];
+    for (final r in _rows(raw)) {
+      finished.add(FinishedTerm.fromJson(r).term);
+    }
+    final out = <SchoolTerm>[current];
+    for (final t in finished) {
+      if (!out.any((x) => x.name == t.name && x.year == t.year)) {
+        out.add(t);
+      }
+    }
+    return out;
+  }
+
   Future<List<Map<String, dynamic>>> assessments() async =>
       _rows(await _api.get('/api/assessments'));
+
+  /// The classes a teacher is explicitly allocated to (the class-teacher
+  /// assignment plus subject allocations). The server enforces the same set.
+  Future<List<Map<String, dynamic>>> staffAssignments({
+    String userId = '',
+  }) async => _rows(
+    await _api.get('/api/staff/assignments${_query({'userId': userId})}'),
+  );
 
   // --- Scoring profiles ---
 
@@ -136,6 +164,59 @@ class AnalyticsRepository {
     ),
   );
 
+  Future<SubjectPerformanceReport> subjectPerformance({
+    String classId = '',
+    String term = '',
+    String year = '',
+  }) async {
+    final body = _map(
+      await _api.get(
+        '/api/class-analysis/subjects${_query({'classId': classId, 'term': term, 'year': year})}',
+      ),
+    );
+    return SubjectPerformanceReport(
+      subjects: [
+        for (final r in (body['subjects'] as List? ?? const []))
+          SubjectPerformance.fromJson((r as Map).cast<String, dynamic>()),
+      ],
+      thresholds: body['thresholds'] is Map
+          ? PerformanceThresholds.fromJson(
+              (body['thresholds'] as Map).cast<String, dynamic>(),
+            )
+          : const PerformanceThresholds(),
+    );
+  }
+
+  Future<AssessmentTypeReport> assessmentTypes({
+    String classId = '',
+    String term = '',
+    String year = '',
+  }) async {
+    final body = _map(
+      await _api.get(
+        '/api/class-analysis/assessment-types${_query({'classId': classId, 'term': term, 'year': year})}',
+      ),
+    );
+    return AssessmentTypeReport(
+      types: [
+        for (final r in (body['types'] as List? ?? const []))
+          AssessmentTypePerformance.fromJson(
+            (r as Map).cast<String, dynamic>(),
+          ),
+      ],
+      homework: body['homework'] is Map
+          ? HomeworkSummary.fromJson(
+              (body['homework'] as Map).cast<String, dynamic>(),
+            )
+          : null,
+      thresholds: body['thresholds'] is Map
+          ? PerformanceThresholds.fromJson(
+              (body['thresholds'] as Map).cast<String, dynamic>(),
+            )
+          : const PerformanceThresholds(),
+    );
+  }
+
   Future<List<AssessmentStat>> assessmentStatistics({
     String classId = '',
     String term = '',
@@ -170,10 +251,12 @@ class AnalyticsRepository {
 
   Future<List<Map<String, dynamic>>> attendanceBreakdown({
     String classId = '',
+    String term = '',
+    String year = '',
   }) async {
     final body = _map(
       await _api.get(
-        '/api/class-analysis/attendance-breakdown${_query({'classId': classId})}',
+        '/api/class-analysis/attendance-breakdown${_query({'classId': classId, 'term': term, 'year': year})}',
       ),
     );
     return [
@@ -184,10 +267,12 @@ class AnalyticsRepository {
 
   Future<List<Map<String, dynamic>>> attendanceTrends({
     String classId = '',
+    String term = '',
+    String year = '',
   }) async {
     final body = _map(
       await _api.get(
-        '/api/class-analysis/attendance-trends${_query({'classId': classId})}',
+        '/api/class-analysis/attendance-trends${_query({'classId': classId, 'term': term, 'year': year})}',
       ),
     );
     return [
@@ -197,10 +282,14 @@ class AnalyticsRepository {
   }
 
   Future<(List<Map<String, dynamic>>, List<Map<String, dynamic>>)>
-  performanceTrends({String classId = ''}) async {
+  performanceTrends({
+    String classId = '',
+    String term = '',
+    String year = '',
+  }) async {
     final body = _map(
       await _api.get(
-        '/api/class-analysis/performance-trends${_query({'classId': classId})}',
+        '/api/class-analysis/performance-trends${_query({'classId': classId, 'term': term, 'year': year})}',
       ),
     );
     return (

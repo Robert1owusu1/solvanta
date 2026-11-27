@@ -175,7 +175,9 @@ func TestRoleEndpointMatrix(t *testing.T) {
 		},
 		{
 			name: "promote student is admin+head only", method: "POST",
-			path: "/api/students/STU-001/promote", body: ``,
+			// Promote a pupil that no later case depends on: promoting STU-001
+			// would legitimately make its own-class assignment case fail.
+			path: "/api/students/STU-003/promote", body: ``,
 			allowed: []string{"superAdmin", "schoolAdmin", "headteacher"},
 			denied:  []string{"teacher", "parent", "student"},
 		},

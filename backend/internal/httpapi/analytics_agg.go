@@ -7,7 +7,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"solvanta/backend/internal/domain"
-	"solvanta/backend/internal/marking"
 	"solvanta/backend/internal/store"
 )
 
@@ -138,7 +137,8 @@ func termRows(st store.Store, classID string, term domain.SchoolTerm) []analytic
 			continue
 		}
 		subjects := subjectResults(st, s.ID, classID, term, true)
-		avg, grade := overallOf(subjects)
+		scheme := gradingSchemeFor(st, s.ID, classID, term)
+		avg, grade := overallOf(subjects, scheme)
 		count := gradedSubmissionsFor(st, s.ID, assessments)
 		rows = append(rows, analyticsStudentRow{
 			StudentID: s.ID, StudentName: s.FullName(),
@@ -251,6 +251,7 @@ func assessStat(st store.Store, a domain.Assessment) assessmentStat {
 	if total <= 0 {
 		return out
 	}
+	scheme := gradingSchemeFor(st, "", a.ClassID, termForDate(st, st.School().ID, a.Date))
 	sum, passed := 0.0, 0
 	for _, sub := range st.Submissions() {
 		if sub.AssessmentID != a.ID {
@@ -272,7 +273,7 @@ func assessStat(st store.Store, a domain.Assessment) assessmentStat {
 		if pct >= 50 {
 			passed++
 		}
-		out.Distribution[marking.GradeLetter(pct)]++
+		out.Distribution[scheme.BandFor(pct).Grade]++
 	}
 	if out.Entries > 0 {
 		out.Average = round1(sum / float64(out.Entries))

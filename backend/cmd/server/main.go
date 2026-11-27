@@ -6,13 +6,17 @@
 package main
 
 import (
+	"errors"
 	"log"
+	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"solvanta/backend/internal/httpapi"
+	"solvanta/backend/internal/objects"
 	"solvanta/backend/internal/store"
 )
 
@@ -41,6 +45,11 @@ func main() {
 	// restart; with PostgreSQL it gets its own small pool in `public`.
 	var platform store.Platform
 	if dsn := os.Getenv("POSTGRES_DSN"); dsn != "" {
+		if cfg.Production && !strings.Contains(dsn, "sslmode=require") &&
+			!strings.Contains(dsn, "sslmode=verify-ca") &&
+			!strings.Contains(dsn, "sslmode=verify-full") {
+			log.Println("WARNING: POSTGRES_DSN does not require TLS (sslmode=require/verify-full); database traffic may be readable on the network")
+		}
 		log.Println("using PostgreSQL, one schema per school")
 		pg, err := store.NewPostgresTenants(dsn, shouldSeed(cfg.Production))
 		if err != nil {
@@ -68,6 +77,13 @@ func main() {
 		tenants = store.NewMemoryTenants(def)
 	}
 	cfg.Platform = platform
+	cfg.Objects = objects.FromEnv(tenants)
+	if cfg.Production && os.Getenv("OBJECT_STORE_DIR") == "" && os.Getenv("OBJECT_STORE_URL") == "" {
+		log.Println("WARNING: neither OBJECT_STORE_DIR nor OBJECT_STORE_URL is set; examination images are stored in PostgreSQL")
+	}
+	if cfg.Production && cfg.MetricsToken == "" {
+		log.Println("WARNING: METRICS_TOKEN is not set; /metrics is reachable without a token. Firewall the scrape port or set METRICS_TOKEN")
+	}
 
 	// Gin's debug mode prints every route at boot and warns on each start;
 	// production runs quiet unless GIN_MODE is set explicitly.
@@ -87,8 +103,21 @@ func main() {
 	// deployment that meant to buy a key can run for weeks on the mock with
 	// nothing in the logs to say so.
 	log.Println(server.OCRStatus())
+	log.Println(server.AIStatus())
 	log.Println(server.SMSStatus())
-	if err := r.Run(addr); err != nil {
+	// Explicit timeouts stop a slowloris-style client from holding a
+	// connection open indefinitely. The header timeout is the important one;
+	// the others leave room for an 8 MB scan upload and a generated PDF.
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       2 * time.Minute,
+		WriteTimeout:      2 * time.Minute,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    1 << 20,
+	}
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
 }

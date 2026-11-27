@@ -40,7 +40,7 @@ func TestOpenAPISpecServed(t *testing.T) {
 	}
 }
 
-// TestDocsPageServed checks the Redoc viewer renders and points at the spec.
+// TestDocsPageServed checks the dependency-free reference page points at the spec.
 func TestDocsPageServed(t *testing.T) {
 	r, _ := newTestServerWithStore(t, Config{})
 
@@ -49,7 +49,10 @@ func TestDocsPageServed(t *testing.T) {
 		t.Fatalf("GET /docs: %d", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "<redoc") || !strings.Contains(body, "/openapi.json") {
-		t.Errorf("docs page does not embed Redoc pointed at the spec")
+	if !strings.Contains(body, "/openapi.json") {
+		t.Errorf("docs page does not point at the spec")
+	}
+	if strings.Contains(body, "cdn.redoc.ly") || strings.Contains(body, "<script") {
+		t.Errorf("docs page loads third-party code")
 	}
 }

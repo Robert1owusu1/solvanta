@@ -11,7 +11,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
+	"solvanta/backend/internal/ai"
 	"solvanta/backend/internal/email"
+	"solvanta/backend/internal/objects"
 	"solvanta/backend/internal/payments"
 	"solvanta/backend/internal/push"
 	sec "solvanta/backend/internal/security"
@@ -66,6 +68,19 @@ type Config struct {
 	Platform store.Platform
 	// Payments collects paid plan upgrades; nil uses the deterministic mock.
 	Payments payments.Provider
+	// AI is the answer-evaluation engine. nil builds one from the environment
+	// (GEMINI_API_KEY etc.); tests inject a fake provider here.
+	AI *ai.Engine
+	// AIInline runs an AI evaluation inside the request instead of in the
+	// background worker. For tests and single-user development only.
+	AIInline bool
+	// AIWorkers is the number of background AI evaluation workers. Zero uses
+	// two when a provider is configured.
+	AIWorkers int
+	// Objects stores examination images. nil uses an in-memory store for
+	// tests/development; main passes the filesystem or database adapter from
+	// OBJECT_STORE_DIR.
+	Objects objects.Store
 }
 
 // sharedPasswordHashes precomputes bcrypt hashes once per process so repeated
@@ -169,10 +184,14 @@ func (s *Server) securityHeaders() gin.HandlerFunc {
 		if c.Request.Header.Get("X-Forwarded-Proto") == "https" || s.cfg.Production {
 			c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
-		switch {
-		case strings.HasPrefix(c.Request.URL.Path, "/auth/"),
-			strings.HasPrefix(c.Request.URL.Path, "/api/notifications"):
+		// Authenticated records, marks and personal data must not sit in a
+		// shared browser/proxy cache. An image handler can still override this
+		// with its deliberate private, max-age response.
+		if strings.HasPrefix(c.Request.URL.Path, "/auth/") ||
+			strings.HasPrefix(c.Request.URL.Path, "/api/") ||
+			strings.HasPrefix(c.Request.URL.Path, "/metrics") {
 			c.Header("Cache-Control", "no-store")
+			c.Header("Pragma", "no-cache")
 		}
 		c.Next()
 	}
@@ -343,4 +362,7 @@ type tokenClaims struct {
 	// Reset marks a short-lived password-reset token (emailed to the user):
 	// it is accepted only by /auth/password/reset, never as a session.
 	Reset bool `json:"rst,omitempty"`
+	// Ver is the user's TokenVersion at issue time. A password change or a
+	// staff ban bumps the stored version, invalidating every older token.
+	Ver int `json:"ver,omitempty"`
 }

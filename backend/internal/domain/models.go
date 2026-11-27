@@ -71,6 +71,16 @@ const (
 	MarkingModeBoth   = "both"
 )
 
+// ResultRelease controls when families see approved marks.
+const (
+	// ResultReleaseImmediate is the historical behaviour: a parent sees a
+	// result as soon as the teacher finalizes it.
+	ResultReleaseImmediate = "immediate"
+	// ResultReleasePublished hides marks from parents until the school has
+	// published a report card for the student's term.
+	ResultReleasePublished = "published"
+)
+
 // SubmissionSource mirrors SubmissionSource.name values: where a submission's
 // score came from. An empty stored value is treated as the historical default,
 // Online (a question-by-question submission); AI is a finalized marking draft,
@@ -111,6 +121,7 @@ const (
 	NotifSystem       = "system"
 	NotifReportCard   = "reportCard"
 	NotifMeeting      = "meeting"
+	NotifEvent        = "event"
 )
 
 // AnnouncementAudience mirrors AnnouncementAudience.name values.
@@ -293,6 +304,10 @@ type School struct {
 	// Empty means the default (both); read it through EffectiveMarkingMode so
 	// an un-set school is never silently locked out of either path.
 	MarkingMode string `json:"markingMode,omitempty"`
+	// ResultRelease decides when families see marks: immediately after the
+	// teacher finalizes (the historical default), or only when the school
+	// publishes a report card. Read it through EffectiveResultRelease.
+	ResultRelease string `json:"resultRelease,omitempty"`
 	// Kind is `school` (default) or `independent`. An independent workspace is
 	// owned by OwnerUserID (the teacher who registered it) and may use only the
 	// features SchoolAllows lets it.
@@ -338,6 +353,21 @@ func (s School) AllowsAIMarking() bool {
 // score by hand (manual or both). In ai mode manual entry is closed.
 func (s School) AllowsManualScores() bool {
 	return s.EffectiveMarkingMode() != MarkingModeAI
+}
+
+// EffectiveResultRelease returns the school's release policy, defaulting to
+// immediate for a school that has not chosen one (backward compatibility).
+func (s School) EffectiveResultRelease() string {
+	if s.ResultRelease == ResultReleasePublished {
+		return ResultReleasePublished
+	}
+	return ResultReleaseImmediate
+}
+
+// ParentsWaitForPublication reports whether a parent must wait for a published
+// report card before seeing approved marks.
+func (s School) ParentsWaitForPublication() bool {
+	return s.EffectiveResultRelease() == ResultReleasePublished
 }
 
 // SchoolTerm mirrors the client SchoolTerm model (doc §7, §19).
@@ -429,14 +459,18 @@ func (q Question) IsObjective() bool {
 // Read the total through EffectiveTotal, never TotalMarks directly, so a
 // score-only paper is never treated as being out of 0.
 type Assessment struct {
-	ID        string     `json:"id"`
-	Title     string     `json:"title"`
-	Type      string     `json:"type"`
-	SubjectID string     `json:"subjectId"`
-	ClassID   string     `json:"classId"`
-	Date      string     `json:"date"`
-	CreatedBy string     `json:"createdBy"`
-	Questions []Question `json:"questions"`
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Type      string `json:"type"`
+	SubjectID string `json:"subjectId"`
+	ClassID   string `json:"classId"`
+	Date      string `json:"date"`
+	CreatedBy string `json:"createdBy"`
+	// CreatedByID is the uploader's user id. It is what authorises an edit:
+	// created_by holds the display name, which is not unique. Legacy rows have
+	// an empty id and fall back to a case-insensitive name match.
+	CreatedByID string     `json:"createdById,omitempty"`
+	Questions   []Question `json:"questions"`
 	// MaxScore is the explicit total for a score-only assessment. Nullable: a
 	// nil pointer means "derive from the questions", a set one wins.
 	MaxScore *float64 `json:"maxScore,omitempty"`
@@ -848,6 +882,31 @@ const (
 	// substitute, the class and leadership all need to see it — and only school
 	// leaders write it.
 	RecordCoverAssignments = "cover_assignments"
+	// RecordRooms is the school's physical-space registry: name, building,
+	// capacity and the examination grid (rows × columns). School-scoped reads;
+	// only leaders configure rooms. Exam seating and conflict-free bookings
+	// build on it.
+	RecordRooms = "rooms"
+	// RecordRoomBookings holds one reservation of a room for a date and time
+	// window. The server refuses an overlapping reservation of the same room,
+	// so a hall cannot be double-booked by ordinary saves. School-scoped; any
+	// staff member may book, with the booker stamped from the session.
+	RecordRoomBookings = "room_bookings"
+	// RecordSeatingPlans holds one exam seating plan: the exam identity, room,
+	// classes, invigilators and the generated grid of candidates. A snapshot —
+	// the roster is copied into the plan so a later promotion does not rewrite
+	// a seating chart already printed and pinned to the hall door. Reads are
+	// staff-only because the plan names pupils.
+	RecordSeatingPlans = "seating_plans"
+	// RecordEvents holds one school or class engagement event: a trip, a
+	// parents' meeting, a mufti day or a consent form. A class event is scoped
+	// to that class's families; a school-wide event has an empty classId and
+	// is visible to every signed-in user. Staff write it.
+	RecordEvents = "events"
+	// RecordRsvps holds one family's or pupil's reply to an event: going /
+	// not going, guests, and answers to the event's questions. Student-scoped,
+	// so a parent sees only their child's reply while staff see the roll-up.
+	RecordRsvps = "rsvps"
 )
 
 // Record is one entry of a collection the server stores on the client's

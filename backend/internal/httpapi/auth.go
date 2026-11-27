@@ -87,6 +87,12 @@ func (s *Server) updateSchool(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "markingMode must be ai, manual or both")
 		return
 	}
+	switch body.ResultRelease {
+	case "", domain.ResultReleaseImmediate, domain.ResultReleasePublished:
+	default:
+		fail(c, http.StatusBadRequest, "resultRelease must be immediate or published")
+		return
+	}
 	old := s.db(c).School()
 	if old.ID != "" && body.ID == old.ID {
 		body.Name, body.Motto, body.Address, body.Phone, body.Email, body.Region =
@@ -94,6 +100,7 @@ func (s *Server) updateSchool(c *gin.Context) {
 			firstNonEmpty(body.Address, old.Address), firstNonEmpty(body.Phone, old.Phone),
 			firstNonEmpty(body.Email, old.Email), firstNonEmpty(body.Region, old.Region)
 		body.MarkingMode = firstNonEmpty(body.MarkingMode, old.MarkingMode)
+		body.ResultRelease = firstNonEmpty(body.ResultRelease, old.ResultRelease)
 	}
 	if writeFailed(c, s.db(c).SaveSchool(body)) {
 		return

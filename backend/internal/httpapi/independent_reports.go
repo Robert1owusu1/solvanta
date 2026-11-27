@@ -225,7 +225,8 @@ func parseIndependentCSV(text string, schoolName string, termName, year string, 
 			continue
 		}
 		e.snapshot.Subjects = subjects
-		e.snapshot.Overall, e.snapshot.OverallGrade = overallOf(subjects)
+		scheme := domain.DefaultGradingConfig("").SchemeFor(e.snapshot.ClassID, nil)
+		e.snapshot.Overall, e.snapshot.OverallGrade = overallOf(subjects, scheme)
 		out = append(out, e.snapshot)
 	}
 	if len(out) == 0 {

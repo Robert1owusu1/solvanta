@@ -41,6 +41,14 @@ type GradingScheme struct {
 	PromoteAt         *float64 `json:"promoteAt,omitempty"`
 	RepeatBelow       *float64 `json:"repeatBelow,omitempty"`
 	InterventionBelow *float64 `json:"interventionBelow,omitempty"`
+	// PerformanceOnTrackAt and PerformanceCriticalBelow are the school's own
+	// analytics bands. They are deliberately separate from the end-of-year
+	// promotion rules because a school can grade a Term 1 report differently
+	// from how it decides promotion. Blank falls back to InterventionBelow /
+	// RepeatBelow, then to the conventional 50 / 40 pass marks, so a school
+	// that has not configured them still gets a sensible, visible default.
+	PerformanceOnTrackAt     *float64 `json:"performanceOnTrackAt,omitempty"`
+	PerformanceCriticalBelow *float64 `json:"performanceCriticalBelow,omitempty"`
 }
 
 // GradingConfig is one school's grading set-up.
@@ -169,13 +177,18 @@ func (g *GradingConfig) Normalize() error {
 				return fmt.Errorf("%s: best-of count must be 0–20", s.Name)
 			}
 		}
-		for _, t := range []*float64{s.PromoteAt, s.RepeatBelow, s.InterventionBelow} {
+		for _, t := range []*float64{s.PromoteAt, s.RepeatBelow, s.InterventionBelow,
+			s.PerformanceOnTrackAt, s.PerformanceCriticalBelow} {
 			if t != nil && (*t < 0 || *t > 100) {
-				return fmt.Errorf("%s: year-average thresholds must be between 0 and 100", s.Name)
+				return fmt.Errorf("%s: thresholds must be between 0 and 100", s.Name)
 			}
 		}
 		if s.PromoteAt != nil && s.RepeatBelow != nil && *s.RepeatBelow > *s.PromoteAt {
 			return fmt.Errorf("%s: the repeat mark can't be above the promotion mark", s.Name)
+		}
+		if s.PerformanceOnTrackAt != nil && s.PerformanceCriticalBelow != nil &&
+			*s.PerformanceCriticalBelow > *s.PerformanceOnTrackAt {
+			return fmt.Errorf("%s: the critical performance mark can't be above the on-track mark", s.Name)
 		}
 		if s.CoreSubjects == nil {
 			s.CoreSubjects = []string{}

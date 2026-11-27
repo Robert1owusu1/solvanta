@@ -39,6 +39,7 @@ import '../calendar/academic_calendar_screen.dart';
 import '../communication/announcements_screen.dart';
 import '../compliance/compliance_screen.dart';
 import '../communication/messages_screen.dart';
+import '../events/events_screen.dart';
 import '../fees/fees_module.dart';
 import '../fees/fee_analytics_screen.dart';
 import '../fees/fee_types_screen.dart';
@@ -65,6 +66,7 @@ import '../reports/independent_report_screen.dart';
 import '../reports/transcripts_screen.dart';
 import '../reports/reports_screen.dart';
 import '../resources/resources_screen.dart';
+import '../rooms/rooms_screen.dart';
 import '../safety/safety_gate_screen.dart';
 import '../safety/safety_training_screen.dart';
 import '../settings/my_plan_screen.dart';
@@ -145,6 +147,9 @@ final _adminModules = [
   Module(Icons.calendar_month, 'Timetable', NavSection.teaching,
       subtitle: 'Class & lesson slots',
       builder: (_) => const TimetableScreen()),
+  Module(Icons.event_seat_outlined, 'Rooms & Seating', NavSection.teaching,
+      subtitle: 'Exam halls, room bookings & seating plans',
+      builder: (_) => const RoomsScreen()),
   Module(Icons.library_books, 'Resources', NavSection.teaching,
       subtitle: 'Video, worksheet & PDF library',
       builder: (_) => const ResourcesScreen()),
@@ -187,6 +192,9 @@ final _adminModules = [
   Module(Icons.campaign, 'Announcements', NavSection.comms,
       subtitle: 'School, class & emergency notices',
       builder: (_) => const AnnouncementsScreen()),
+  Module(Icons.event_available_outlined, 'Events & RSVPs', NavSection.comms,
+      subtitle: 'Trips, meetings, consent forms & replies',
+      builder: (_) => const EventsScreen()),
   Module(Icons.account_balance_wallet, FeesModule.adminLabel, NavSection.finance,
       subtitle: 'Bills, payments & receipts',
       builder: FeesModule.adminBuilder),
@@ -349,6 +357,9 @@ final _teacherModules = [
   Module(Icons.calendar_month, 'Timetable', NavSection.teaching,
       subtitle: 'Class & lesson slots',
       builder: (_) => const TimetableScreen()),
+  Module(Icons.event_seat_outlined, 'Rooms & Seating', NavSection.teaching,
+      subtitle: 'Book a room & view exam seating',
+      builder: (_) => const RoomsScreen()),
   Module(Icons.library_books, 'Resources', NavSection.teaching,
       subtitle: 'Video, worksheet & PDF library',
       builder: (_) => const ResourcesScreen()),
@@ -361,6 +372,9 @@ final _teacherModules = [
   Module(Icons.campaign, 'Announcements', NavSection.comms,
       subtitle: 'School, class & emergency notices',
       builder: (_) => const AnnouncementsScreen()),
+  Module(Icons.event_available_outlined, 'Events & RSVPs', NavSection.comms,
+      subtitle: 'Trips, meetings, consent forms & replies',
+      builder: (_) => const EventsScreen()),
   Module(Icons.event_note, 'Academic Calendar', NavSection.comms,
       subtitle: 'Term, assessments & deadlines',
       builder: (_) => const AcademicCalendarScreen()),
@@ -398,6 +412,9 @@ final _parentModules = [
   Module(Icons.campaign, 'Announcements', NavSection.comms,
       subtitle: 'School, class & emergency notices',
       builder: (_) => const AnnouncementsScreen()),
+  Module(Icons.event_available_outlined, 'Events & RSVPs', NavSection.comms,
+      subtitle: 'Trips, meetings, consent forms & replies',
+      builder: (_) => const EventsScreen()),
   Module(Icons.receipt_long, FeesModule.portalLabel, NavSection.finance,
       subtitle: 'Balances, charges & receipts',
       builder: FeesModule.parentBuilder),
@@ -424,6 +441,9 @@ final _studentModules = [
   Module(Icons.campaign, 'Announcements', NavSection.comms,
       subtitle: 'School & class notices',
       builder: (_) => const AnnouncementsScreen()),
+  Module(Icons.event_available_outlined, 'Events & RSVPs', NavSection.comms,
+      subtitle: 'Trips, meetings & forms to answer',
+      builder: (_) => const EventsScreen()),
   Module(Icons.event_note, 'Academic Calendar', NavSection.comms,
       subtitle: 'Assessments & deadlines',
       builder: (_) => const AcademicCalendarScreen()),
@@ -456,6 +476,9 @@ final _staffModules = [
   Module(Icons.fact_check, 'Attendance', NavSection.daily,
       subtitle: 'Class & gate recording',
       builder: (_) => const AttendanceScreen()),
+  Module(Icons.event_seat_outlined, 'Rooms & Seating', NavSection.daily,
+      subtitle: 'Book a room & view exam seating',
+      builder: (_) => const RoomsScreen()),
   Module(Icons.qr_code_scanner, 'Check-in', NavSection.daily,
       subtitle: 'Gate arrivals & ID lookups',
       builder: (_) => const StudentCheckInScreen()),
@@ -495,6 +518,9 @@ final _staffModules = [
   Module(Icons.campaign, 'Announcements', NavSection.comms,
       subtitle: 'School, class & emergency notices',
       builder: (_) => const AnnouncementsScreen()),
+  Module(Icons.event_available_outlined, 'Events & RSVPs', NavSection.comms,
+      subtitle: 'Trips, meetings & consent forms',
+      builder: (_) => const EventsScreen()),
   Module(Icons.insights_outlined, 'Class Analysis', NavSection.marking,
       subtitle: 'Overview, papers, attendance & rankings',
       builder: (_) => const ClassAnalysisScreen()),
@@ -700,7 +726,10 @@ List<Module> modulesFor(AppRole role) {
     if (workspaceAdmin) _myClassesModule,
     if (workspaceAdmin) _myTeamModule,
     ...base.where(
-        (m) => !(workspaceAdmin && m.label == 'School & Classes')),
+        (m) =>
+            !(workspaceAdmin && m.label == 'School & Classes') &&
+            !(independent &&
+                (m.label == 'Rooms & Seating' || m.label == 'Events & RSVPs'))),
     if (independent) _myPlanModule,
   ];
   // The platform operator is administering tenants, not using one: a tenant

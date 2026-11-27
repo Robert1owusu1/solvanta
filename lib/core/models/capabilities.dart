@@ -27,6 +27,12 @@ abstract final class Feature {
   static const teamManage = 'team.manage';
   static const structureManage = 'structure.manage';
 
+  /// Rooms, exam seating and room booking are school operations.
+  static const rooms = 'rooms';
+
+  /// Events and RSVPs need parent accounts, which independent workspaces lack.
+  static const events = 'events';
+
   // Features an independent workspace does NOT get.
   static const fees = 'fees';
   static const gate = 'gate';
@@ -51,6 +57,8 @@ const _independentDenied = {
   Feature.analyticsSchool,
   Feature.audit,
   Feature.parentStudent,
+  Feature.rooms,
+  Feature.events,
 };
 
 /// The single capability check the client goes through, instead of scattered
@@ -106,4 +114,3 @@ abstract final class Capabilities {
   /// The current plan's name, for the Account tab, or null when unknown.
   static String? get currentPlanName => currentBilling?.plan.name;
 }
-

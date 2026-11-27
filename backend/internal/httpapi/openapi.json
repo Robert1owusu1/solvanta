@@ -150,6 +150,59 @@
         "responses": { "200": { "description": "All saved" }, "422": { "description": "Validation errors (nothing saved)" } }
       }
     },
+    "/api/assessments/{id}/marking-workspace": {
+      "get": {
+        "summary": "Roster status, progress, scans and drafts for student-by-student marking", "tags": ["Marking"],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Workspace" }, "403": { "description": "Not your class" } }
+      }
+    },
+    "/api/assessments/{id}/students/{studentId}/process": {
+      "post": {
+        "summary": "OCR every captured page for one student and create a whole-paper draft", "tags": ["Marking"],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "studentId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "201": { "description": "Matching draft created" }, "200": { "description": "AI draft completed (inline mode)" }, "202": { "description": "AI draft processing" }, "400": { "description": "No pages captured" }, "409": { "description": "No scheme, missing image, or already recorded" } }
+      }
+    },
+    "/api/assessments/{id}/paper.pdf": {
+      "get": {
+        "summary": "Printable examination paper (no answer key)", "tags": ["Marking"],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "A4 PDF" }, "400": { "description": "No questions" } }
+      }
+    },
+    "/api/assessments/{id}/students/{studentId}/answer-sheet.pdf": {
+      "get": {
+        "summary": "Personalized answer sheet with a Code 39 submission barcode", "tags": ["Marking"],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "studentId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "A4 PDF" }, "409": { "description": "The student already has a recorded result" } }
+      }
+    },
+    "/api/marking-drafts": {
+      "get": { "summary": "Review queue or one paper's drafts", "tags": ["Marking"], "parameters": [{ "name": "status", "in": "query", "schema": { "type": "string" } }, { "name": "submissionId", "in": "query", "schema": { "type": "string" } }], "responses": { "200": { "description": "Drafts" } } },
+      "post": { "summary": "Create a matching or AI draft for one paper", "tags": ["Marking"], "responses": { "201": { "description": "Matching draft" }, "202": { "description": "AI draft processing" }, "503": { "description": "AI not configured" } } }
+    },
+    "/api/marking-drafts/{id}": {
+      "get": { "summary": "One draft with its questions and evidence", "tags": ["Marking"], "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Draft" } } }
+    },
+    "/api/marking-drafts/{id}/finalize": {
+      "post": { "summary": "Record the teacher's final marks for every question", "tags": ["Marking"], "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Finalized" }, "400": { "description": "A question is missing a mark" }, "409": { "description": "Not a current draft" } } }
+    },
+    "/api/marking-drafts/{id}/reopen": {
+      "post": { "summary": "Reopen a finalized paper for an audited correction", "tags": ["Marking"], "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Reopened; previous marks are in the audit trail" }, "403": { "description": "Not your class, or a finished term without a leader" }, "409": { "description": "Not a finalized paper" } } }
+    },
+    "/api/ai/status": {
+      "get": { "summary": "Safe AI provider/model/routing status (no key)", "tags": ["AI"], "responses": { "200": { "description": "Status" } } }
+    },
+    "/api/ai/usage": {
+      "get": { "summary": "AI requests, tokens and cost per model/assessment (leaders)", "tags": ["AI"], "parameters": [{ "name": "assessmentId", "in": "query", "schema": { "type": "string" } }, { "name": "studentId", "in": "query", "schema": { "type": "string" } }], "responses": { "200": { "description": "Usage summary" } } }
+    },
     "/api/reports/score-sheet": {
       "get": {
         "summary": "Gradebook for a class + subject in a term", "tags": ["Reports"],

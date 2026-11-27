@@ -50,6 +50,7 @@ var fallback = NewMock()
 type Router struct {
 	math   Provider
 	text   Provider
+	paddle Provider
 	mock   Provider
 	status string
 }
@@ -77,12 +78,20 @@ func NewRouter(cfg Config) *Router {
 		textWhy = "GOOGLE_VISION_API_KEY unset"
 	}
 
+	paddleP, paddleWhy := Provider(mock), ""
+	if cfg.PaddleReady() {
+		paddleP, paddleWhy = NewPaddle(cfg.PaddleURL, cfg.PaddleAPIKey, nil), "endpoint configured"
+	} else {
+		paddleWhy = "PADDLE_OCR_URL unset"
+	}
+
 	return &Router{
-		math: mathP,
-		text: textP,
-		mock: mock,
-		status: fmt.Sprintf("OCR routes — math-notation: %s (%s) · plain-text: %s (%s)",
-			mathP.Kind(), mathWhy, textP.Kind(), textWhy),
+		math:   mathP,
+		text:   textP,
+		paddle: paddleP,
+		mock:   mock,
+		status: fmt.Sprintf("OCR routes — math-notation: %s (%s) · plain-text: %s (%s) · paddle: %s (%s)",
+			mathP.Kind(), mathWhy, textP.Kind(), textWhy, paddleP.Kind(), paddleWhy),
 	}
 }
 
@@ -95,17 +104,28 @@ func NewRouter(cfg Config) *Router {
 // router picked. Production paths use [NewRouter], which remains the only
 // place credentials are read from the environment.
 func NewRouterWith(mathP, textP Provider) *Router {
+	return NewRouterWithAll(mathP, textP, nil)
+}
+
+// NewRouterWithAll is the three-route seam for tests: math, plain text and an
+// explicit PaddleOCR provider.
+func NewRouterWithAll(mathP, textP, paddleP Provider) *Router {
 	if mathP == nil {
 		mathP = fallback
 	}
 	if textP == nil {
 		textP = fallback
 	}
+	if paddleP == nil {
+		paddleP = fallback
+	}
 	return &Router{
 		math:   mathP,
 		text:   textP,
+		paddle: paddleP,
 		mock:   fallback,
-		status: "OCR routes — math-notation: " + string(mathP.Kind()) + " (supplied) · plain-text: " + string(textP.Kind()) + " (supplied)",
+		status: "OCR routes — math-notation: " + string(mathP.Kind()) + " (supplied) · plain-text: " +
+			string(textP.Kind()) + " (supplied) · paddle: " + string(paddleP.Kind()) + " (supplied)",
 	}
 }
 
@@ -123,6 +143,8 @@ func (r *Router) Provider(subjectID, override string) Provider {
 		return r.math
 	case KindVision:
 		return r.text
+	case KindPaddle:
+		return r.paddle
 	default:
 		return r.mock
 	}
@@ -132,7 +154,7 @@ func (r *Router) Provider(subjectID, override string) Provider {
 // and why. Printed once at boot so nobody has to guess whether a key took.
 func (r *Router) Status() string {
 	if r == nil {
-		return "OCR routes — math-notation: mock · plain-text: mock"
+		return "OCR routes — math-notation: mock · plain-text: mock · paddle: mock"
 	}
 	return r.status
 }

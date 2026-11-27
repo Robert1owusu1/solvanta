@@ -17,13 +17,13 @@ import 'package:solvanta/features/home/dashboards.dart';
 /// or a capability flag drifts, this test fails on purpose.
 void main() {
   User userWith(AppRole role) => User(
-        id: 'USR-${role.name}',
-        name: role.label,
-        email: 'x@school.gh',
-        phone: '',
-        password: 'x',
-        role: role,
-      );
+    id: 'USR-${role.name}',
+    name: role.label,
+    email: 'x@school.gh',
+    phone: '',
+    password: 'x',
+    role: role,
+  );
 
   group('modulesFor(role) — module grids', () {
     List<String> labels(AppRole role) =>
@@ -32,91 +32,104 @@ void main() {
     test('admin sees the full school-management grid', () {
       // The platform owner also onboards schools and sets platform pricing;
       // school leaders don't.
-      expect(labels(AppRole.superAdmin),
-          ['Schools', 'Plans & Pricing', 'Usage', 'SMS Credits',
-            ...labels(AppRole.schoolAdmin)]);
+      expect(labels(AppRole.superAdmin), [
+        'Schools',
+        'Plans & Pricing',
+        'Usage',
+        'SMS Credits',
+        ...labels(AppRole.schoolAdmin),
+      ]);
       expect(labels(AppRole.schoolAdmin), isNot(contains('Schools')));
       expect(labels(AppRole.schoolAdmin), isNot(contains('Plans & Pricing')));
       expect(labels(AppRole.schoolAdmin), isNot(contains('Usage')));
       expect(labels(AppRole.schoolAdmin), isNot(contains('SMS Credits')));
       expect(labels(AppRole.schoolAdmin), labels(AppRole.headteacher));
-      expect(labels(AppRole.schoolAdmin), containsAll(<String>[
-        'Students',
-        'Staff & Teachers',
-        'Parent Linking',
-        'Safety Training',
-        'Mark Work',
-        'Analytics',
-        'Interventions',
-        'Reports & Export',
-        'Report Card Designer',
-        'Transcripts',
-        'Report Card Publishing',
-        'Report Card Setup',
-        'CSV Report Cards',
-        'Audit Log',
-        'Academic Calendar',
-        'Announcements',
-        'Fees & Payments',
-        'Fee Types & Structures',
-        'Bulk Invoices',
-        'Fee Analytics',
-        'Canteen',
-        'Canteen Analytics',
-        'Inventory',
-        'Inventory Analytics',
-        'Retail POS',
-        'OMR Sheets',
-        'Class Analysis',
-        'Student Analysis',
-        'Assessment Reports',
-        'Scoring Profiles',
-        'Teacher Reports',
-        'Activity Feed',
-        'Compliance',
-        'Bulk Assessments',
-        'Notification Settings',
-      ]));
+      expect(
+        labels(AppRole.schoolAdmin),
+        containsAll(<String>[
+          'Students',
+          'Staff & Teachers',
+          'Parent Linking',
+          'Safety Training',
+          'Mark Work',
+          'Analytics',
+          'Interventions',
+          'Reports & Export',
+          'Report Card Designer',
+          'Transcripts',
+          'Report Card Publishing',
+          'Report Card Setup',
+          'CSV Report Cards',
+          'Audit Log',
+          'Academic Calendar',
+          'Announcements',
+          'Fees & Payments',
+          'Fee Types & Structures',
+          'Bulk Invoices',
+          'Fee Analytics',
+          'Canteen',
+          'Canteen Analytics',
+          'Inventory',
+          'Inventory Analytics',
+          'Retail POS',
+          'OMR Sheets',
+          'Class Analysis',
+          'Student Analysis',
+          'Assessment Reports',
+          'Scoring Profiles',
+          'Teacher Reports',
+          'Activity Feed',
+          'Compliance',
+          'Bulk Assessments',
+          'Notification Settings',
+        ]),
+      );
       // Admin-only surfaces that no lower role may reach.
-      expect(labels(AppRole.schoolAdmin), containsAll(<String>[
-        'Audit Log',
-        'Staff & Teachers',
-        'Parent Linking',
-        'Safety Training',
-        'Reports & Export',
-        'Academic Years',
-        'School Structure',
-        'Staff Allocations',
-        'Guardian Registry',
-        'Accounts & Access',
-      ]));
+      expect(
+        labels(AppRole.schoolAdmin),
+        containsAll(<String>[
+          'Audit Log',
+          'Staff & Teachers',
+          'Parent Linking',
+          'Safety Training',
+          'Reports & Export',
+          'Academic Years',
+          'School Structure',
+          'Staff Allocations',
+          'Guardian Registry',
+          'Accounts & Access',
+        ]),
+      );
     });
 
     test('teacher sees classroom modules but no admin surfaces', () {
       final teacher = labels(AppRole.teacher);
-      expect(teacher, containsAll(<String>[
-        'My Students',
-        'Take Attendance',
-        'Assessments',
-        'Bulk Assessments',
-        'Question Bank',
-        'AI Question Generator',
-        'Mark Work',
-        'OMR Sheets',
-        'Learning Gaps',
-        'Interventions',
-        'Assignments',
-        'Parent Messages',
-        'Announcements',
-        'Academic Calendar',
-        'Transcripts',
-        'Remarks Bank',
-        'CSV Report Cards',
-        'Class Analysis',
-        'Student Analysis',
-        'Assessment Reports',
-        'Notification Settings',
-      ]));
+      expect(
+        teacher,
+        containsAll(<String>[
+          'My Students',
+          'Take Attendance',
+          'Assessments',
+          'Bulk Assessments',
+          'Question Bank',
+          'AI Question Generator',
+          'Mark Work',
+          'OMR Sheets',
+          'Learning Gaps',
+          'Interventions',
+          'Assignments',
+          'Parent Messages',
+          'Announcements',
+          'Academic Calendar',
+          'Transcripts',
+          'Remarks Bank',
+          'CSV Report Cards',
+          'Class Analysis',
+          'Student Analysis',
+          'Assessment Reports',
+          'Notification Settings',
+        ]),
+      );
       expect(teacher, isNot(contains('Audit Log')));
       expect(teacher, isNot(contains('Scoring Profiles')));
       expect(teacher, isNot(contains('Teacher Reports')));
@@ -131,9 +144,18 @@ void main() {
 
     test('parent only sees their children surfaces', () {
       final parent = labels(AppRole.parent);
-      expect(parent, ['Arrival / Departure', 'Results & Reports',
-        'Attendance', 'Link a Child', 'Teacher Feedback', 'Announcements',
-        'My Fees', 'Canteen', 'Notification Settings']);
+      expect(parent, [
+        'Arrival / Departure',
+        'Results & Reports',
+        'Attendance',
+        'Link a Child',
+        'Teacher Feedback',
+        'Announcements',
+        'Events & RSVPs',
+        'My Fees',
+        'Canteen',
+        'Notification Settings',
+      ]);
       expect(parent, isNot(contains('Audit Log')));
       expect(parent, isNot(contains('Question Bank')));
       expect(parent, isNot(contains('Assignments')));
@@ -142,10 +164,20 @@ void main() {
 
     test('student only sees their own learning surfaces', () {
       final student = labels(AppRole.student);
-      expect(student, ['My Profile', 'My Results', 'Announcements',
-        'Academic Calendar', 'Assignments', 'Study Hub',
+      expect(student, [
+        'My Profile',
+        'My Results',
+        'Announcements',
+        'Events & RSVPs',
+        'Academic Calendar',
+        'Assignments',
+        'Study Hub',
         if (kBecePrepEnabled) 'BECE / WASSCE',
-        'My Fees', 'Canteen', 'My ID', 'Notification Settings']);
+        'My Fees',
+        'Canteen',
+        'My ID',
+        'Notification Settings',
+      ]);
       expect(student, isNot(contains('Audit Log')));
       expect(student, isNot(contains('Question Bank')));
       expect(student, isNot(contains('Fees & Payments')));
@@ -154,13 +186,30 @@ void main() {
 
     test('staff sees supporting duties only — no marking/admin', () {
       final staff = labels(AppRole.staff);
-      expect(staff, containsAll(<String>[
-        'Attendance', 'Check-in', 'Safety Gate', 'Assessments',
-        'Question Bank', 'Announcements', 'Transcripts', 'Remarks Bank',
-        'CSV Report Cards', 'Class Analysis', 'Student Analysis',
-        'Assessment Reports', 'Activity Feed', 'Canteen', 'Compliance',
-        'Inventory', 'Retail POS', 'OMR Sheets', 'Notification Settings',
-      ]));
+      expect(
+        staff,
+        containsAll(<String>[
+          'Attendance',
+          'Check-in',
+          'Safety Gate',
+          'Assessments',
+          'Question Bank',
+          'Announcements',
+          'Transcripts',
+          'Remarks Bank',
+          'CSV Report Cards',
+          'Class Analysis',
+          'Student Analysis',
+          'Assessment Reports',
+          'Activity Feed',
+          'Canteen',
+          'Compliance',
+          'Inventory',
+          'Retail POS',
+          'OMR Sheets',
+          'Notification Settings',
+        ]),
+      );
       expect(staff, isNot(contains('Mark Work')));
       expect(staff, isNot(contains('Audit Log')));
       expect(staff, isNot(contains('My Students')));
@@ -263,46 +312,73 @@ void main() {
       expect(grid, isNot(contains('Activity Feed')));
       expect(grid, isNot(contains('Compliance')));
       // Classroom modules stay.
-      expect(grid, containsAll(<String>[
-        'Students', 'Assessments', 'Mark Work', 'OMR Sheets',
-      ]));
+      expect(
+        grid,
+        containsAll(<String>[
+          'Students',
+          'Assessments',
+          'Mark Work',
+          'OMR Sheets',
+        ]),
+      );
     });
 
     test('a normal school keeps the full grid', () {
       Capabilities.currentKind = SchoolKind.school;
       final grid = modulesFor(AppRole.schoolAdmin).map((m) => m.label).toList();
-      expect(grid, containsAll(<String>['Fees & Payments', 'Audit Log', 'SMS to Parents']));
+      expect(
+        grid,
+        containsAll(<String>['Fees & Payments', 'Audit Log', 'SMS to Parents']),
+      );
     });
   });
 
   group('dashboardFor(user) — role routing', () {
     test('leaders route to the admin dashboard', () {
-      expect(dashboardFor(userWith(AppRole.superAdmin)),
-          isA<AdminDashboard>());
-      expect(dashboardFor(userWith(AppRole.schoolAdmin)),
-          isA<AdminDashboard>());
-      expect(dashboardFor(userWith(AppRole.headteacher)),
-          isA<AdminDashboard>());
+      expect(dashboardFor(userWith(AppRole.superAdmin)), isA<AdminDashboard>());
+      expect(
+        dashboardFor(userWith(AppRole.schoolAdmin)),
+        isA<AdminDashboard>(),
+      );
+      expect(
+        dashboardFor(userWith(AppRole.headteacher)),
+        isA<AdminDashboard>(),
+      );
     });
-    test('teacher / parent / student / staff route to their own dashboards',
-        () {
-      expect(dashboardFor(userWith(AppRole.teacher)), isA<TeacherDashboard>());
-      expect(dashboardFor(userWith(AppRole.parent)), isA<ParentDashboard>());
-      expect(dashboardFor(userWith(AppRole.student)), isA<StudentDashboard>());
-      expect(dashboardFor(userWith(AppRole.staff)), isA<StaffDashboard>());
-      expect(dashboardFor(userWith(AppRole.educationAuthority)),
-          isA<StaffDashboard>());
-      expect(dashboardFor(userWith(AppRole.contentEditor)),
-          isA<ContentEditorDashboard>());
-      expect(dashboardFor(userWith(AppRole.accountant)),
-          isA<AccountantDashboard>());
-    });
+    test(
+      'teacher / parent / student / staff route to their own dashboards',
+      () {
+        expect(
+          dashboardFor(userWith(AppRole.teacher)),
+          isA<TeacherDashboard>(),
+        );
+        expect(dashboardFor(userWith(AppRole.parent)), isA<ParentDashboard>());
+        expect(
+          dashboardFor(userWith(AppRole.student)),
+          isA<StudentDashboard>(),
+        );
+        expect(dashboardFor(userWith(AppRole.staff)), isA<StaffDashboard>());
+        expect(
+          dashboardFor(userWith(AppRole.educationAuthority)),
+          isA<StaffDashboard>(),
+        );
+        expect(
+          dashboardFor(userWith(AppRole.contentEditor)),
+          isA<ContentEditorDashboard>(),
+        );
+        expect(
+          dashboardFor(userWith(AppRole.accountant)),
+          isA<AccountantDashboard>(),
+        );
+      },
+    );
   });
 
   group('role capabilities', () {
     test('student lifecycle is admin-only', () {
       for (final r in AppRole.values) {
-        final expected = r == AppRole.superAdmin ||
+        final expected =
+            r == AppRole.superAdmin ||
             r == AppRole.schoolAdmin ||
             r == AppRole.headteacher;
         expect(r.canAdministerStudents, expected, reason: '$r');
@@ -311,24 +387,32 @@ void main() {
 
     test('assessment/assignment/question creation is teacher+', () {
       for (final r in AppRole.values) {
-        final expected = r == AppRole.superAdmin ||
+        final expected =
+            r == AppRole.superAdmin ||
             r == AppRole.schoolAdmin ||
             r == AppRole.headteacher ||
             r == AppRole.teacher;
         expect(r.canCreateAssessments, expected, reason: '$r');
         // A curriculum editor may write the question bank without being able
         // to create assessments.
-        expect(r.canManageQuestionBank, expected || r.isContentEditor,
-            reason: '$r');
+        expect(
+          r.canManageQuestionBank,
+          expected || r.isContentEditor,
+          reason: '$r',
+        );
         expect(r.canCreateAssignments, expected, reason: '$r');
-        expect(r.canManageResources, r.isSchoolStaff || r.isContentEditor,
-            reason: '$r');
+        expect(
+          r.canManageResources,
+          r.isSchoolStaff || r.isContentEditor,
+          reason: '$r',
+        );
       }
     });
 
     test('exam-type assessment creation is school leaders only', () {
       for (final r in AppRole.values) {
-        final leader = r == AppRole.superAdmin ||
+        final leader =
+            r == AppRole.superAdmin ||
             r == AppRole.schoolAdmin ||
             r == AppRole.headteacher;
         expect(r.canCreateExams, leader, reason: '$r');
@@ -345,8 +429,11 @@ void main() {
           AssessmentType.vacation,
         };
         for (final t in teacherWork) {
-          expect(r.canCreateAssessmentOf(t), r.canCreateAssessments,
-              reason: '$r x $t');
+          expect(
+            r.canCreateAssessmentOf(t),
+            r.canCreateAssessments,
+            reason: '$r x $t',
+          );
         }
       }
     });
@@ -362,7 +449,8 @@ void main() {
 
     test('audit visibility is leaders only', () {
       for (final r in AppRole.values) {
-        final expected = r == AppRole.superAdmin ||
+        final expected =
+            r == AppRole.superAdmin ||
             r == AppRole.schoolAdmin ||
             r == AppRole.headteacher;
         expect(r.canViewAudit, expected, reason: '$r');
@@ -384,14 +472,18 @@ void main() {
 
     test('finance capabilities follow the server allow-lists', () {
       for (final r in AppRole.values) {
-        final manager = r == AppRole.superAdmin ||
+        final manager =
+            r == AppRole.superAdmin ||
             r == AppRole.schoolAdmin ||
             r == AppRole.headteacher ||
             r == AppRole.accountant;
         expect(r.canManageFees, manager, reason: '$r canManageFees');
         expect(r.canViewFeeAnalytics, manager, reason: '$r analytics');
-        expect(r.canRecordPayments, r.isSchoolStaff || manager,
-            reason: '$r canRecordPayments');
+        expect(
+          r.canRecordPayments,
+          r.isSchoolStaff || manager,
+          reason: '$r canRecordPayments',
+        );
       }
       // The bursar sees money but not pupils, marks or the audit trail.
       expect(AppRole.accountant.isFinanceStaff, isTrue);
@@ -424,8 +516,11 @@ void main() {
         expect(r.canPublishReportCards, leader, reason: '$r publish');
         expect(r.canManageReportTemplates, leader, reason: '$r templates');
         expect(r.canWriteRemarks, teacherPlus, reason: '$r remarks');
-        expect(r.canUseIndependentReports, r.isSchoolStaff,
-            reason: '$r independent');
+        expect(
+          r.canUseIndependentReports,
+          r.isSchoolStaff,
+          reason: '$r independent',
+        );
       }
       expect(AppRole.superAdmin.isSchoolLeader, isTrue);
       expect(AppRole.schoolAdmin.isSchoolLeader, isTrue);
@@ -443,15 +538,27 @@ void main() {
         final leader = r.isSchoolLeader;
         final academic = r.isSchoolStaff;
         final teacherPlus = leader || r == AppRole.teacher;
-        expect(r.canReadAssessmentAnalytics, academic,
-            reason: '$r read analytics');
-        expect(r.canManageScoringProfiles, leader,
-            reason: '$r scoring profiles');
+        expect(
+          r.canReadAssessmentAnalytics,
+          academic,
+          reason: '$r read analytics',
+        );
+        expect(
+          r.canManageScoringProfiles,
+          leader,
+          reason: '$r scoring profiles',
+        );
         expect(r.canReadTeacherReports, leader, reason: '$r teacher reports');
-        expect(r.canReadActivity, leader || r == AppRole.staff,
-            reason: '$r activity');
-        expect(r.canNotifyGuardians, teacherPlus,
-            reason: '$r notify guardians');
+        expect(
+          r.canReadActivity,
+          leader || r == AppRole.staff,
+          reason: '$r activity',
+        );
+        expect(
+          r.canNotifyGuardians,
+          teacherPlus,
+          reason: '$r notify guardians',
+        );
       }
       // The bursar and curriculum editor never see marks or the audit feed.
       expect(AppRole.accountant.canReadAssessmentAnalytics, isFalse);
@@ -470,8 +577,9 @@ void main() {
   });
 
   group('registration', () {
-    testWidgets('lets a user self-register only as teacher/parent/student',
-        (tester) async {
+    testWidgets('lets a user self-register only as teacher/parent/student', (
+      tester,
+    ) async {
       await tester.pumpWidget(const MaterialApp(home: RegisterScreen()));
       await tester.pumpAndSettle();
 

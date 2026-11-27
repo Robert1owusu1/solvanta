@@ -1,6 +1,6 @@
 # Independent teacher workspaces — multi-teacher plan
 
-Status: **IT-1, IT-2 and IT-3 shipped 2026-11-18**; IT-4…IT-5 planned. See each
+Status: **IT-1 … IT-5 all shipped** (IT-4 and IT-5 on 2026-11-19). See each
 phase for the current state and the decision log in §2 for what the product
 owner confirmed.
 Scope: an independent teacher's workspace (`school.kind = independent`) grows from
@@ -54,10 +54,12 @@ Read these first; the plan builds on them rather than replacing them.
   (`structureWriters` = super admin, school admin, headteacher).
 - Teacher allocations: `/api/staff/assignments` (`StaffAssignment`:
   user, class, subject, year, term, `isMainTeacher`), same writers.
-- A **teacher's scope is one class**: `users.class_id`, read as `u.ClassID` by
-  students, records, analytics, marking schemes, questions and assignments
-  (see the list in §IT-3). Staff allocations exist but the read scope ignores
-  them.
+- A **teacher's scope is their main class plus staff allocations**:
+  `users.class_id` combined with `staff_assignments` through the server's
+  `teacherClassIDs` / `teacherCoversClass` helpers (see §IT-3). Students,
+  records, analytics, marking schemes, questions, assignments and attendance
+  all read through that scope. A teacher with no allocation keeps exactly the
+  old single-main-class behaviour.
 
 ### Assessments
 
@@ -65,17 +67,20 @@ Read these first; the plan builds on them rather than replacing them.
   (`updateAssessment`, `backend/internal/httpapi/sync.go`).
 - `listAssessments` returns **every** assessment to school staff (teachers
   included), so "all uploaded papers are there" is already true.
-- The client can create an assessment (`AssessmentBuilderScreen`) but has **no
-  edit path**: the list only opens results/capture and the marking scheme.
-- `updateAssessment` writes an audit row: `assessment.update`.
-- The audit module is denied to independent workspaces, but the row is still
-  stored in the tenant's audit chain.
+- `AssessmentBuilderScreen` both creates and edits: it prefills an existing
+  paper, keeps its id on save (so scores stay attached) and the list offers
+  **Edit** only to its uploader (or a school leader in a normal school).
+- Editing a paper is **not audited** (decision 9): creation and marking keep
+  their `assessment.create` / `marking.*` / `score.*` rows.
+- `assessments.created_by_id` stores the uploader's `USR-…` id; legacy rows
+  with an empty id fall back to a case-insensitive `created_by` name match
+  (`assessmentAuthoredBy`). A legacy paper's successful edit backfills the id.
 
 ### Existing tests to keep green
 
 - Backend: `backend/internal/httpapi/independent_test.go`, `rbac_test.go`,
   `billing_test.go`, `transfers_test.go`, `audit_fixes_test.go`,
-  `postgres_integration_test.go`.
+  `assessments_edit_test.go`, `postgres_integration_test.go`.
 - Client: `test/features/auth/capabilities_test.dart`,
   `test/billing_plan_test.dart`, `test/rbac_access_test.dart`,
   `test/schools_screen_test.dart`, `test/assessment_*`, `test/students*`.
@@ -129,11 +134,11 @@ Confirmed by the product owner on 2026-11-18. Superseded decisions are marked
    another teacher's paper. Editing keeps the id and the recorded scores; the
    builder warns when questions changed on a paper that already has marks but
    never blocks.
-   - Enforcement needs a stable actor id. `Assessment.CreatedBy` is currently
-     the uploader's **name** (`u.Name`), which is not safe for authorisation.
-     IT-4 adds `createdById` (the `USR-…` id) on create, returns it, and
-     accepts a legacy paper only when `createdById` is empty and `CreatedBy`
-     matches the caller's name.
+   - Enforcement uses a stable actor id. `assessments.created_by_id` stores
+     the uploader's `USR-…` id; it is set on create, returned as `createdById`,
+     and a legacy paper is accepted only when `createdById` is empty and
+     `createdBy` matches the caller's name. A successful legacy edit backfills
+     the id.
    - Leaders in a normal school keep their existing behaviour: a schoolAdmin or
      headteacher may edit any paper for exam-integrity reasons.
 8. **A teacher may only upload for a subject they teach — new.** Creating or
@@ -484,7 +489,7 @@ Acceptance
 
 ---
 
-### IT-4 — Assessments: visible to all, editable by their uploader, subject-scoped
+### IT-4 — Assessments: visible to all, editable by their uploader, subject-scoped — **shipped 2026-11-19**
 
 Goal: every uploaded paper stays available to the whole workspace, but only the
 teacher who uploaded it can change it, and a teacher can only upload papers for
@@ -554,7 +559,46 @@ Client
   surfaces the 403; fields prefill; the list still shows every paper; no audit
   call is made (repository-level assertion); subject restrictions apply.
 
-Acceptance
+Implementation notes (2026-11-19, as shipped)
+
+- Migration `028_assessment_author.sql` adds nullable `assessments.created_by_id`;
+  `store/postgres.go` scans it with `COALESCE(...,'')` and upserts it, and the
+  memory store carries it on the struct. `domain.Assessment.CreatedByID` is
+  `json:"createdById,omitempty"`.
+- `createAssessment` and the bulk row writer force `CreatedBy = u.Name` and
+  `CreatedByID = u.ID`; a client-sent author is never trusted. `updateAssessment`
+  carries both fields over from the stored paper and backfills the id when a
+  legacy paper is edited through the name fallback, so an edit can never
+  re-attribute a paper.
+- The uploader rule is enforced before the body is read: a plain teacher must
+  be the uploader; in an independent workspace the same applies to the owner and
+  the co-admin; a normal school's `schoolAdmin`/`headteacher` keep their
+  exam-integrity override; `superAdmin` is exempt as the platform operator.
+  `assessmentAuthoredBy` is the one place that compares `createdById`, falling
+  back to a trimmed, case-insensitive display-name match for legacy rows.
+- `updateAssessment` also applies the class and subject scope: a teacher cannot
+  move a paper to a class outside `teacherClassIDs`, and cannot change its
+  subject unless they teach it — except that the paper's existing subject stays
+  allowed for its author. `s.audit(c, "assessment.update", …)` was removed;
+  `assessment.create`, `submission.submit`, `marking.verdicts` and score rows
+  remain.
+- `teacherTeachesSubject` is shared by create, bulk create, update and the
+  marking-scheme create/edit/delete paths. It checks the teacher's staff
+  allocations first, then the class-subject configuration for the paper's
+  class, then falls back to "unconfigured workspace" (no restriction) — so a
+  school with no allocations behaves exactly as before, while an independent
+  workspace that configured subjects is enforced.
+- Client: `Assessment.createdById`; `AssessmentPermissions.authoredBy` /
+  `canEdit` mirror the API (including the independent exception);
+  `TeacherScope.allowedSubjects` / `subjectsFor` mirror the subject rule and
+  fall back to "no restriction" offline. `AssessmentBuilderScreen(existing:)`
+  prefills every field, keeps the id and date, and warns (never blocks) when the
+  question set changed on a paper with recorded marks. The list adds **Edit** to
+  the phone row, the grid card and the desktop row menu only when `canEdit` is
+  true. A server refusal still reaches the user through the app's global
+  rejection SnackBar; the local edit is replaced on the next pull.
+
+Acceptance (met)
 
 - Every member sees every paper, including after marks exist.
 - Only the uploader can change a paper; another teacher's edit is refused with
@@ -567,7 +611,7 @@ Acceptance
 
 ---
 
-### IT-5 — Hardening, transfer and release
+### IT-5 — Hardening, transfer and release — **shipped 2026-11-19**
 
 Goal: the multi-teacher workspace survives the edges: transferring into a real
 school, erasing a workspace, plan changes, and a release.
@@ -612,7 +656,38 @@ Docs and release
   `firebase appdistribution:distribute`. Remember App Distribution needs tester
   emails or a group; without them the upload succeeds and no invite is sent.
 
-Acceptance
+Implementation notes (2026-11-19, as shipped)
+
+- **Transfer** (`transfers.go`): `teachingAccounts` lists the owner, the one
+  co-admin and every teacher. The preview counts them (`counts.teachers`),
+  returns the list, and reports `emailClash` per teacher plus
+  `unassignableClass` for a dangling class/allocation. Execute moves every
+  teaching account with an id remap when needed, keeps their main class
+  (`users.class_id`) and copies their staff allocations (class, subject, term,
+  main-teacher flag) — an academic year absent from the destination is cleared
+  rather than left dangling. Every account is downgraded to `teacher`. An email
+  already in the destination, or already owned by a third tenant, marks **that
+  teacher** as skipped: the move continues and the response lists
+  `teachers`/`skipped`. The workspace is archived and suspended as before. The
+  transfer screen shows the teacher count and lists skipped accounts.
+- **Erasure** (`meDelete`): a solo independent owner may delete their account;
+  the empty workspace is then suspended so its rows are unreachable. An owner
+  with teammates gets `409` and is told to remove them, hand the workspace over,
+  or transfer it to a school.
+- **Ownership transfer**: `POST /api/team/:id/owner` (owner only) promotes the
+  target to `schoolAdmin`, updates `school.ownerUserId`, and drops the former
+  owner to `teacher` in the same operation; audits `team.owner`. My Team offers
+  **Make workspace owner** to the owner and closes the screen after the handover.
+- **Billing**: `GET /api/billing/me` now includes the `teachers` seat count;
+  My Plan's usage card shows it next to Students/Classes/AI/Exports, and the
+  limits card keeps "Teachers (including you)". My Classes checks
+  `max_classes` against the live plan and, at the limit, shows an upgrade card
+  and refuses to open the add/add-streams dialogs without offering **See plans**
+  (the API still enforces the limit).
+- **Data protection**: §8 documents the controller/processor split and where
+  each party accepts the notice.
+
+Acceptance (met)
 
 - A three-teacher workspace can be transferred into a school; every teacher is
   either moved with their classes or explicitly listed as skipped, and nothing
@@ -638,6 +713,8 @@ Acceptance
 | See all assessments | yes | yes | yes | all staff |
 | Audit log | no (independent) | no | no | leaders |
 | Parent/student/guardian accounts | no | no | no | admin + `staff.manage` |
+| Hand the workspace to a teammate | yes (owner only) | no | no | n/a |
+| Delete own account | yes when solo | yes | yes | existing rules |
 
 Notes:
 
@@ -658,10 +735,11 @@ Notes:
   - teacher accounts are existing `users` rows (the co-admin is the same row
     with role `schoolAdmin`);
   - `max_teachers` is a plan JSON limit, not a column.
-- **IT-4 needs one migration**: `028_assessment_author.sql` adds
+- **IT-4 added one migration**: `028_assessment_author.sql` adds
   `assessments.created_by_id TEXT` (the uploader's `USR-…` id). `created_by`
   keeps the display name, so reports and legacy papers are unaffected. No
-  backfill is possible for old rows; they fall back to the name match.
+  backfill is possible for old rows; they fall back to the name match and the
+  next successful edit writes the id.
 - If invitations (email/link) are added later, that needs a table
   (`workspace_invites`, migration `029_*.sql`). Owner-set passwords avoid it.
 - The local store mirrors users, classes, staff allocations and assessments, so
@@ -684,9 +762,10 @@ Notes:
 6. **Co-admin** — resolved: exactly one, appointed by the owner, same powers
    except ownership transfer/erasure and appointing another co-admin.
 7. **Transfer** — resolved: the whole team moves into the destination school.
-8. **Ownership transfer** (optional, IT-5) remains open: should the owner be able
-   to hand the workspace to the co-admin? Recommended yes; not needed for
-   IT-1…IT-4.
+8. **Ownership transfer** — resolved: yes. The owner may hand the workspace to
+   the co-admin or a teacher with `POST /api/team/:id/owner`; the new owner
+   becomes `schoolAdmin`, the former owner becomes `teacher`, and `team.owner`
+   is audited.
 
 
 ## 7. How to continue (handoff checklist)
@@ -710,3 +789,34 @@ Notes:
    bloats the diff.
 8. Phase exit = code + tests + CHANGELOG + this document updated (mark the phase
    done and record any decision that changed).
+
+---
+
+## 8. Data protection for a shared workspace
+
+A shared independent workspace processes the same pupil data a school does, so
+the roles are written down rather than implied:
+
+- **The workspace owner is the data controller.** They registered the
+  workspace, accept the data-protection notice on its creation
+  (`school.dataProtectionAcceptedAt`), decide who joins, and are accountable
+  for what the team records. The co-admin acts for the owner while they are
+  away but does not become the controller; handing the workspace over
+  (`POST /api/team/:id/owner`) moves the controller role to the new owner.
+- **Teammates are processors under the owner's instruction.** Their accounts are
+  created by the owner, they see only the classes assigned to them (§IT-3), and
+  their access ends when the owner suspends the account or removes the
+  workspace. The sign-in screen links every teammate to the same notice, and a
+  teammate sees it on first sign-in.
+- **SOLVANTA is the processor/platform.** It stores the workspace's data in the
+  workspace's own tenant, serves the owner a copy on request
+  (`GET /api/me/export`), and erases an account on request (`DELETE /api/me`).
+- **Erasure and transfer.** An owner cannot delete their account while
+  teammates exist (remove them, hand the workspace over, or transfer it to a
+  school); a solo owner may close the workspace, after which it is suspended.
+  Transferring the workspace into a school moves every teacher and allocation,
+  archives the source read-only and reports any teacher skipped on an email
+  clash, so no controller is left with orphaned data.
+- **Minimisation.** A teammate never gets parent/student/guardian accounts,
+  fees, the audit log or school-wide analytics in an independent workspace
+  (`independentDenied`); those remain school-only features.

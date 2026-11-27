@@ -8,6 +8,276 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Class and pupil performance analysis. The class overview now reports the
+  previous-term average, the school's own performance bands, a grade
+  distribution, and counts of pupils performing / needing help / not doing
+  well. New projections add per-subject averages, pass and on-track rates, and
+  exercise / homework / class-test / quiz / examination averages. The
+  assignments module is analysed as homework: completion and, where an
+  assignment was marked through a finalized marking draft, the marked average.
+  Pupils carry a plain-language status with reasons (weak subject, attendance,
+  incomplete homework), a trend and homework coverage; the pupil page shows
+  subject bars, category bars, a paper-by-paper line, weak topics and the same
+  status. Performance bands are school-configurable per grading scheme
+  (`performanceOnTrackAt` / `performanceCriticalBelow`, falling back to the
+  parent-meeting / repeat marks, then 50 / 40), not a platform-wide 60/40 rule.
+  Charts use the existing dashboard chart primitives, extracted to
+  `lib/core/ui/charts.dart`, plus a donut and sparkline; no second chart
+  library was added. Tests: `backend/internal/domain/performance_test.go`,
+  `backend/internal/httpapi/class_performance_test.go`, and the extended
+  `test/analytics_parity_test.dart`.
+
+### Security
+
+- Session and credential hardening. Bearer tokens now carry the account's
+  `token_version`; a password change/reset, an admin reset or a staff ban
+  increments it, so tokens issued earlier are refused on every process and
+  after a restart. Production requires a `SECRET` of at least 32 characters.
+  Ordinary logout still revokes the current JTI, and a short-lived password
+  reset/MFA challenge is version-bound too. Migration
+  `033_user_token_version.sql`.
+- The Flutter client stores the bearer token in the platform
+  keystore/keychain (`flutter_secure_storage`) and removes any legacy
+  SharedPreferences copy. Release builds refuse a non-loopback `http://` API.
+- Analytics scope hardening. `at-risk` now requires a teacher's own class (or a
+  named class for leaders), `class-gaps`, pupil results and weak-topic reads
+  verify teacher class coverage, and class/pupil analytics keep using the
+  school-scoped store. Parent reads remain limited to the students linked to
+  their account. Added cross-class and parent-child regression tests.
+- Teacher data scope extended to report cards, attendance, gate events,
+  interventions, assessment detail/results/blueprint, assignment completion and
+  assignment listings. Gate, attendance, intervention and assignment lists are
+  now filtered by the same linked-student/class set; unknown roles default to
+  no pupil data.
+- Upload hardening: image uploads are sniffed and restricted to
+  JPEG/PNG/WebP/GIF/HEIC; SVG/HTML is refused.
+- Outbound SSRF hardening: production webhooks and web-push endpoints must be
+  public HTTPS; the delivery client blocks loopback/private/link-local
+  addresses at dial time, including redirects and DNS rebinding.
+- Spreadsheet formula injection is neutralised in canteen, inventory, retail,
+  compliance and teacher-report CSV exports (and already in client exports).
+- All `/api/*` and `/auth/*` responses are `no-store`; production `/health`
+  hides raw database errors; metrics token comparison is constant-time; the
+  HTTP server now has read-header/read/write/idle timeouts; production CORS
+  origins must be HTTPS; webhook URLs cannot embed credentials.
+- `govulncheck ./...`: no reachable vulnerabilities. See `docs/SECURITY.md`.
+
+### Added — marking, AI and storage
+
+- Durable AI evaluation queue. `ai_jobs` is now the queue: a worker claims a
+  queued row atomically (`FOR UPDATE SKIP LOCKED` in PostgreSQL), marks it
+  processing, and completes/fails it; a processing row older than ten minutes
+  is reclaimable, and retries are capped at three. The in-process channel is
+  gone, so a restart or a second application process does not lose or duplicate
+  a paper. Migration `032_ai_jobs.sql`; tests:
+  `backend/internal/store/ai_jobs_test.go`,
+  `backend/internal/store/ai_jobs_pg_test.go`,
+  `backend/internal/httpapi/ai_queue_test.go`.
+
+- AI accuracy and cost harness. `go run ./cmd/markingaccuracy -fixture …`
+  evaluates anonymized scripts against teacher-approved reference marks and
+  reports exact agreement, mean absolute error, false awards, missed marks,
+  review rate, tokens, estimated cost and model usage. The fixture is supplied
+  by the school/examiner. See `docs/AI_ACCURACY.md`.
+
+- AI answer evaluation behind a provider abstraction (Gemini first). A marking
+  draft can now be requested with `useAi: true`; the server routes each
+  question between an economical and a complex model, escalates low-confidence
+  or invalid results, validates the JSON against the marking scheme, and turns
+  the result into the same reviewable draft the matching engine produces.
+  Invalid or missing output is never a mark: the question is flagged for the
+  teacher. The provider is optional — without `GEMINI_API_KEY` AI marking is
+  refused with a clear 503 while the deterministic engine keeps working.
+  Prompt safety treats the student answer as untrusted data; no student name is
+  sent. Every attempt is written to the append-only `ai_usage` ledger (tokens,
+  model, duration, retries, cost in pesewas, status), exposed by
+  `GET /api/ai/usage` to school leaders; `GET /api/ai/status` reports the safe
+  model/routing summary. Configurable model IDs, routing mode, confidence
+  threshold, timeouts, concurrency and per-model pricing are documented in
+  `backend/README.md` and `.env.example`. Drafts carry `evaluator`, `aiModel`,
+  `aiCostPesewas`, `aiConfidence`, warnings, and per-question confidence,
+  explanation and expected answer; the review screen shows them, polls a
+  `processing` draft and refuses to edit a `failed` one. It also lets the
+  teacher correct the extracted text — the engine's original reading is kept
+  beside the correction, never overwritten. A `requestId` makes a
+  retried draft create idempotent, so a lost response cannot buy the same AI
+  paper twice. Marking Dashboard → AI marking shows the provider, models,
+  routing and the spend ledger. A processing paper left behind by a restart is
+  re-enqueued on boot and by a five-minute recovery pass, so a teacher is not
+  left waiting forever; an in-flight map prevents the same paper being claimed
+  twice. Migration `029_ai_marking.sql`. Tests:
+  `backend/internal/ai/ai_test.go`,
+  `backend/internal/httpapi/ai_marking_test.go`, and the extended
+  `test/marking_review_test.dart`.
+
+- Student-by-student marking workspace. Opening an assessment now shows the
+  class roster with status (`not started`, `uploaded`, `processing`, `awaiting
+  review`, `needs attention`, `completed`), search by name or admission number,
+  status filters, marks and a `x of y marked` progress bar. One student opens a
+  paper screen with multi-page camera/gallery capture, crop/rotate, reorder,
+  remove and re-capture; **Process whole paper** reads every captured page through
+  the OCR provider, links answers to the scheme and creates one draft (AI when
+  configured, the matching engine otherwise). Previous/next move through the
+  filtered roster without returning to the assessment. A paper that already
+  has a recorded result is refused rather than silently overwritten. The
+  untouched capture is kept beside the cropped page (tap the thumbnail to view
+  it), so processing never destroys the original evidence. Backend:
+  `GET /api/assessments/:id/marking-workspace` and
+  `POST /api/assessments/:id/students/:studentId/process`; tests:
+  `backend/internal/httpapi/marking_workspace_test.go` and
+  `test/marking_workspace_test.dart`.
+
+- Assignment captures keep the untouched camera photo beside the cropped,
+  straightened page. The page image and its original are separate variants on
+  `PUT/GET /api/assignment-submissions/:id/pages/:page/image`
+  (`?variant=original`), so a crop or rotation can never destroy the evidence.
+  Offline retries carry the variant through the parked-photo queue. Tests:
+  `backend/internal/httpapi/assignment_submission_test.go`.
+
+- Printable examination papers and personalized answer sheets. A teacher can
+  print the assessment's paper as an A4 PDF (school branding, title, subject,
+  class, date, instructions, question numbers, marks, options and ruled answer
+  space; no answer key) from the marking workspace. Each student's answer sheet
+  carries their name/admission number, a frozen unique submission id and a
+  Code 39 barcode drawn as PDF vector bars, so a scanned page can be tied back
+  to the correct paper. A sheet is refused after the student already has a
+  recorded result. Endpoints:
+  `GET /api/assessments/:id/paper.pdf` and
+  `GET /api/assessments/:id/students/:studentId/answer-sheet.pdf`; tests:
+  `backend/internal/httpapi/paper_export_test.go`.
+
+- Marking scheme rubric presets. The scheme editor can insert an editable
+  essay, diagram, mathematics or short-answer rubric whose criteria and marks
+  sum exactly to the question total. The criteria are what the AI evaluation
+  prompt receives, so a teacher can configure content, organisation, language,
+  labels, method, working and final-answer weighting without hand-building
+  every row.
+
+- Reopening approved papers. A finalized marking draft can be reopened by the
+  teacher whose class it is (a finished term, or a classroom paper the leader
+  cannot normally finalize, needs a school leader). The
+  recorded result stays in place until the paper is finalized again; the
+  previous question marks go to the audit trail, and the review screen starts
+  from the approved marks rather than a blank page. If a report card was
+  already published for that term, the finalizing teacher is warned that the
+  card is out of date and must be republished. `POST
+  /api/marking-drafts/:id/reopen`; tests:
+  `backend/internal/httpapi/marking_finalize_test.go`,
+  `backend/internal/httpapi/leader_reopen_test.go`,
+  `test/marking_review_test.dart`.
+
+- Parent result-release policy. A school profile now carries `resultRelease`:
+  `immediate` (the historical default) or `published`. Under `published`,
+  parent analytics, the live report card and marking feedback stay hidden
+  until a report card is published for the student's term, and the finalize
+  notification says the result is waiting for release instead of disclosing
+  the score. The School admin screen exposes the choice. Migration
+  `030_result_release.sql`; tests: `backend/internal/httpapi/result_release_test.go`,
+  `test/result_release_test.dart`.
+
+- Alternative PaddleOCR provider. `PADDLE_OCR_URL` (with optional
+  `PADDLE_OCR_API_KEY`) enables a PaddleOCR-compatible JSON endpoint selected
+  per page with `ocrProvider="paddle"`; it is not a subject default, so the
+  existing Mathematics/plain-text routing is unchanged. The response may carry
+  word-level text and positions, exposed as `words` in the OCR summary. Test:
+  `backend/internal/ocr/paddle_test.go`.
+
+- Object storage seam for examination images. Setting `OBJECT_STORE_DIR`
+  writes scan pages and assignment-page photos to a school-scoped filesystem
+  directory instead of PostgreSQL `BYTEA`; an S3-compatible bucket can be used
+  instead with `OBJECT_STORE_URL`/`OBJECT_STORE_BUCKET`/access keys. The
+  handlers use an `objects.Store` interface. The filesystem store rejects
+  traversal, uses `0600`/`0700` permissions and removes a school's directory on
+  deletion; the S3 adapter prefixes every key with the school id and deletes
+  only that prefix. Empty keeps the legacy database store for
+  development/tests; production logs a warning. Tests:
+  `backend/internal/objects/objects_test.go`,
+  `backend/internal/objects/s3_test.go`.
+
+- Stale report-card detection. `GET /api/report-cards/stale` (school leaders)
+  recomputes each published card's live subjects, overall grade, attendance and
+  remarks and lists any that no longer match the frozen snapshot. The publish
+  screen shows a warning list; choosing a card fills the student and term so
+  the school can publish a corrected version. This catches manual score
+  corrections as well as reopened marking drafts. Tests:
+  `backend/internal/httpapi/result_release_test.go` and
+  `test/reports_parity_test.dart`.
+
+- AI page allowance. The plan's `ai_pages_per_month` limit is now enforced on
+  AI draft creation and whole-paper processing, counting distinct student
+  papers in the current month so retries on the same paper do not consume a
+  second allowance. Testing mode and unlimited plans still pass. Tests:
+  `backend/internal/httpapi/ai_limit_test.go`.
+
+- Events and RSVPs (roadmap 3). Staff post a class or school-wide event
+  (school-wide is leadership-only) with date, time, place, an optional reply
+  deadline and up to ten short questions. Parents and pupils reply **going /
+  not going** with guests, form answers and a note; one reply per pupil is
+  student-scoped, so a family sees only its own while staff see the roll-up,
+  response counts, a progress bar and a CSV export. New reply-requesting events
+  notify each guardian once per child through the existing notification
+  pipeline; edits do not re-notify. Replies stop at the deadline or when the
+  event is closed or cancelled, and deleting an event deletes its replies. The
+  module is hidden for independent workspaces (no parent accounts), matching
+  the API's `events` gate. Tests: `backend/internal/httpapi/events_test.go`,
+  `test/events_test.dart`.
+
+- Rooms, room booking and exam seating plans (roadmap 1–2). A school-wide
+  `rooms` registry stores each hall's name, building, capacity and examination
+  grid; leadership configures it, staff read it. `room_bookings` reserves a
+  room for a date and time window and the API refuses an overlap — including
+  one saved by another member of staff — while stamping the booking with the
+  signed-in user. `seating_plans` turns a room and one or more classes into a
+  checked snapshot: every candidate must be a real pupil in one of the plan's
+  classes, every seat number and grid position is unique, and the room's
+  capacity is enforced. The client generates a spaced, mixed-class chart with
+  a serpentine walk (alternative rows run in opposite directions), leaves the
+  configured empty desks between candidates, and prints an A4 landscape PDF or
+  shares the same grid as CSV. Plans are staff-only reads (they name pupils)
+  and the whole module is closed to independent teacher workspaces, matching
+  the rest of the school-operations surface. Tests:
+  `backend/internal/httpapi/rooms_test.go`, `test/rooms_seating_test.dart`.
+
+- Team transfer, ownership handover and workspace hardening (workflow IT-5).
+  Transferring an independent workspace into a school now previews and moves
+  **every teaching account** — owner, co-admin and teachers — with an id remap
+  where needed, keeping each teacher's main class and staff allocations and
+  downgrading every account to the normal `teacher` role. A teacher whose email
+  already exists in the destination (or belongs to another tenant) is skipped
+  and listed in the response; the rest of the move proceeds and nothing is
+  duplicated. The transfer screen shows the teacher count and reports skipped
+  accounts. The owner can hand the workspace to a teammate
+  (`POST /api/team/:id/owner`): the target becomes the owner/`schoolAdmin`, the
+  former owner becomes a teacher, and `team.owner` is audited; My Team exposes
+  **Make workspace owner**. A solo independent owner may now delete their
+  account, which suspends the empty workspace; an owner with teammates is
+  refused with a message to remove them, hand over, or transfer the workspace.
+  `GET /api/billing/me` now reports the teacher seat count, My Plan shows it in
+  usage, and My Classes prompts an upgrade when the plan's `max_classes` is
+  reached instead of only relying on the server's refusal. Data-protection
+  roles for a shared workspace (owner = controller, teammates = processors) are
+  documented in `docs/INDEPENDENT_TEACHER_WORKSPACES.md` §8.
+
+- Uploader-only assessment editing with subject scope (workflow IT-4). Every
+  member of a workspace still sees every uploaded paper, but only the account
+  that uploaded one can change it: a teammate's paper is refused with `403`,
+  and in an independent workspace the owner and co-admin do **not** get the
+  normal-school leader override. Each paper now carries `createdById` (a new
+  `assessments.created_by_id` column, migration `028`); legacy papers with no
+  id fall back to a case-insensitive author-name match and get the id written
+  back on their next edit. A teacher may only upload or edit a paper for a
+  subject they teach (staff allocation, else the subjects configured for the
+  class, else the old unrestricted behaviour), and the same rule now guards
+  marking-scheme writes; the owner, co-admin and normal-school leaders are
+  exempt. Editing keeps the paper's id and its recorded marks, warns without
+  blocking when questions changed on a scored paper, and is no longer audited
+  (`assessment.create` and marking rows remain). The client's assessment
+  builder edits an existing paper in place (prefilled fields, same id), filters
+  the subject picker to the subjects the teacher may use, and shows **Edit**
+  only where `canEdit` allows it — phone rows, grid cards and the desktop row
+  menu. Tests: `backend/internal/httpapi/assessments_edit_test.go` and
+  `test/assessment_edit_test.dart`.
+
 - Multi-class teaching scope (workflow IT-3). A teacher now follows their main
   class **plus every class they are allocated to in Staff Allocations**, so a
   teacher timetabled for JHS1A and JHS2B sees both rosters, marks attendance
@@ -533,6 +803,14 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `TRUSTED_PROXIES` for running the API behind a host's proxy.
 
 ### Fixed
+
+- Server-side report cards, results exports, ranking and notification grades
+  now use the school's configured grading scheme and class/exam weights instead
+  of a hard-coded A–F scale and a simple average. A published report card
+  records the scheme id/name and weights it was calculated under; a finished
+  term is read with the grading it ended under. This removes the disagreement
+  between the app's report card and the server's published copy. Tests:
+  `backend/internal/httpapi/report_card_grading_test.go`.
 
 - A session the server no longer honours (expired, revoked, signed with another
   secret, or naming a school/user that no longer exists) kept the app

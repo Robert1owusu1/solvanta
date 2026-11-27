@@ -75,3 +75,36 @@ func TestWebhookDeliversSignedEvent(t *testing.T) {
 		t.Fatal("webhook was not delivered")
 	}
 }
+
+func TestProductionWebhooksRejectLocalAndInsecureTargets(t *testing.T) {
+	r, _ := newTestServerWithStore(t, Config{
+		Production: true,
+		Secret:     "production-webhook-test-secret-32-chars",
+	})
+	admin := bearer(login(t, r, "admin@solvanta.app", "admin123"))
+
+	for _, target := range []string{
+		"http://127.0.0.1:9999/hook",
+		"https://127.0.0.1/hook",
+		"http://example.com/hook",
+		"https://localhost/hook",
+		"https://169.254.169.254/latest/meta-data",
+	} {
+		rec := do(r, "POST", "/api/webhooks", `{"url":"`+target+`"}`, admin)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("webhook %s: got %d, want 400 (%s)", target, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := do(r, "POST", "/api/webhooks", `{"url":"https://example.com/hook"}`, admin); rec.Code != http.StatusCreated {
+		t.Errorf("public https webhook: got %d, want 201 (%s)", rec.Code, rec.Body.String())
+	}
+
+	// Even if a DNS name later resolves to loopback, the delivery client must
+	// refuse the connection.
+	local := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer local.Close()
+	client := newSafeWebhookClient()
+	if _, err := client.Get(local.URL); err == nil {
+		t.Error("safe webhook client reached a loopback server")
+	}
+}

@@ -74,9 +74,19 @@ type ScanPage struct {
 // Draft statuses. A draft is never a mark: it becomes one only when a teacher
 // finalizes it (Phase 6). A newer draft for the same paper discards the old.
 const (
-	DraftStatusDraft     = "draft"
-	DraftStatusFinalized = "finalized"
-	DraftStatusDiscarded = "discarded"
+	DraftStatusDraft      = "draft"
+	DraftStatusFinalized  = "finalized"
+	DraftStatusDiscarded  = "discarded"
+	DraftStatusProcessing = "processing"
+	DraftStatusFailed     = "failed"
+)
+
+// Draft evaluators record whether the proposal came from the deterministic
+// matching engine or from an AI provider. The label is for the teacher and the
+// audit trail; it never changes who may finalize.
+const (
+	DraftEvaluatorMatching = "matching"
+	DraftEvaluatorAI       = "ai"
 )
 
 // Draft targets: which kind of paper a draft marks.
@@ -88,24 +98,38 @@ const (
 // MarkingDraft is the matching engine's proposal for one student's paper
 // against one exact scheme version (Phase 5).
 type MarkingDraft struct {
-	ID            string               `json:"id"`
-	SchemeID      string               `json:"schemeId"`
-	SchemeVersion int                  `json:"schemeVersion"`
-	TargetKind    string               `json:"targetKind"`
-	SubmissionID  string               `json:"submissionId"`
-	StudentID     string               `json:"studentId"`
-	ClassID       string               `json:"classId"`
-	SourceText    string               `json:"sourceText"`
-	OcrJobIDs     []string             `json:"ocrJobIds"`
-	Unassigned    []string             `json:"unassigned"`
-	Status        string               `json:"status"`
-	DraftTotal    float64              `json:"draftTotal"`
-	MaxTotal      float64              `json:"maxTotal"`
-	NeedsReview   int                  `json:"needsReview"`
-	CreatedBy     string               `json:"createdBy"`
-	CreatedAt     string               `json:"createdAt"`
-	FinalizedBy   string               `json:"finalizedBy,omitempty"`
-	FinalizedAt   string               `json:"finalizedAt,omitempty"`
+	ID            string   `json:"id"`
+	SchemeID      string   `json:"schemeId"`
+	SchemeVersion int      `json:"schemeVersion"`
+	TargetKind    string   `json:"targetKind"`
+	SubmissionID  string   `json:"submissionId"`
+	StudentID     string   `json:"studentId"`
+	ClassID       string   `json:"classId"`
+	SourceText    string   `json:"sourceText"`
+	OcrJobIDs     []string `json:"ocrJobIds"`
+	Unassigned    []string `json:"unassigned"`
+	Status        string   `json:"status"`
+	DraftTotal    float64  `json:"draftTotal"`
+	MaxTotal      float64  `json:"maxTotal"`
+	NeedsReview   int      `json:"needsReview"`
+	CreatedBy     string   `json:"createdBy"`
+	CreatedAt     string   `json:"createdAt"`
+	FinalizedBy   string   `json:"finalizedBy,omitempty"`
+	FinalizedAt   string   `json:"finalizedAt,omitempty"`
+	// ReopenedBy/At record a leader-authorized correction of a paper the
+	// leader could not normally finalize (a classroom exercise in a finished
+	// term, for example). Finalization is allowed while this is set.
+	ReopenedBy string `json:"reopenedBy,omitempty"`
+	ReopenedAt string `json:"reopenedAt,omitempty"`
+	// Evaluator is "matching" for the deterministic engine or "ai" for a
+	// provider-backed evaluation. A processing/failed AI draft is never
+	// finalizable.
+	Evaluator string `json:"evaluator,omitempty"`
+	// AIModel, AICostPesewas and AIConfidence are set only for AI drafts.
+	AIModel       string               `json:"aiModel,omitempty"`
+	AICostPesewas int                  `json:"aiCostPesewas,omitempty"`
+	AIConfidence  float64              `json:"aiConfidence,omitempty"`
+	Warnings      []string             `json:"warnings,omitempty"`
 	Answers       []MarkingDraftAnswer `json:"answers"`
 }
 
@@ -138,6 +162,18 @@ type MarkingDraftAnswer struct {
 	NeedsReview      bool        `json:"needsReview"`
 	Reasons          []string    `json:"reasons"`
 	Steps            []DraftStep `json:"steps"`
+	// Confidence is the evaluator's calibrated confidence (0..1). For a
+	// deterministic match it is 0 unless the engine set a flag; for AI it is
+	// the provider's reported confidence after validation.
+	Confidence float64 `json:"confidence,omitempty"`
+	// Explanation and ExpectedAnswer are shown beside the proposed mark so a
+	// teacher can judge the evidence without opening the scheme.
+	Explanation    string `json:"explanation,omitempty"`
+	ExpectedAnswer string `json:"expectedAnswer,omitempty"`
+	// CorrectedAnswer is the teacher's correction of the OCR/transcribed text.
+	// The engine's StudentAnswer is never overwritten; this sits beside it so
+	// the original reading remains auditable.
+	CorrectedAnswer string `json:"correctedAnswer,omitempty"`
 	// FinalMarks is the teacher's decision (Phase 6), nil until the draft is
 	// finalized. DraftMarks, the proposal, is never overwritten.
 	FinalMarks *float64 `json:"finalMarks"`
@@ -153,4 +189,26 @@ type DraftStep struct {
 	Marks    float64 `json:"marks"`
 	Awarded  float64 `json:"awarded"`
 	Status   string  `json:"status"` // awarded | not_awarded | needs_review | set_by_answer
+}
+
+// AIUsage is one provider attempt, recorded per question so AI spend can be
+// reported per question, student, assessment and school. It is an append-only
+// ledger: a retry is a new row, never an overwrite of the first.
+type AIUsage struct {
+	ID             string `json:"id"`
+	AssessmentID   string `json:"assessmentId,omitempty"`
+	StudentID      string `json:"studentId,omitempty"`
+	QuestionNumber int    `json:"questionNumber,omitempty"`
+	Provider       string `json:"provider"`
+	Model          string `json:"model"`
+	PromptTokens   int    `json:"promptTokens"`
+	OutputTokens   int    `json:"outputTokens"`
+	TotalTokens    int    `json:"totalTokens"`
+	CostPesewas    int    `json:"costPesewas"`
+	DurationMS     int64  `json:"durationMs"`
+	Retries        int    `json:"retries"`
+	Status         string `json:"status"` // ok | invalid | error
+	Error          string `json:"error,omitempty"`
+	CreatedBy      string `json:"createdBy,omitempty"`
+	CreatedAt      string `json:"createdAt"`
 }

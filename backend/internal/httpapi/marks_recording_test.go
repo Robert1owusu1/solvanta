@@ -97,8 +97,8 @@ func TestMarksAreRecordedThroughTheWholeFlow(t *testing.T) {
 	for _, row := range results.Rows {
 		if row.Student.ID == "STU-MARKS" {
 			got = true
-			if row.Earned != 5.5 || math.Abs(row.Percent-100*5.5/9) > 1e-9 || row.Grade != "C" {
-				t.Errorf("results row = %+v, want 5.5 / 61.1%% / C", row)
+			if row.Earned != 5.5 || math.Abs(row.Percent-100*5.5/9) > 1e-9 || row.Grade != "3" {
+				t.Errorf("results row = %+v, want 5.5 / 61.1%% / 3 (GES default)", row)
 			}
 		}
 	}

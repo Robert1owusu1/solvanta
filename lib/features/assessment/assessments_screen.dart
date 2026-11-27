@@ -4,17 +4,20 @@ import 'package:flutter/services.dart';
 import '../../core/api/api_client.dart';
 import '../../core/models/assessment.dart';
 import '../../core/models/subjects.dart';
+import '../../core/models/user.dart';
 import '../../core/responsive.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/data_table.dart';
 import '../../core/ui/ui_kit.dart';
+import '../auth/auth_repository.dart';
 import 'assessment_builder_screen.dart';
+import 'assessment_permissions.dart';
 import 'assessment_repository.dart';
 import 'bulk_assessments_repository.dart';
-import 'capture_screen.dart';
 import 'draft_preview_screen.dart';
 import 'manual_scores/score_entry_screen.dart';
 import 'marking_scheme_editor_screen.dart';
+import 'marking_workspace_screen.dart';
 import 'score_sheet/score_sheet_screen.dart';
 
 /// Opens the right screen for an assessment: score-only papers go straight to
@@ -25,7 +28,7 @@ void _openAssessment(BuildContext context, Assessment a) {
     MaterialPageRoute(
       builder: (_) => a.isScoreOnly
           ? ScoreEntryScreen(assessment: a)
-          : CaptureScreen(assessment: a),
+          : AssessmentMarkingWorkspaceScreen(assessment: a),
     ),
   );
 }
@@ -105,11 +108,25 @@ class AssessmentsScreen extends StatefulWidget {
 
 class _AssessmentsScreenState extends State<AssessmentsScreen> {
   late Future<List<Assessment>> _data;
+  User? _user;
 
   @override
   void initState() {
     super.initState();
     _data = AssessmentRepository().assessments();
+    _loadUser();
+  }
+
+  Future<void> _loadUser() async {
+    final user = await AuthRepository().currentUser();
+    if (!mounted) return;
+    setState(() => _user = user);
+  }
+
+  /// Edit is offered only to the uploader (or a leader in a normal school).
+  bool _canEdit(Assessment a) {
+    final user = _user;
+    return user != null && AssessmentPermissions.canEdit(user, a);
   }
 
   void _reload() => setState(() { _data = AssessmentRepository().assessments(); });
@@ -117,6 +134,13 @@ class _AssessmentsScreenState extends State<AssessmentsScreen> {
   Future<void> _create() async {
     await Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const AssessmentBuilderScreen()),
+    );
+    _reload();
+  }
+
+  Future<void> _edit(Assessment a) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => AssessmentBuilderScreen(existing: a)),
     );
     _reload();
   }
@@ -167,9 +191,18 @@ class _AssessmentsScreenState extends State<AssessmentsScreen> {
             phone: (context) => ListView.builder(
               padding: const EdgeInsets.only(bottom: 96),
               itemCount: assessments.length,
-              itemBuilder: (context, i) => _AssessmentListItem(assessment: assessments[i], index: i),
+              itemBuilder: (context, i) => _AssessmentListItem(
+                assessment: assessments[i],
+                index: i,
+                canEdit: _canEdit(assessments[i]),
+                onEdit: () => _edit(assessments[i]),
+              ),
             ),
-            tablet: (context) => _AssessmentGrid(assessments: assessments),
+            tablet: (context) => _AssessmentGrid(
+              assessments: assessments,
+              canEditOf: _canEdit,
+              onEdit: _edit,
+            ),
             // Desktop: a sortable table; a row opens results capture.
             desktop: (context) => SvDataTable<Assessment>(
               rows: assessments,
@@ -179,7 +212,9 @@ class _AssessmentsScreenState extends State<AssessmentsScreen> {
                 tooltip: 'Paper actions',
                 icon: Icon(Icons.more_vert, size: 20, color: AppColors.brand),
                 onSelected: (value) {
-                  if (value == 'preview') {
+                  if (value == 'edit') {
+                    _edit(a);
+                  } else if (value == 'preview') {
                     _shareDraftLink(context, a);
                   } else if (value == 'scheme') {
                     Navigator.of(context).push(
@@ -189,12 +224,17 @@ class _AssessmentsScreenState extends State<AssessmentsScreen> {
                     );
                   }
                 },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(
+                itemBuilder: (_) => [
+                  if (_canEdit(a))
+                    const PopupMenuItem(
+                      value: 'edit',
+                      child: Text('Edit paper'),
+                    ),
+                  const PopupMenuItem(
                     value: 'preview',
                     child: Text('Share preview link'),
                   ),
-                  PopupMenuItem(
+                  const PopupMenuItem(
                     value: 'scheme',
                     child: Text('Marking scheme'),
                   ),
@@ -223,10 +263,17 @@ class _AssessmentsScreenState extends State<AssessmentsScreen> {
 }
 
 class _AssessmentListItem extends StatelessWidget {
-  const _AssessmentListItem({required this.assessment, required this.index});
+  const _AssessmentListItem({
+    required this.assessment,
+    required this.index,
+    required this.canEdit,
+    required this.onEdit,
+  });
 
   final Assessment assessment;
   final int index;
+  final bool canEdit;
+  final VoidCallback onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -241,6 +288,13 @@ class _AssessmentListItem extends StatelessWidget {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (canEdit)
+                IconButton(
+                  icon: const Icon(Icons.edit_outlined, size: 20),
+                  color: AppColors.brand,
+                  tooltip: 'Edit paper',
+                  onPressed: onEdit,
+                ),
               IconButton(
                 icon: const Icon(Icons.edit_note, size: 22),
                 color: AppColors.brand,
@@ -286,9 +340,15 @@ class _AssessmentListItem extends StatelessWidget {
 }
 
 class _AssessmentGrid extends StatelessWidget {
-  const _AssessmentGrid({required this.assessments});
+  const _AssessmentGrid({
+    required this.assessments,
+    required this.canEditOf,
+    required this.onEdit,
+  });
 
   final List<Assessment> assessments;
+  final bool Function(Assessment) canEditOf;
+  final void Function(Assessment) onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -305,7 +365,11 @@ class _AssessmentGrid extends StatelessWidget {
           SvEntrance(
             delay: Duration(milliseconds: 40 * i.clamp(0, 10)),
             child: SvPressScale(
-              child: _AssessmentGridCard(assessment: assessments[i]),
+              child: _AssessmentGridCard(
+                assessment: assessments[i],
+                canEdit: canEditOf(assessments[i]),
+                onEdit: () => onEdit(assessments[i]),
+              ),
             ),
           ),
       ],
@@ -314,9 +378,15 @@ class _AssessmentGrid extends StatelessWidget {
 }
 
 class _AssessmentGridCard extends StatelessWidget {
-  const _AssessmentGridCard({required this.assessment});
+  const _AssessmentGridCard({
+    required this.assessment,
+    required this.canEdit,
+    required this.onEdit,
+  });
 
   final Assessment assessment;
+  final bool canEdit;
+  final VoidCallback onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -374,6 +444,13 @@ class _AssessmentGridCard extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (canEdit)
+                    IconButton(
+                      tooltip: 'Edit paper',
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      color: AppColors.brand,
+                      onPressed: onEdit,
+                    ),
                 ],
               ),
               const Spacer(),

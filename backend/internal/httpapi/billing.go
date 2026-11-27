@@ -400,6 +400,7 @@ func (s *Server) billingPayload(c *gin.Context) gin.H {
 		"graceDays":       settings.GraceDays,
 		"schoolKind":      sc.EffectiveKind(),
 		"canManagePlan":   s.canManagePlan(c),
+		"teachers":        s.seatCount(c),
 		"paymentProvider": s.payments.Name(),
 		"plan":            plan,
 		"subscription":    sub,

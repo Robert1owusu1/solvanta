@@ -9,7 +9,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"solvanta/backend/internal/domain"
-	"solvanta/backend/internal/marking"
 )
 
 // studentReportCard mirrors reporting_service report-card structure: per-subject
@@ -22,6 +21,13 @@ func (s *Server) studentReportCard(c *gin.Context) {
 	}
 	if !s.canViewStudent(currentUser(c), st) {
 		fail(c, http.StatusForbidden, "You may only view your own records")
+		return
+	}
+	if !s.teacherCoversClass(c, currentUser(c), st.ClassID) {
+		fail(c, http.StatusForbidden, "You may only view your own class's report cards")
+		return
+	}
+	if !s.requireReleasedForParent(c, st, "") {
 		return
 	}
 
@@ -45,6 +51,11 @@ func (s *Server) studentReportCard(c *gin.Context) {
 	// Only this term's work and days count; undated assessments are taken as
 	// this term's, matching the app's report card.
 	term := s.db(c).Term()
+	scheme := gradingSchemeFor(s.db(c), st.ID, st.ClassID, term)
+	weighted := map[string]domain.ReportCardSubject{}
+	for _, rs := range subjectResults(s.db(c), st.ID, st.ClassID, term, true) {
+		weighted[rs.SubjectID] = rs
+	}
 	perSubject := map[string][]assessmentRow{}
 	for _, a := range s.db(c).Assessments() {
 		if a.ClassID != st.ClassID || (a.Date != "" && !term.Contains(a.Date)) {
@@ -66,7 +77,7 @@ func (s *Server) studentReportCard(c *gin.Context) {
 		}
 		perSubject[a.SubjectID] = append(perSubject[a.SubjectID], assessmentRow{
 			Title: a.Title, Type: a.Type, Date: a.Date,
-			Marks: sub.Earned, Total: total, Percent: pct, Grade: marking.GradeLetter(pct),
+			Marks: sub.Earned, Total: total, Percent: pct, Grade: scheme.BandFor(pct).Grade,
 		})
 	}
 
@@ -77,15 +88,11 @@ func (s *Server) studentReportCard(c *gin.Context) {
 		if len(rows) == 0 {
 			continue
 		}
-		avg := 0.0
-		for _, r := range rows {
-			avg += r.Percent
-		}
-		avg /= float64(len(rows))
-		overallSum += avg
+		w := weighted[s2.ID]
+		overallSum += w.Average
 		overallN++
 		subjects = append(subjects, subjectRow{
-			SubjectID: s2.ID, SubjectName: s2.Name, Assessments: rows, Average: avg, Grade: marking.GradeLetter(avg),
+			SubjectID: s2.ID, SubjectName: s2.Name, Assessments: rows, Average: w.Average, Grade: w.Grade,
 		})
 	}
 	overallAvg := 0.0
@@ -110,7 +117,7 @@ func (s *Server) studentReportCard(c *gin.Context) {
 		"student":    st,
 		"term":       term,
 		"subjects":   subjects,
-		"overall":    gin.H{"average": overallAvg, "grade": marking.GradeLetter(overallAvg)},
+		"overall":    gin.H{"average": overallAvg, "grade": scheme.BandFor(overallAvg).Grade},
 		"attendance": gin.H{"present": counts[domain.AttPresent], "late": counts[domain.AttLate], "absent": counts[domain.AttAbsent], "excused": counts[domain.AttExcused], "totalDays": totalDays, "percentage": attPct},
 	})
 }
@@ -141,6 +148,8 @@ func (s *Server) classResultsReport(c *gin.Context) {
 		return
 	}
 	total := a.EffectiveTotal()
+	term := termForDate(s.db(c), s.db(c).School().ID, a.Date)
+	scheme := gradingSchemeFor(s.db(c), "", a.ClassID, term)
 	var rows []classResultRow
 	var avgSum float64
 	var graded int
@@ -161,7 +170,7 @@ func (s *Server) classResultsReport(c *gin.Context) {
 		avgSum += pct
 		graded++
 		rows = append(rows, classResultRow{StudentID: st.ID, Name: st.FullName(), Class: st.ClassID,
-			Marks: sub.Earned, Total: total, Percent: pct, Grade: marking.GradeLetter(pct),
+			Marks: sub.Earned, Total: total, Percent: pct, Grade: scheme.BandFor(pct).Grade,
 			Source: sub.EffectiveSource()})
 	}
 	sort.Slice(rows, func(i, j int) bool {

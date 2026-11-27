@@ -55,6 +55,12 @@ func (s *Server) saveAttendanceDay(c *gin.Context) {
 		return
 	}
 	for i := range raw {
+		st, ok := s.db(c).StudentByID(raw[i].StudentID)
+		if !ok || st.ClassID != classID {
+			fail(c, http.StatusBadRequest,
+				"Every pupil on the roll must belong to "+classID)
+			return
+		}
 		raw[i].ClassID = classID
 		if raw[i].Date == "" {
 			raw[i].Date = date
@@ -107,7 +113,7 @@ func (s *Server) studentAttendanceHistory(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Student not found")
 		return
 	}
-	if !s.canViewStudent(currentUser(c), st) {
+	if !s.canViewStudentData(c, currentUser(c), st) {
 		fail(c, http.StatusForbidden, "You may only view your own records")
 		return
 	}
@@ -128,7 +134,7 @@ func (s *Server) studentAttendanceSummary(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Student not found")
 		return
 	}
-	if !s.canViewStudent(currentUser(c), st) {
+	if !s.canViewStudentData(c, currentUser(c), st) {
 		fail(c, http.StatusForbidden, "You may only view your own records")
 		return
 	}

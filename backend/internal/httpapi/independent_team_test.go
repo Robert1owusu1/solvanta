@@ -240,6 +240,82 @@ func TestTeamBanUnbanAndPasswordReset(t *testing.T) {
 	}
 }
 
+func TestOwnerHandsWorkspaceToATeacher(t *testing.T) {
+	r, _ := newTestServerWithStore(t, Config{})
+	owner, reg := registerIndependent(t, r, "handover@teach.gh")
+	do(r, "PUT", "/api/school/classes/JHS1A", `{"name":"JHS1","stream":"A"}`, owner)
+	first := createTeamTeacher(t, r, owner, "First Teacher", "first@teach.gh", "JHS1A")
+	second := createTeamTeacher(t, r, owner, "Second Teacher", "second@teach.gh", "JHS1A")
+
+	firstTok := bearer(login(t, r, "first@teach.gh", "Teacher#12345"))
+
+	// A teacher cannot hand anything over; the owner cannot hand it to himself.
+	if rec := do(r, "POST", "/api/team/"+second.ID+"/owner", `{}`, firstTok); rec.Code != http.StatusForbidden {
+		t.Errorf("teacher hands over: got %d want 403", rec.Code)
+	}
+	if rec := do(r, "POST", "/api/team/"+reg.User.ID+"/owner", `{}`, owner); rec.Code != http.StatusNotFound {
+		t.Errorf("owner hands to self: got %d want 404 (%s)", rec.Code, rec.Body.String())
+	}
+
+	rec := do(r, "POST", "/api/team/"+first.ID+"/owner", `{}`, owner)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hand over: %d %s", rec.Code, rec.Body.String())
+	}
+	var promoted domain.User
+	_ = json.Unmarshal(rec.Body.Bytes(), &promoted)
+	if promoted.Role != domain.RoleSchoolAdmin || promoted.Password != "" {
+		t.Errorf("new owner = role %q password %q", promoted.Role, promoted.Password)
+	}
+
+	rec = do(r, "GET", "/api/school", "", firstTok)
+	var school domain.School
+	_ = json.Unmarshal(rec.Body.Bytes(), &school)
+	if school.OwnerUserID != first.ID {
+		t.Errorf("school ownerUserId = %q, want %q", school.OwnerUserID, first.ID)
+	}
+
+	// The old owner is a normal teacher now and cannot manage the team.
+	if rec := do(r, "GET", "/api/team", "", owner); rec.Code != http.StatusForbidden {
+		t.Errorf("former owner lists team: got %d want 403", rec.Code)
+	}
+	// The new owner can, and can appoint a fresh co-admin.
+	if rec := do(r, "GET", "/api/team", "", firstTok); rec.Code != http.StatusOK {
+		t.Errorf("new owner lists team: got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if rec := do(r, "POST", "/api/team/"+second.ID+"/co-admin", `{}`, firstTok); rec.Code != http.StatusOK {
+		t.Errorf("new owner appoints co-admin: got %d (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestIndependentOwnerDeletionWaitsForTheTeam(t *testing.T) {
+	r, _ := newTestServerWithStore(t, Config{})
+	owner, _ := registerIndependent(t, r, "erase@teach.gh")
+	do(r, "PUT", "/api/school/classes/JHS1A", `{"name":"JHS1","stream":"A"}`, owner)
+	createTeamTeacher(t, r, owner, "Kept Teacher", "kept@teach.gh", "JHS1A")
+
+	rec := do(r, "DELETE", "/api/me", `{"password":"Teacher#12345"}`, owner)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("owner deletes with a team: got %d want 409 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSoloIndependentOwnerCanCloseWorkspace(t *testing.T) {
+	r, _ := newTestServerWithStore(t, Config{})
+	owner, _ := registerIndependent(t, r, "solo@teach.gh")
+
+	rec := do(r, "DELETE", "/api/me", `{"password":"Teacher#12345"}`, owner)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("solo owner deletes: got %d want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	if rec := do(r, "POST", "/auth/login",
+		`{"email":"solo@teach.gh","password":"Teacher#12345"}`, nil); rec.Code == http.StatusOK {
+		t.Error("deleted owner can still sign in")
+	}
+	if rec := do(r, "GET", "/auth/me", "", owner); rec.Code != http.StatusUnauthorized {
+		t.Errorf("session survived owner deletion: got %d want 401", rec.Code)
+	}
+}
+
 func TestTeamRoutesAreIndependentOnly(t *testing.T) {
 	r, _ := newTestServerWithStore(t, Config{})
 	admin := bearer(login(t, r, "admin@solvanta.app", "admin123"))

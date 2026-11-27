@@ -8,7 +8,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"solvanta/backend/internal/domain"
-	"solvanta/backend/internal/marking"
 	"solvanta/backend/internal/store"
 )
 
@@ -52,27 +51,42 @@ func (s *Server) classAnalysisOverview(c *gin.Context) {
 	st := s.db(c)
 	rows := termRows(st, cl.ID, term)
 	avg, scored := classAverageOf(rows)
+	scheme := gradingSchemeFor(st, "", cl.ID, term)
+	if c.Query("threshold") == "" {
+		threshold = scheme.PerformanceThresholds().OnTrackAt
+	}
 	atRisk := 0
 	for _, r := range rows {
 		if r.Assessments > 0 && r.Average < threshold {
 			atRisk++
 		}
 	}
+	perf := pupilPerformanceRows(st, cl.ID, term)
+	counts := statusCounts(perf)
 	best, weakest, bestAvg, weakestAvg := lessonFrom(rows, st, cl.ID, term)
+	previousTerm, previousAvg := previousAverage(st, cl.ID, term)
 	subject := func(id string, avg float64) gin.H {
 		if id == "" {
 			return nil
 		}
 		return gin.H{"subjectId": id, "subjectName": domain.SubjectName(id), "average": avg}
 	}
+	grade := ""
+	if scored > 0 {
+		grade = scheme.BandFor(avg).Grade
+	}
 	sendJSON(c, gin.H{
 		"classId": cl.ID, "className": cl.Name + cl.Stream,
 		"term": term.Name, "year": term.Year,
 		"students": classStudentCount(st, cl.ID), "scoredStudents": scored,
 		"assessments": len(termAssessments(st, term, cl.ID)),
-		"average":     avg, "grade": marking.GradeLetter(avg),
-		"attendance": classAttendance(st, cl.ID, term),
-		"atRisk":     atRisk, "atRiskThreshold": threshold,
+		"average":     avg, "grade": grade,
+		"previousAverage": previousAvg, "previousTerm": previousTerm,
+		"statusCounts":      counts,
+		"gradeDistribution": gradeDistribution(perf, scheme),
+		"thresholds":        scheme.PerformanceThresholds(),
+		"attendance":        classAttendance(st, cl.ID, term),
+		"atRisk":            atRisk, "atRiskThreshold": threshold,
 		"topSubject": subject(best, bestAvg), "weakestSubject": subject(weakest, weakestAvg),
 	})
 }
@@ -225,7 +239,40 @@ func (s *Server) classStudentRankings(c *gin.Context) {
 	}
 	sendJSON(c, gin.H{
 		"classId": cl.ID, "term": term.Name, "year": term.Year,
-		"rows": termRows(s.db(c), cl.ID, term),
+		"rows": pupilPerformanceRows(s.db(c), cl.ID, term),
+	})
+}
+
+// classSubjectPerformance is the per-subject view: subject averages, pass and
+// on-track rates, grade spread and the three status counts. Every figure is
+// built from the same term rows as the class overview and report cards.
+func (s *Server) classSubjectPerformance(c *gin.Context) {
+	cl, term, ok := s.classScopeOrFail(c)
+	if !ok {
+		return
+	}
+	scheme := gradingSchemeFor(s.db(c), "", cl.ID, term)
+	sendJSON(c, gin.H{
+		"classId": cl.ID, "term": term.Name, "year": term.Year,
+		"thresholds": scheme.PerformanceThresholds(),
+		"subjects":   subjectPerformance(s.db(c), cl.ID, term),
+	})
+}
+
+// classAssessmentTypes groups the term's work by category (exercise, class
+// test, exam…) and carries the assignment ("homework") summary alongside it.
+func (s *Server) classAssessmentTypes(c *gin.Context) {
+	cl, term, ok := s.classScopeOrFail(c)
+	if !ok {
+		return
+	}
+	st := s.db(c)
+	scheme := gradingSchemeFor(st, "", cl.ID, term)
+	sendJSON(c, gin.H{
+		"classId": cl.ID, "term": term.Name, "year": term.Year,
+		"thresholds": scheme.PerformanceThresholds(),
+		"types":      assessmentTypePerformance(st, cl.ID, term),
+		"homework":   homeworkFor(st, cl.ID, term),
 	})
 }
 
@@ -363,6 +410,7 @@ func (s *Server) mockAnalysisStudent(c *gin.Context) {
 			count++
 		}
 		classStat := assessStat(st, a)
+		scheme := gradingSchemeFor(st, student.ID, student.ClassID, termForDate(st, st.School().ID, a.Date))
 		position := 0
 		if !sub.Absent {
 			better := 0
@@ -384,7 +432,7 @@ func (s *Server) mockAnalysisStudent(c *gin.Context) {
 			"assessmentId": a.ID, "title": a.Title, "subjectId": a.SubjectID,
 			"subjectName": domain.SubjectName(a.SubjectID), "date": a.Date,
 			"earned": sub.Earned, "total": round1(totalMarks),
-			"percentage": round1(pct), "grade": marking.GradeLetter(pct),
+			"percentage": round1(pct), "grade": scheme.BandFor(pct).Grade,
 			"absent": sub.Absent, "position": position,
 			"classAverage": classStat.Average, "entries": classStat.Entries,
 		})
@@ -393,10 +441,15 @@ func (s *Server) mockAnalysisStudent(c *gin.Context) {
 	if count > 0 {
 		overall = round1(total / float64(count))
 	}
+	overallScheme := gradingSchemeFor(st, student.ID, student.ClassID, termForDate(st, st.School().ID, ""))
+	grade := ""
+	if count > 0 {
+		grade = overallScheme.BandFor(overall).Grade
+	}
 	sendJSON(c, gin.H{
 		"studentId": student.ID, "studentName": student.FullName(),
 		"classId": student.ClassID, "results": results,
-		"average": overall, "grade": marking.GradeLetter(overall), "mocks": count,
+		"average": overall, "grade": grade, "mocks": count,
 	})
 }
 

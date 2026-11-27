@@ -54,7 +54,14 @@ void main() {
     expect(find.text('Class average'), findsOneWidget);
     expect(find.text('Papers this term'), findsOneWidget);
 
-    for (final tab in ['Papers', 'Attendance', 'Trends', 'Rankings', 'Mocks']) {
+    for (final tab in [
+      'Subjects',
+      'Papers',
+      'Attendance',
+      'Trends',
+      'Rankings',
+      'Mocks',
+    ]) {
       await tester.tap(find.text(tab));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: tab);
@@ -70,6 +77,11 @@ void main() {
     expect(find.text('Kojo Owusu · JHS2A'), findsOneWidget);
     expect(find.text('Overall average'), findsOneWidget);
     expect(find.text('Term 1 · 2026/2027'), findsOneWidget);
+    expect(find.text('Performing'), findsWidgets);
+    await tester.tap(find.text('Term 1 · 2026/2027'));
+    await tester.pumpAndSettle();
+    expect(find.text('By assessment type'), findsOneWidget);
+    expect(find.text('Homework / assignments'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -222,6 +234,72 @@ class _FakeAnalyticsRepository extends AnalyticsRepository {
   );
 
   @override
+  Future<SubjectPerformanceReport> subjectPerformance({
+    String classId = '',
+    String term = '',
+    String year = '',
+  }) async => const SubjectPerformanceReport(
+    thresholds: PerformanceThresholds(onTrackAt: 50, criticalBelow: 40),
+    subjects: [
+      SubjectPerformance(
+        subjectId: 'ENG',
+        subjectName: 'English Language',
+        average: 82,
+        grade: '2',
+        pupils: 2,
+        assessments: 2,
+        highest: 100,
+        lowest: 64,
+        passRate: 100,
+        onTrackRate: 100,
+        statusCounts: {'onTrack': 2},
+      ),
+      SubjectPerformance(
+        subjectId: 'MATH',
+        subjectName: 'Mathematics',
+        average: 56,
+        grade: '5',
+        pupils: 2,
+        assessments: 2,
+        highest: 89,
+        lowest: 22,
+        passRate: 50,
+        onTrackRate: 50,
+        statusCounts: {'onTrack': 1, 'critical': 1},
+      ),
+    ],
+  );
+
+  @override
+  Future<AssessmentTypeReport> assessmentTypes({
+    String classId = '',
+    String term = '',
+    String year = '',
+  }) async => const AssessmentTypeReport(
+    thresholds: PerformanceThresholds(onTrackAt: 50, criticalBelow: 40),
+    types: [
+      AssessmentTypePerformance(
+        type: 'classTest',
+        label: 'Class Test',
+        papers: 1,
+        entries: 2,
+        average: 61,
+        highest: 100,
+        lowest: 22,
+        passRate: 50,
+      ),
+    ],
+    homework: HomeworkSummary(
+      assignments: 2,
+      pupils: 6,
+      completed: 3,
+      possible: 12,
+      completionRate: 25,
+      completionRecorded: true,
+    ),
+  );
+
+  @override
   Future<List<AssessmentStat>> assessmentStatistics({
     String classId = '',
     String term = '',
@@ -242,18 +320,39 @@ class _FakeAnalyticsRepository extends AnalyticsRepository {
       assessments: 2,
       attendance: 92,
       rank: 1,
+      status: 'onTrack',
+      statusLabel: 'Performing',
+      reasons: ['All recorded subjects are at or above the on-track mark.'],
+      trend: 'improving',
+      trendDelta: 6,
+      homeworkCompleted: 1,
+      homeworkAssigned: 2,
+      homeworkRecorded: true,
     ),
     RankingRow(
       studentId: 'STU-002',
       studentName: 'Akosua Boaduwaa',
-      average: 0,
-      assessments: 0,
+      average: 22,
+      grade: '9',
+      assessments: 1,
+      attendance: 70,
+      rank: 2,
+      status: 'critical',
+      statusLabel: 'Not good at all',
+      reasons: ['Mathematics 22.0%'],
+      trend: 'declining',
+      trendDelta: -8,
+      homeworkCompleted: 0,
+      homeworkAssigned: 2,
+      homeworkRecorded: true,
     ),
   ];
 
   @override
   Future<List<Map<String, dynamic>>> attendanceBreakdown({
     String classId = '',
+    String term = '',
+    String year = '',
   }) async => [
     {
       'studentId': 'STU-001',
@@ -269,6 +368,8 @@ class _FakeAnalyticsRepository extends AnalyticsRepository {
   @override
   Future<List<Map<String, dynamic>>> attendanceTrends({
     String classId = '',
+    String term = '',
+    String year = '',
   }) async => [
     {
       'date': '2026-09-10',
@@ -281,7 +382,11 @@ class _FakeAnalyticsRepository extends AnalyticsRepository {
 
   @override
   Future<(List<Map<String, dynamic>>, List<Map<String, dynamic>>)>
-  performanceTrends({String classId = ''}) async => (
+  performanceTrends({
+    String classId = '',
+    String term = '',
+    String year = '',
+  }) async => (
     [
       {
         'title': 'BECE Mathematics Mock',
@@ -312,6 +417,16 @@ class _FakeAnalyticsRepository extends AnalyticsRepository {
         studentName: 'Kojo Owusu',
         overallAverage: 71.4,
         overallGrade: 'B',
+        currentTerm: 'Term 1 · 2026/2027',
+        currentStatus: PerformanceStatus(
+          status: 'onTrack',
+          label: 'Performing',
+          average: 71.4,
+          grade: 'B',
+          hasData: true,
+          thresholds: PerformanceThresholds(onTrackAt: 50, criticalBelow: 40),
+          reasons: ['All recorded subjects are at or above the on-track mark.'],
+        ),
         terms: [
           StudentAnalysisTerm(
             label: 'Term 1 · 2026/2027',
@@ -322,6 +437,73 @@ class _FakeAnalyticsRepository extends AnalyticsRepository {
             assessments: 2,
             attendance: 92,
             subjects: ['Mathematics 60', 'English Language 82'],
+            subjectDetails: [
+              StudentSubject(
+                subjectId: 'MATH',
+                subjectName: 'Mathematics',
+                average: 60,
+                grade: '5',
+                assessments: 1,
+                status: 'needsSupport',
+                statusLabel: 'Needs a little help',
+              ),
+              StudentSubject(
+                subjectId: 'ENG',
+                subjectName: 'English Language',
+                average: 82,
+                grade: '2',
+                assessments: 1,
+                status: 'onTrack',
+                statusLabel: 'Performing',
+              ),
+            ],
+            status: PerformanceStatus(
+              status: 'onTrack',
+              label: 'Performing',
+              average: 71.4,
+              grade: 'B',
+              hasData: true,
+              thresholds: PerformanceThresholds(
+                onTrackAt: 50,
+                criticalBelow: 40,
+              ),
+            ),
+            categories: [
+              AssessmentTypePerformance(
+                type: 'classTest',
+                label: 'Class Test',
+                papers: 1,
+                entries: 2,
+                average: 61,
+                passRate: 50,
+              ),
+            ],
+            homework: HomeworkSummary(
+              assignments: 2,
+              pupils: 6,
+              completed: 3,
+              possible: 12,
+              completionRate: 25,
+              completionRecorded: true,
+            ),
+            trend: [
+              TrendPoint(
+                assessmentId: 'ASSMT-1',
+                title: 'Fractions',
+                date: '2026-09-10',
+                percentage: 60,
+                grade: '5',
+              ),
+              TrendPoint(
+                assessmentId: 'ASSMT-2',
+                title: 'English',
+                date: '2026-09-12',
+                percentage: 82,
+                grade: '2',
+              ),
+            ],
+            trendDirection: 'improving',
+            trendDelta: 12,
           ),
         ],
       );

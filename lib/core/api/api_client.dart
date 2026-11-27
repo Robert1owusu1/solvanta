@@ -37,8 +37,29 @@ class ApiException implements Exception {
 /// [request]. Reads and `/auth/*` payloads are never queued implicitly.
 class ApiClient {
   ApiClient({String? baseUrl, http.Client? client, String? token})
-      : baseUrl = (baseUrl ?? defaultApiBaseUrl()).replaceFirst(RegExp(r'/+$'), ''),
-        _client = client ?? http.Client() {
+    : baseUrl = (baseUrl ?? defaultApiBaseUrl()).replaceFirst(
+        RegExp(r'/+$'),
+        '',
+      ),
+      _client = client ?? http.Client() {
+    // A release build must never send a bearer token over plain HTTP. The
+    // loopback default is the offline/demo path; every real school endpoint
+    // has to be HTTPS. Failing here is deliberate: silently leaking a live
+    // session token to a LAN observer is worse than a clear startup error.
+    final parsed = Uri.tryParse(this.baseUrl);
+    final loopback =
+        parsed != null &&
+        (parsed.host == '127.0.0.1' ||
+            parsed.host == 'localhost' ||
+            parsed.host == '::1');
+    if (kReleaseMode &&
+        parsed != null &&
+        parsed.scheme == 'http' &&
+        !loopback) {
+      throw StateError(
+        'The SOLVANTA API must use HTTPS in a release build (got ${this.baseUrl}).',
+      );
+    }
     // A token from a previous login in this process is shared with every
     // later client, so independently constructed data sources (auth, safety,
     // …) can authenticate without re-logging-in.
@@ -161,7 +182,8 @@ class ApiClient {
   }
 
   Future<dynamic> get(String path) => _send('GET', path, null);
-  Future<dynamic> post(String path, [Object? body]) => _send('POST', path, body);
+  Future<dynamic> post(String path, [Object? body]) =>
+      _send('POST', path, body);
   Future<dynamic> put(String path, [Object? body]) => _send('PUT', path, body);
   Future<dynamic> patch(String path, [Object? body]) =>
       _send('PATCH', path, body);
@@ -187,15 +209,14 @@ class ApiClient {
     String? syncKind,
     Map<String, dynamic>? syncPayload,
     bool? offlineQueue,
-  }) =>
-      _send(
-        method,
-        path,
-        body,
-        syncKind: syncKind,
-        syncPayload: syncPayload,
-        offlineQueue: offlineQueue,
-      );
+  }) => _send(
+    method,
+    path,
+    body,
+    syncKind: syncKind,
+    syncPayload: syncPayload,
+    offlineQueue: offlineQueue,
+  );
 
   Future<dynamic> _send(
     String method,
@@ -212,7 +233,8 @@ class ApiClient {
     final bearer = token;
     final headers = <String, String>{
       if (body != null) 'Content-Type': 'application/json',
-      if (bearer != null && bearer.isNotEmpty) 'Authorization': 'Bearer $bearer',
+      if (bearer != null && bearer.isNotEmpty)
+        'Authorization': 'Bearer $bearer',
     };
 
     // --- Offline outbox decision ---------------------------------------
@@ -267,7 +289,8 @@ class ApiClient {
       throw networkFailure(e.message);
     } on TimeoutException {
       throw networkFailure(
-          'Timed out after ${DateTime.now().difference(start)}');
+        'Timed out after ${DateTime.now().difference(start)}',
+      );
     } on http.ClientException catch (e) {
       throw networkFailure(e.message);
     }
@@ -325,8 +348,10 @@ class ApiClient {
     final method = item.payload['method'];
     final path = item.payload['path'];
     if (method is! String || path is! String) {
-      debugPrint('[ApiClient] cannot replay ${item.id} (${item.kind}): '
-          'missing method/path — register a custom handler');
+      debugPrint(
+        '[ApiClient] cannot replay ${item.id} (${item.kind}): '
+        'missing method/path — register a custom handler',
+      );
       return false;
     }
     try {
@@ -340,8 +365,10 @@ class ApiClient {
       // `lastError` and applies its backoff. Dropping these lost school
       // records outright, silently, while the UI reported success.
       if (e.statusCode == 401 || e.statusCode == 403) rethrow;
-      debugPrint('[ApiClient] dropping rejected outbox item '
-          '${item.id} (${item.kind}): $e');
+      debugPrint(
+        '[ApiClient] dropping rejected outbox item '
+        '${item.id} (${item.kind}): $e',
+      );
       return true;
     } catch (e) {
       debugPrint('[ApiClient] replay of ${item.id} failed: $e');
@@ -351,15 +378,21 @@ class ApiClient {
 
   /// Uploads raw bytes (a scan photo). Never queued: the outbox only holds
   /// JSON, so callers keep the bytes and retry themselves.
-  Future<void> putBytes(String path, Uint8List bytes, String contentType) async {
+  Future<void> putBytes(
+    String path,
+    Uint8List bytes,
+    String contentType,
+  ) async {
     try {
-      final res = await _client.put(Uri.parse('$baseUrl$path'),
-          headers: {
-            'Content-Type': contentType,
-            if (token != null && token!.isNotEmpty)
-              'Authorization': 'Bearer $token',
-          },
-          body: bytes);
+      final res = await _client.put(
+        Uri.parse('$baseUrl$path'),
+        headers: {
+          'Content-Type': contentType,
+          if (token != null && token!.isNotEmpty)
+            'Authorization': 'Bearer $token',
+        },
+        body: bytes,
+      );
       _decode(res);
     } on SocketException {
       throw ApiException(0, 'Cannot reach $baseUrl');
@@ -397,9 +430,13 @@ class ApiClient {
   /// Downloads raw bytes (a scan photo).
   Future<Uint8List> getBytes(String path) async {
     try {
-      final res = await _client.get(Uri.parse('$baseUrl$path'), headers: {
-        if (token != null && token!.isNotEmpty) 'Authorization': 'Bearer $token',
-      });
+      final res = await _client.get(
+        Uri.parse('$baseUrl$path'),
+        headers: {
+          if (token != null && token!.isNotEmpty)
+            'Authorization': 'Bearer $token',
+        },
+      );
       if (res.statusCode >= 200 && res.statusCode < 300) return res.bodyBytes;
       _decode(res);
       throw ApiException(res.statusCode, 'Request failed (${res.statusCode})');
@@ -422,7 +459,9 @@ class ApiClient {
     if (res.statusCode >= 200 && res.statusCode < 300) return data;
 
     var message = 'Request failed (${res.statusCode})';
-    Map<String, dynamic>? map = data is Map ? Map<String, dynamic>.from(data) : null;
+    Map<String, dynamic>? map = data is Map
+        ? Map<String, dynamic>.from(data)
+        : null;
     if (map != null && map['error'] is String) message = map['error'] as String;
     throw ApiException(res.statusCode, message, map);
   }

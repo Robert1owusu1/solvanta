@@ -27,7 +27,10 @@ const (
 	KindMathpix Kind = "mathpix"
 	// KindVision reads plain handwriting into text.
 	KindVision Kind = "google_vision"
-	// KindMock is the no-key stand-in for either of the above.
+	// KindPaddle is a self-hosted or hosted PaddleOCR-compatible endpoint.
+	// It is selected explicitly for a page, not as the default subject route.
+	KindPaddle Kind = "paddle"
+	// KindMock is the no-key stand-in for any of the above.
 	KindMock Kind = "mock"
 )
 
@@ -37,7 +40,7 @@ const (
 // answer to the wrong engine — or accepting nonsense as a provider name — is
 // worse than refusing the override, so the router drops it instead.
 func (k Kind) valid() bool {
-	return k == KindMathpix || k == KindVision || k == KindMock
+	return k == KindMathpix || k == KindVision || k == KindPaddle || k == KindMock
 }
 
 // CostTier records which rate tier a page fell into.
@@ -137,6 +140,21 @@ type Result struct {
 	// Warnings are non-fatal notes (low confidence, unreadable region) for
 	// the teacher confirmation step to surface. Never silently dropped.
 	Warnings []string
+	// Words carries optional word-level text and positions when the engine
+	// provides them. It is empty for engines that only return page text.
+	Words []Word
+}
+
+// Word is one recognised word with an optional page position (points/pixels as
+// the provider reports them). Confidence is 0 when the provider did not report
+// one.
+type Word struct {
+	Text       string  `json:"text"`
+	Confidence float64 `json:"confidence,omitempty"`
+	X          float64 `json:"x,omitempty"`
+	Y          float64 `json:"y,omitempty"`
+	Width      float64 `json:"width,omitempty"`
+	Height     float64 `json:"height,omitempty"`
 }
 
 // Provider recognises one page of student work.

@@ -399,13 +399,17 @@ func (s *Server) teacherReportExport(c *gin.Context) {
 	})
 	for _, a := range papersByTeacher(st, u.Name, window) {
 		stat := assessStat(st, a)
-		_ = w.Write([]string{
+		row := []string{
 			u.Name, reportClassLabel(st, a.ClassID), domain.SubjectName(a.SubjectID),
 			a.Type, a.Date, a.Title,
 			strconv.Itoa(stat.Entries), strconv.Itoa(stat.Absent),
 			formatMarks(stat.Average), formatMarks(stat.Highest),
 			formatMarks(stat.Lowest), formatMarks(stat.PassRate),
-		})
+		}
+		for i := range row {
+			row[i] = csvCell(row[i])
+		}
+		_ = w.Write(row)
 	}
 	w.Flush()
 	if err := w.Error(); err != nil {

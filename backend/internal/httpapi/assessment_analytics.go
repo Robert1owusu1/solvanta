@@ -8,7 +8,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"solvanta/backend/internal/domain"
-	"solvanta/backend/internal/marking"
 )
 
 // Assessment analytics (parity Phase 4): how often a class is assessed, how
@@ -155,6 +154,7 @@ func (s *Server) assessmentScoreProgress(c *gin.Context) {
 					continue
 				}
 				pct := 100 * sub.Earned / total
+				scheme := gradingSchemeFor(st, student.ID, classID, termForDate(st, st.School().ID, a.Date))
 				if n == 0 {
 					first = pct
 				}
@@ -162,7 +162,7 @@ func (s *Server) assessmentScoreProgress(c *gin.Context) {
 				n++
 				points = append(points, gin.H{
 					"assessmentId": a.ID, "title": a.Title, "date": a.Date,
-					"percentage": round1(pct), "grade": marking.GradeLetter(pct),
+					"percentage": round1(pct), "grade": scheme.BandFor(pct).Grade,
 				})
 			}
 			if n == 0 {
@@ -325,7 +325,9 @@ func (s *Server) assessmentStudentAnalysis(c *gin.Context) {
 		"assessmentId": a.ID, "title": a.Title,
 		"studentId": student.ID, "studentName": student.FullName(),
 		"earned": sub.Earned, "total": round1(total), "percentage": round1(pct),
-		"grade": marking.GradeLetter(pct), "absent": sub.Absent,
+		"grade": gradingSchemeFor(st, student.ID, student.ClassID,
+			termForDate(st, st.School().ID, a.Date)).BandFor(pct).Grade,
+		"absent": sub.Absent,
 		"remark": sub.Remark, "classAverage": classStat.Average,
 		"classEntries": classStat.Entries, "distribution": classStat.Distribution,
 		"questions": questions,

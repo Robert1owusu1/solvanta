@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -227,5 +228,65 @@ func TestAssignmentSubmissionsListIsScopedToVisibleStudents(t *testing.T) {
 	}
 	if !bytes.Contains(rec.Body.Bytes(), []byte("ASUB-LIST-001")) {
 		t.Error("teacher's own class submission missing from the list")
+	}
+}
+
+// TestSubmissionPageKeepsOriginalBesideProcessed: cropping and rotation must
+// not destroy the photo the camera actually took. The processed page is the
+// base image; the untouched capture is stored beside it under the original
+// variant, and both are readable by an authorized marker.
+func TestSubmissionPageKeepsOriginalBesideProcessed(t *testing.T) {
+	r := newTestServer(t, Config{})
+	token := login(t, r, demoAccounts["teacher"][0], demoAccounts["teacher"][1])
+	const subID = "ASUB-ORIG-001"
+	putSubmission(t, r, token, subID, "STU-001")
+	processed := fakePNG(7)
+	original := fakePNG(8)
+	hdr := map[string]string{
+		"Authorization": "Bearer " + token,
+		"Content-Type":  "image/png",
+	}
+	if rec := doBytes(r, "PUT", "/api/assignment-submissions/"+subID+"/pages/1/image", processed, hdr); rec.Code != http.StatusOK {
+		t.Fatalf("processed upload: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doBytes(r, "PUT", "/api/assignment-submissions/"+subID+"/pages/1/image?variant=original", original, hdr); rec.Code != http.StatusOK {
+		t.Fatalf("original upload: %d %s", rec.Code, rec.Body.String())
+	}
+	get := func(path string) []byte {
+		rec := doBytes(r, "GET", path, nil, map[string]string{"Authorization": "Bearer " + token})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("get %s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		return rec.Body.Bytes()
+	}
+	if got := get("/api/assignment-submissions/" + subID + "/pages/1/image"); !bytes.Equal(got, processed) {
+		t.Fatalf("processed image = %v", got)
+	}
+	if got := get("/api/assignment-submissions/" + subID + "/pages/1/image?variant=original"); !bytes.Equal(got, original) {
+		t.Fatalf("original image = %v", got)
+	}
+}
+
+func TestPupilCannotCompleteAnotherClassAssignment(t *testing.T) {
+	r := newTestServer(t, Config{})
+	admin := login(t, r, demoAccounts["schoolAdmin"][0], demoAccounts["schoolAdmin"][1])
+	student := login(t, r, demoAccounts["student"][0], demoAccounts["student"][1])
+
+	rec := do(r, "POST", "/api/assignments",
+		`{"classId":"JHS1A","subjectId":"MATH","title":"Another class's work","instructions":"x","deadline":"2026-09-30"}`,
+		bearer(admin))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create assignment: %d %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	if created.ID == "" {
+		t.Fatal("no assignment id")
+	}
+	rec = do(r, "POST", "/api/assignments/"+created.ID+"/complete", "", bearer(student))
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("completing another class's assignment: got %d, want 403", rec.Code)
 	}
 }

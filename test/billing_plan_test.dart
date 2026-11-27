@@ -118,6 +118,7 @@ void main() {
         'schoolKind': 'independent',
         'canManagePlan': true,
         'paymentProvider': 'mock',
+        'teachers': 3,
         'plan': {
           'id': 'plan-independent-pro',
           'name': 'Independent — Pro',
@@ -168,6 +169,7 @@ void main() {
       expect(b.periodEnd, '2027-02-07');
       expect(b.peakStudents, 12);
       expect(b.classes, 3);
+      expect(b.teachers, 3);
       expect(b.aiPages, 9);
       expect(b.exports, 2);
       expect(b.availablePlans, hasLength(2));

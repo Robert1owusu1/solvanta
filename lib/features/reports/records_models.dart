@@ -550,3 +550,38 @@ class IndependentReportPreview {
         ],
       );
 }
+
+/// A published card whose frozen marks no longer match the live result. The
+/// school should publish a new version.
+class StaleReportCard {
+  const StaleReportCard({
+    required this.cardId,
+    required this.studentId,
+    required this.studentName,
+    required this.term,
+    required this.year,
+    required this.version,
+    required this.publishedAt,
+  });
+
+  final String cardId;
+  final String studentId;
+  final String studentName;
+  final String term;
+  final String year;
+  final int version;
+  final String publishedAt;
+
+  String get termLabel => '$term · $year';
+
+  factory StaleReportCard.fromJson(Map<String, dynamic> json) =>
+      StaleReportCard(
+        cardId: (json['cardId'] ?? '') as String,
+        studentId: (json['studentId'] ?? '') as String,
+        studentName: (json['studentName'] ?? '') as String,
+        term: (json['term'] ?? '') as String,
+        year: (json['year'] ?? '') as String,
+        version: ((json['version'] ?? 0) as num).toInt(),
+        publishedAt: (json['publishedAt'] ?? '') as String,
+      );
+}

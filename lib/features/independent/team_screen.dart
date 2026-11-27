@@ -400,6 +400,25 @@ class _TeamScreenState extends State<TeamScreen> {
     });
   }
 
+  Future<void> _makeOwner(User member) async {
+    final ok = await svConfirm(
+      context,
+      title: 'Hand the workspace to ${member.name}?',
+      message: 'They become the owner and can manage the team, classes and '
+          'plan. You become a normal teacher. Only the new owner can hand it '
+          'back.',
+      confirmLabel: 'Hand over',
+      destructive: true,
+    );
+    if (!ok) return;
+
+    await _run(() async {
+      await _remote.transferWorkspaceOwnership(member.id);
+      _snack('${member.name} is now the workspace owner.');
+      if (mounted) Navigator.of(context).maybePop();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -616,6 +635,7 @@ class _TeamScreenState extends State<TeamScreen> {
                   'ban' => _ban(member),
                   'unban' => _unban(member),
                   'coadmin' => _makeCoAdmin(member),
+                  'owner' => _makeOwner(member),
                   'stepdown' => _removeCoAdmin(member, self: true),
                   'remove' => _removeCoAdmin(member, self: false),
                   _ => null,
@@ -641,6 +661,10 @@ class _TeamScreenState extends State<TeamScreen> {
                   if (isCoAdmin && isOwner)
                     const PopupMenuItem(
                         value: 'remove', child: Text('Remove co-admin')),
+                  if (isOwner && !isMe)
+                    const PopupMenuItem(
+                        value: 'owner',
+                        child: Text('Make workspace owner')),
                 ],
               ),
       ),

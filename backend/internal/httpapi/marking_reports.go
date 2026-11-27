@@ -156,6 +156,9 @@ func (s *Server) studentMarkingFeedback(c *gin.Context) {
 		fail(c, http.StatusForbidden, "You may only view feedback for students you teach or your own family")
 		return
 	}
+	if !s.requireReleasedForParent(c, st, "") {
+		return
+	}
 	staff := u.IsSchoolStaff()
 
 	drafts := s.finalizedDrafts(c, func(d domain.MarkingDraft) bool { return d.StudentID == st.ID })

@@ -22,6 +22,10 @@ func (s *Server) studentResults(c *gin.Context) {
 		fail(c, http.StatusForbidden, "You may only view your own records")
 		return
 	}
+	if !s.teacherCoversClass(c, currentUser(c), st.ClassID) {
+		fail(c, http.StatusForbidden, "You may only analyse your own class")
+		return
+	}
 	type result struct {
 		Assessment domain.Assessment `json:"assessment"`
 		Subject    string            `json:"subject"`
@@ -40,6 +44,9 @@ func (s *Server) studentResults(c *gin.Context) {
 		if !found || sub.ClassID != st.ClassID {
 			continue
 		}
+		if !s.resultsReleased(c, st, a.Date) {
+			continue
+		}
 		total := a.EffectiveTotal()
 		if sub.Absent {
 			out = append(out, result{Assessment: a, Subject: domain.SubjectName(a.SubjectID),
@@ -50,9 +57,11 @@ func (s *Server) studentResults(c *gin.Context) {
 		if total > 0 {
 			pct = 100 * sub.Earned / total
 		}
+		term := termForDate(s.db(c), st.SchoolID, a.Date)
+		scheme := gradingSchemeFor(s.db(c), st.ID, st.ClassID, term)
 		out = append(out, result{
 			Assessment: a, Subject: domain.SubjectName(a.SubjectID),
-			Marks: sub.Earned, Total: total, Percent: pct, Grade: marking.GradeLetter(pct),
+			Marks: sub.Earned, Total: total, Percent: pct, Grade: scheme.BandFor(pct).Grade,
 		})
 	}
 	sendJSON(c, out)
@@ -68,6 +77,16 @@ func (s *Server) studentWeakTopics(c *gin.Context) {
 	}
 	if !s.canViewStudent(currentUser(c), st) {
 		fail(c, http.StatusForbidden, "You may only view your own records")
+		return
+	}
+	if !s.teacherCoversClass(c, currentUser(c), st.ClassID) {
+		fail(c, http.StatusForbidden, "You may only analyse your own class")
+		return
+	}
+	if !s.resultsReleased(c, st, "") {
+		// The release policy hides unreleased work; an empty list is safer than
+		// leaking a weak-topic profile ahead of the report card.
+		sendJSON(c, []map[string]any{})
 		return
 	}
 	subs := s.db(c).Submissions()
@@ -98,20 +117,69 @@ func (s *Server) classGaps(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Assessment not found")
 		return
 	}
+	if !s.teacherCoversClass(c, currentUser(c), a.ClassID) {
+		fail(c, http.StatusForbidden, "You may only analyse your own class")
+		return
+	}
 	cp := marking.ClassPerformance{Assessments: s.db(c).Assessments(), Subs: s.db(c).Submissions(), Students: s.db(c).Students()}
 	gaps := cp.Gaps(a)
 	sendJSON(c, gin.H{"assessmentId": a.ID, "subjectId": a.SubjectID, "gaps": gaps})
 }
 
 // atRisk lists students averaging below the threshold with suggested
-// interventions (doc §27).
+// interventions (doc §27). A teacher is scoped to their own class; leaders may
+// name a class or read the whole school.
 func (s *Server) atRisk(c *gin.Context) {
-	threshold := 60.0
+	u := currentUser(c)
+	classID := c.Query("classId")
+	if u.Role == domain.RoleTeacher {
+		if classID == "" {
+			classID = u.ClassID
+		}
+		if classID == "" {
+			fail(c, http.StatusBadRequest, "classId query required")
+			return
+		}
+		if !s.teacherCoversClass(c, u, classID) {
+			fail(c, http.StatusForbidden, "You may only analyse your own class")
+			return
+		}
+	} else if classID != "" {
+		if _, ok := s.db(c).ClassByID(classID); !ok {
+			fail(c, http.StatusNotFound, "Class not found")
+			return
+		}
+	}
+	threshold := 0.0
+	if classID != "" {
+		term := s.db(c).Term()
+		threshold = gradingSchemeFor(s.db(c), "", classID, term).PerformanceThresholds().OnTrackAt
+	} else {
+		cfg, ok := s.db(c).GradingConfig(s.userSchool(u))
+		if !ok {
+			cfg = domain.DefaultGradingConfig(s.userSchool(u))
+		}
+		threshold = cfg.DefaultScheme().PerformanceThresholds().OnTrackAt
+	}
 	if v := c.Query("threshold"); v != "" {
 		if f, err := strconv.ParseFloat(v, 64); err == nil {
 			threshold = f
 		}
 	}
-	cp := marking.ClassPerformance{Assessments: s.db(c).Assessments(), Subs: s.db(c).Submissions(), Students: s.db(c).Students()}
+	students := []domain.Student{}
+	for _, st := range s.db(c).Students() {
+		if st.Status != "" && st.Status != "active" {
+			continue
+		}
+		if classID != "" && st.ClassID != classID {
+			continue
+		}
+		students = append(students, st)
+	}
+	cp := marking.ClassPerformance{
+		Assessments: s.db(c).Assessments(),
+		Subs:        s.db(c).Submissions(),
+		Students:    students,
+	}
 	sendJSON(c, cp.AtRisk(threshold))
 }

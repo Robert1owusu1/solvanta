@@ -89,7 +89,7 @@ func TestScanImageRoundTrip(t *testing.T) {
 	if rec := do(r, "PUT", "/api/records/scans/SCAN-1", scan, teacher); rec.Code != http.StatusOK {
 		t.Fatalf("scan record: %d %s", rec.Code, rec.Body.String())
 	}
-	img := bytes.Repeat([]byte{0xFF, 0xD8, 0x01}, 600_000) // ~1.8 MB, over the JSON cap
+	img := bytes.Repeat([]byte{0xFF, 0xD8, 0xFF}, 600_000) // ~1.8 MB, over the JSON cap
 	req := httptest.NewRequest("PUT", "/api/scans/SCAN-1/image", bytes.NewReader(img))
 	req.Header.Set("Content-Type", "image/jpeg")
 	req.Header.Set("Authorization", teacher["Authorization"])
@@ -104,6 +104,17 @@ func TestScanImageRoundTrip(t *testing.T) {
 	}
 	if rec := do(r, "GET", "/api/scans/SCAN-1/image", "", authFor(t, r, "student")); rec.Code != http.StatusOK {
 		t.Errorf("pupil viewing their own scan: %d", rec.Code)
+	}
+	// A script-bearing SVG or HTML page labelled as an image must never be
+	// stored and served back from the school's origin.
+	bad := doBytes(r, "PUT", "/api/scans/SCAN-1/image",
+		[]byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`),
+		map[string]string{
+			"Authorization": teacher["Authorization"],
+			"Content-Type":  "image/svg+xml",
+		})
+	if bad.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("SVG upload: got %d, want 415", bad.Code)
 	}
 	tok := login(t, r, "akua.boaduwaa@school.gh", "parent123")
 	if rec := do(r, "GET", "/api/scans/SCAN-1/image", "", map[string]string{"Authorization": "Bearer " + tok}); rec.Code != http.StatusNotFound {

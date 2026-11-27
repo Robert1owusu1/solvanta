@@ -250,6 +250,9 @@ class _FakeRecordsRepository extends RecordsRepository {
   }) async => const [_card];
 
   @override
+  Future<List<StaleReportCard>> staleCards() async => const [];
+
+  @override
   Future<List<ReportCardRemark>> remarks({
     String subjectId = '',
     String term = '',

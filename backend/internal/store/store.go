@@ -177,6 +177,16 @@ type Store interface {
 	// status — the review queue asks for those still waiting.
 	MarkingDraftsWithStatus(status string) []domain.MarkingDraft
 
+	// AI usage ledger: one append-only row per provider attempt.
+	AIUsage() []domain.AIUsage
+	SaveAIUsage(u domain.AIUsage) error
+
+	// Durable AI job queue. ClaimAIJob atomically moves one queued row (or a
+	// processing row older than staleBefore) to processing and returns it.
+	AIJobs() []domain.AIJob
+	SaveAIJob(j domain.AIJob) error
+	ClaimAIJob(staleBefore string) (domain.AIJob, bool)
+
 	// Scan Pages
 	ScanPages(submissionID string) []domain.ScanPage
 	ScanPageByID(id string) (domain.ScanPage, bool)
@@ -474,6 +484,8 @@ type Memory struct {
 	misconceptions     []domain.Misconception
 	scanPages          []domain.ScanPage
 	markingDrafts      []domain.MarkingDraft
+	aiUsage            []domain.AIUsage
+	aiJobs             []domain.AIJob
 }
 
 type scanImage struct {
@@ -3122,6 +3134,7 @@ func (m *Memory) DeleteScanPage(id string) error {
 func copyDraft(d domain.MarkingDraft) domain.MarkingDraft {
 	d.OcrJobIDs = append([]string{}, d.OcrJobIDs...)
 	d.Unassigned = append([]string{}, d.Unassigned...)
+	d.Warnings = append([]string{}, d.Warnings...)
 	answers := make([]domain.MarkingDraftAnswer, len(d.Answers))
 	for i, a := range d.Answers {
 		a.Working = append([]string{}, a.Working...)
@@ -3212,6 +3225,63 @@ func (m *Memory) SetMarkingDraftStatus(id, status string) error {
 		}
 	}
 	return nil
+}
+
+func (m *Memory) AIUsage() []domain.AIUsage {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.AIUsage, len(m.aiUsage))
+	copy(out, m.aiUsage)
+	return out
+}
+
+func (m *Memory) SaveAIUsage(u domain.AIUsage) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.aiUsage {
+		if existing.ID == u.ID {
+			return nil // append-only: a replayed write is a no-op
+		}
+	}
+	m.aiUsage = append(m.aiUsage, u)
+	return nil
+}
+
+func (m *Memory) AIJobs() []domain.AIJob {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]domain.AIJob, len(m.aiJobs))
+	copy(out, m.aiJobs)
+	return out
+}
+
+func (m *Memory) SaveAIJob(j domain.AIJob) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.aiJobs {
+		if m.aiJobs[i].ID == j.ID {
+			m.aiJobs[i] = j
+			return nil
+		}
+	}
+	m.aiJobs = append(m.aiJobs, j)
+	return nil
+}
+
+func (m *Memory) ClaimAIJob(staleBefore string) (domain.AIJob, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.aiJobs {
+		j := &m.aiJobs[i]
+		if j.Status == domain.AIJobQueued ||
+			(j.Status == domain.AIJobProcessing && j.StartedAt < staleBefore) {
+			j.Status = domain.AIJobProcessing
+			j.Attempts++
+			j.StartedAt = time.Now().Format("2006-01-02 15:04")
+			return *j, true
+		}
+	}
+	return domain.AIJob{}, false
 }
 
 // --- generic helpers ---

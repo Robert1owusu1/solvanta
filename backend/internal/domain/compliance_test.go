@@ -109,3 +109,17 @@ func TestComplianceRateRoundsAndGuardsZero(t *testing.T) {
 		}
 	}
 }
+
+func TestComplianceCSVNeutralisesFormulas(t *testing.T) {
+	report := ComplianceReport{
+		Columns: []string{"note"},
+		Rows:    []map[string]any{{"note": `=HYPERLINK("http://x")`}},
+	}
+	data, err := report.CSV()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `'=HYPERLINK`) {
+		t.Fatalf("formula was not neutralised: %q", string(data))
+	}
+}

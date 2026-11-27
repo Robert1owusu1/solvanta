@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-
 import '../../core/api/api_client.dart';
 import '../../core/models/assignment_submission.dart';
 import '../../core/storage/local_store.dart';
@@ -20,7 +19,7 @@ import '../../core/storage/data_store.dart';
 /// the fifth was still offline.
 class AssignmentSubmissionsRepository {
   AssignmentSubmissionsRepository({LocalStore? store})
-      : _store = store ?? LocalStore();
+    : _store = store ?? LocalStore();
 
   final LocalStore _store;
 
@@ -43,7 +42,9 @@ class AssignmentSubmissionsRepository {
   /// open. Pages are added to it rather than starting a second submission, so
   /// photographing a booklet across two sittings still produces one record.
   Future<AssignmentSubmission?> openFor(
-      String assignmentId, String studentId) async {
+    String assignmentId,
+    String studentId,
+  ) async {
     final all = await _store.loadAssignmentSubmissions();
     for (final s in all) {
       if (s.assignmentId == assignmentId && s.studentId == studentId) {
@@ -66,6 +67,7 @@ class AssignmentSubmissionsRepository {
   Future<void> save(
     AssignmentSubmission sub, {
     Map<String, Uint8List>? images,
+    Map<String, Uint8List>? originals,
   }) async {
     final all = await _store.loadAssignmentSubmissions();
     final list = <AssignmentSubmission>[];
@@ -83,23 +85,36 @@ class AssignmentSubmissionsRepository {
 
     final sync = ServerSync.instance;
     if (!sync.enabled) return;
-    await sync.send('PUT', '/api/records/assignment_submissions/${sub.id}',
-        body: sub.toJson());
+    await sync.send(
+      'PUT',
+      '/api/records/assignment_submissions/${sub.id}',
+      body: sub.toJson(),
+    );
     for (final page in sub.pages) {
       final bytes = images?[page.id];
-      if (bytes == null || bytes.isEmpty) continue;
-      if (!await _upload(sub.id, page, bytes)) {
-        await _park(sub.id, page, bytes);
+      if (bytes != null && bytes.isNotEmpty) {
+        if (!await _upload(sub.id, page, bytes, original: false)) {
+          await _park(sub.id, page, bytes, original: false);
+        }
+      }
+      final raw = originals?[page.id];
+      if (raw != null && raw.isNotEmpty) {
+        if (!await _upload(sub.id, page, raw, original: true)) {
+          await _park(sub.id, page, raw, original: true);
+        }
       }
     }
   }
 
   Future<void> delete(String id) async {
     final all = await _store.loadAssignmentSubmissions();
-    await _store
-        .saveAssignmentSubmissions(all.where((s) => s.id != id).toList());
-    await ServerSync.instance
-        .send('DELETE', '/api/records/assignment_submissions/$id');
+    await _store.saveAssignmentSubmissions(
+      all.where((s) => s.id != id).toList(),
+    );
+    await ServerSync.instance.send(
+      'DELETE',
+      '/api/records/assignment_submissions/$id',
+    );
   }
 
   /// Uploads photos parked while offline. Called after each server pull.
@@ -118,8 +133,12 @@ class AssignmentSubmissionsRepository {
         pending.remove(key);
         continue;
       }
-      if (await _upload(ref.submissionId, ref.page,
-          base64Decode(pending[key]!))) {
+      if (await _upload(
+        ref.submissionId,
+        ref.page,
+        base64Decode(pending[key]!),
+        original: ref.original,
+      )) {
         pending.remove(key);
       }
     }
@@ -127,13 +146,19 @@ class AssignmentSubmissionsRepository {
   }
 
   Future<bool> _upload(
-      String submissionId, AssignmentPage page, Uint8List image) async {
+    String submissionId,
+    AssignmentPage page,
+    Uint8List image, {
+    required bool original,
+  }) async {
     try {
+      final variant = original ? '?variant=original' : '';
       await ApiClient().putBytes(
-          '/api/assignment-submissions/$submissionId/pages/${page.pageNumber}'
-          '/image',
-          image,
-          _mime(image));
+        '/api/assignment-submissions/$submissionId/pages/${page.pageNumber}'
+        '/image$variant',
+        image,
+        _mime(image),
+      );
       return true;
     } on ApiException catch (e) {
       // 404: the submission has not reached the server yet; keep it for later.
@@ -154,9 +179,14 @@ class AssignmentSubmissionsRepository {
   }
 
   Future<void> _park(
-      String submissionId, AssignmentPage page, Uint8List image) async {
+    String submissionId,
+    AssignmentPage page,
+    Uint8List image, {
+    required bool original,
+  }) async {
     final pending = await _pending();
-    pending[_PendingPageRef.key(submissionId, page)] = base64Encode(image);
+    pending[_PendingPageRef.key(submissionId, page, original: original)] =
+        base64Encode(image);
     await _savePending(pending);
   }
 
@@ -182,13 +212,17 @@ class AssignmentSubmissionsRepository {
 /// Encoded into the parked map's key as `<submissionId>#<pageNumber>` so the
 /// set can be replayed later without keeping a second structure alongside it.
 class _PendingPageRef {
-  const _PendingPageRef(this.submissionId, this.page);
+  const _PendingPageRef(this.submissionId, this.page, {this.original = false});
 
   final String submissionId;
   final AssignmentPage page;
+  final bool original;
 
-  static String key(String submissionId, AssignmentPage page) =>
-      '$submissionId#${page.pageNumber}';
+  static String key(
+    String submissionId,
+    AssignmentPage page, {
+    bool original = false,
+  }) => '$submissionId#${page.pageNumber}${original ? '#original' : ''}';
 
   /// Parses a key back into its parts, or null if the key is not one of ours.
   ///
@@ -196,19 +230,21 @@ class _PendingPageRef {
   /// make it succeed, and leaving it there would mean every sync attempt
   /// retries a guaranteed failure.
   static _PendingPageRef? parse(String raw) {
-    final i = raw.lastIndexOf('#');
-    if (i <= 0 || i == raw.length - 1) return null;
-    final submissionId = raw.substring(0, i);
-    final n = int.tryParse(raw.substring(i + 1));
+    var key = raw;
+    var original = false;
+    if (key.endsWith('#original')) {
+      original = true;
+      key = key.substring(0, key.length - '#original'.length);
+    }
+    final i = key.lastIndexOf('#');
+    if (i <= 0 || i == key.length - 1) return null;
+    final submissionId = key.substring(0, i);
+    final n = int.tryParse(key.substring(i + 1));
     if (n == null || n < 1) return null;
     return _PendingPageRef(
       submissionId,
-      AssignmentPage(
-        id: raw,
-        pageNumber: n,
-        imagePath: '',
-        capturedAt: '',
-      ),
+      AssignmentPage(id: raw, pageNumber: n, imagePath: '', capturedAt: ''),
+      original: original,
     );
   }
 }

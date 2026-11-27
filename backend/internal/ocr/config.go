@@ -1,6 +1,9 @@
 package ocr
 
-import "os"
+import (
+	"os"
+	"strings"
+)
 
 // Config holds the credentials the real providers need.
 //
@@ -25,6 +28,13 @@ type Config struct {
 	// the query string — and is deliberately not faked here; see
 	// backend/README.md.
 	VisionAPIKey string
+
+	// PaddleURL is a PaddleOCR-compatible HTTP endpoint
+	// (PADDLE_OCR_URL). It is an explicit alternative provider, selected with
+	// ocrProvider="paddle" for a page. PaddleAPIKey is sent as a bearer token
+	// when set.
+	PaddleURL    string
+	PaddleAPIKey string
 }
 
 // FromEnv reads credentials from the environment.
@@ -37,6 +47,8 @@ func FromEnv() Config {
 		MathpixAppID:  os.Getenv("MATHPIX_APP_ID"),
 		MathpixAppKey: os.Getenv("MATHPIX_APP_KEY"),
 		VisionAPIKey:  os.Getenv("GOOGLE_VISION_API_KEY"),
+		PaddleURL:     os.Getenv("PADDLE_OCR_URL"),
+		PaddleAPIKey:  os.Getenv("PADDLE_OCR_API_KEY"),
 	}
 }
 
@@ -48,4 +60,9 @@ func (c Config) MathpixReady() bool {
 // VisionReady reports whether the plain-text route can leave the mock.
 func (c Config) VisionReady() bool {
 	return c.VisionAPIKey != ""
+}
+
+// PaddleReady reports whether an explicit PaddleOCR endpoint is configured.
+func (c Config) PaddleReady() bool {
+	return strings.TrimSpace(c.PaddleURL) != ""
 }

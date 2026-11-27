@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/api/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/ui_kit.dart';
+import 'analytics_models.dart';
 
 /// Shared pieces for the Phase 4 analytics screens.
 
@@ -259,4 +260,142 @@ class AnalyticsSectionHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       SvSectionTitle(title, trailing: trailing);
+}
+
+Color performanceColor(String status) => switch (status) {
+  'onTrack' => AppColors.success,
+  'needsSupport' => AppColors.warning,
+  'critical' => AppColors.danger,
+  _ => AppColors.muted,
+};
+
+/// The plain-language status chip used by the class roster and pupil page.
+class PerformanceChip extends StatelessWidget {
+  const PerformanceChip({
+    super.key,
+    required this.status,
+    this.label = '',
+    this.compact = false,
+  });
+
+  final String status;
+  final String label;
+  final bool compact;
+
+  Color get _color => performanceColor(status);
+
+  @override
+  Widget build(BuildContext context) {
+    final text = label.isNotEmpty ? label : performanceStatusLabel(status);
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 8 : 10,
+        vertical: compact ? 3 : 5,
+      ),
+      decoration: BoxDecoration(
+        color: _color.withValues(alpha: .12),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: _color.withValues(alpha: .35)),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: _color,
+          fontSize: compact ? 11 : 12,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+}
+
+/// A titled, fixed-height chart. An empty data set shows a sentence rather
+/// than an axis with nothing in it.
+class AnalyticsChartCard extends StatelessWidget {
+  const AnalyticsChartCard({
+    super.key,
+    required this.title,
+    required this.child,
+    this.subtitle = '',
+    this.height = 190,
+    this.empty = false,
+    this.emptyMessage = 'No data to plot yet.',
+  });
+
+  final String title;
+  final String subtitle;
+  final Widget child;
+  final double height;
+  final bool empty;
+  final String emptyMessage;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+            if (subtitle.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+            ],
+            const SizedBox(height: 10),
+            SizedBox(
+              height: height,
+              child: empty
+                  ? Center(
+                      child: Text(
+                        emptyMessage,
+                        style: TextStyle(color: AppColors.muted),
+                      ),
+                    )
+                  : child,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A compact legend for a status donut. Every status is named and counted,
+/// so colour is never the only carrier of meaning.
+class StatusLegend extends StatelessWidget {
+  const StatusLegend({super.key, required this.counts, this.total = 0});
+
+  final Map<String, int> counts;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final order = ['onTrack', 'needsSupport', 'critical', 'noData'];
+    final sum = total > 0 ? total : counts.values.fold(0, (a, b) => a + b);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final s in order)
+          if ((counts[s] ?? 0) > 0)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 5),
+              child: Row(
+                children: [
+                  PerformanceChip(status: s, compact: true),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${counts[s]}'
+                    '${sum > 0 ? '  (${((counts[s]! / sum) * 100).round()}%)' : ''}',
+                    style: TextStyle(fontSize: 12, color: AppColors.body),
+                  ),
+                ],
+              ),
+            ),
+      ],
+    );
+  }
 }

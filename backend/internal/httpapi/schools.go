@@ -90,6 +90,12 @@ func (s *Server) updateSchoolProfile(c *gin.Context) {
 	old := st.School()
 	body.ID = id
 	body.Name = firstNonEmpty(strings.TrimSpace(body.Name), old.Name)
+	switch body.ResultRelease {
+	case "", domain.ResultReleaseImmediate, domain.ResultReleasePublished:
+	default:
+		fail(c, http.StatusBadRequest, "resultRelease must be immediate or published")
+		return
+	}
 	if writeFailed(c, st.SaveSchool(body)) {
 		return
 	}
@@ -171,6 +177,7 @@ func (s *Server) deleteSchool(c *gin.Context) {
 	} else if writeFailed(c, err) {
 		return
 	}
+	_ = s.objects.DeleteSchool(c.Request.Context(), id) // filesystem objects, if any
 	s.audit(c, "school.delete", id, "Deleted school "+id+" and all its data", "")
 	sendJSON(c, gin.H{"deleted": id})
 }

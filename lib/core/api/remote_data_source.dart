@@ -365,6 +365,11 @@ class RemoteDataSource {
   Future<User> removeCoAdmin(String id) async =>
       User.fromJson(await client.delete('/api/team/$id/co-admin') as JsonMap);
 
+  /// Hands the workspace to [id]. Only the owner may call this; the target
+  /// becomes the owner and the caller drops to a normal teacher.
+  Future<User> transferWorkspaceOwnership(String id) async =>
+      User.fromJson(await client.post('/api/team/$id/owner', {}) as JsonMap);
+
   Future<List<Student>> students() async =>
       ((await client.get('/api/students')) as List)
           .map((e) => Student.fromJson(e as JsonMap))

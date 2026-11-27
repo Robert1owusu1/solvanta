@@ -68,6 +68,10 @@ class MarkingDraftAnswer {
     required this.steps,
     this.finalMarks,
     this.teacherNote = '',
+    this.confidence = 0,
+    this.explanation = '',
+    this.expectedAnswer = '',
+    this.correctedAnswer = '',
   });
 
   final String schemeQuestionId;
@@ -92,6 +96,23 @@ class MarkingDraftAnswer {
   /// Why the teacher changed the proposed mark.
   final String teacherNote;
 
+  /// The evaluator's confidence (0..1); 0 for a deterministic match that did
+  /// not report one.
+  final double confidence;
+
+  /// The evaluator's explanation, shown beside the mark.
+  final String explanation;
+
+  /// The scheme's expected answer, so the teacher can compare without leaving
+  /// the review.
+  final String expectedAnswer;
+
+  /// The teacher's correction of the extracted text. The engine's
+  /// [studentAnswer] is never overwritten.
+  final String correctedAnswer;
+
+  String get shownAnswer => correctedAnswer.isNotEmpty ? correctedAnswer : studentAnswer;
+
   /// Whether the teacher's mark differs from the proposal.
   bool get overridden => finalMarks != null && finalMarks != draftMarks;
 
@@ -113,6 +134,10 @@ class MarkingDraftAnswer {
             .toList(),
         finalMarks: json['finalMarks'] == null ? null : _num(json['finalMarks']),
         teacherNote: (json['teacherNote'] ?? '') as String,
+        confidence: _num(json['confidence']),
+        explanation: (json['explanation'] ?? '') as String,
+        expectedAnswer: (json['expectedAnswer'] ?? '') as String,
+        correctedAnswer: (json['correctedAnswer'] ?? '') as String,
       );
 
   Map<String, dynamic> toJson() => {
@@ -130,6 +155,10 @@ class MarkingDraftAnswer {
         'steps': steps.map((s) => s.toJson()).toList(),
         'finalMarks': finalMarks,
         'teacherNote': teacherNote,
+        'confidence': confidence,
+        'explanation': explanation,
+        'expectedAnswer': expectedAnswer,
+        'correctedAnswer': correctedAnswer,
       };
 }
 
@@ -153,6 +182,11 @@ class MarkingDraft {
     required this.createdAt,
     required this.answers,
     this.finalizedAt = '',
+    this.evaluator = 'matching',
+    this.aiModel = '',
+    this.aiCostPesewas = 0,
+    this.aiConfidence = 0,
+    this.warnings = const [],
   });
 
   final String id;
@@ -172,7 +206,7 @@ class MarkingDraft {
   /// Text that could not be attributed to any question; shown for review.
   final List<String> unassigned;
 
-  /// draft | finalized | discarded
+  /// draft | processing | failed | finalized | discarded
   final String status;
   final double draftTotal;
   final double maxTotal;
@@ -183,8 +217,18 @@ class MarkingDraft {
   final String finalizedAt;
   final List<MarkingDraftAnswer> answers;
 
+  /// matching | ai
+  final String evaluator;
+  final String aiModel;
+  final int aiCostPesewas;
+  final double aiConfidence;
+  final List<String> warnings;
+
   /// True only once a teacher has finalized it: then its marks are recorded.
   bool get isFinal => status == 'finalized';
+  bool get isProcessing => status == 'processing';
+  bool get isFailed => status == 'failed';
+  bool get isAI => evaluator == 'ai';
 
   /// The recorded total once finalized.
   double get finalTotal =>
@@ -207,6 +251,11 @@ class MarkingDraft {
         needsReview: (json['needsReview'] ?? 0) as int,
         createdAt: (json['createdAt'] ?? '') as String,
         finalizedAt: (json['finalizedAt'] ?? '') as String,
+        evaluator: (json['evaluator'] ?? 'matching') as String,
+        aiModel: (json['aiModel'] ?? '') as String,
+        aiCostPesewas: (json['aiCostPesewas'] ?? 0) as int,
+        aiConfidence: _num(json['aiConfidence']),
+        warnings: _strings(json['warnings']),
         answers: ((json['answers'] ?? const []) as List)
             .map((e) => MarkingDraftAnswer.fromJson(e as Map<String, dynamic>))
             .toList(),
@@ -229,6 +278,11 @@ class MarkingDraft {
         'needsReview': needsReview,
         'createdAt': createdAt,
         'finalizedAt': finalizedAt,
+        'evaluator': evaluator,
+        'aiModel': aiModel,
+        'aiCostPesewas': aiCostPesewas,
+        'aiConfidence': aiConfidence,
+        'warnings': warnings,
         'answers': answers.map((a) => a.toJson()).toList(),
         'final': isFinal,
       };
@@ -248,6 +302,7 @@ class MarkingDraftRequest {
     required this.ocrJobIds,
     required this.answers,
     required this.createdAt,
+    this.useAi = false,
     this.error = '',
   });
 
@@ -260,6 +315,10 @@ class MarkingDraftRequest {
   /// Typed answers: {questionNumber, text, working}.
   final List<Map<String, dynamic>> answers;
   final String createdAt;
+
+  /// Ask the server for provider-backed evaluation rather than the
+  /// deterministic matching engine. The teacher still reviews every mark.
+  final bool useAi;
 
   /// Why the server refused it, when it did; empty while it is waiting.
   final String error;
@@ -274,14 +333,17 @@ class MarkingDraftRequest {
         ocrJobIds: ocrJobIds,
         answers: answers,
         createdAt: createdAt,
+        useAi: useAi,
         error: message,
       );
 
   Map<String, dynamic> body() => {
         'schemeId': schemeId,
+        'requestId': id,
         // Optional for an assessment: the server finds the student's paper.
         if (submissionId.isNotEmpty) 'submissionId': submissionId,
         'studentId': studentId,
+        'useAi': useAi,
         if (ocrJobIds.isNotEmpty) 'ocrJobIds': ocrJobIds,
         if (answers.isNotEmpty) 'answers': answers,
       };
@@ -297,6 +359,7 @@ class MarkingDraftRequest {
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList(),
         createdAt: (json['createdAt'] ?? '') as String,
+        useAi: (json['useAi'] ?? false) as bool,
         error: (json['error'] ?? '') as String,
       );
 
@@ -308,13 +371,14 @@ class MarkingDraftRequest {
         'ocrJobIds': ocrJobIds,
         'answers': answers,
         'createdAt': createdAt,
+        'useAi': useAi,
         'error': error,
       };
 }
 
 /// A teacher's decision on one question in the review screen.
 class DraftDecision {
-  const DraftDecision({this.marks, this.note = '', this.checked = false});
+  const DraftDecision({this.marks, this.note = '', this.checked = false, this.answer});
 
   /// The mark the teacher will finalize; null until one is set.
   final double? marks;
@@ -325,20 +389,34 @@ class DraftDecision {
   /// The teacher has looked at a flagged question.
   final bool checked;
 
-  DraftDecision copyWith({double? marks, bool clearMarks = false, String? note, bool? checked}) =>
+  /// A correction of the extracted text. Null means "leave the engine's
+  /// reading as it is"; the server stores it beside the original, not over it.
+  final String? answer;
+
+  DraftDecision copyWith({
+    double? marks,
+    bool clearMarks = false,
+    String? note,
+    bool? checked,
+    String? answer,
+    bool clearAnswer = false,
+  }) =>
       DraftDecision(
         marks: clearMarks ? null : (marks ?? this.marks),
         note: note ?? this.note,
         checked: checked ?? this.checked,
+        answer: clearAnswer ? null : (answer ?? this.answer),
       );
 
   factory DraftDecision.fromJson(Map<String, dynamic> json) => DraftDecision(
         marks: json['marks'] == null ? null : _num(json['marks']),
         note: (json['note'] ?? '') as String,
         checked: (json['checked'] ?? false) as bool,
+        answer: json['answer'] as String?,
       );
 
-  Map<String, dynamic> toJson() => {'marks': marks, 'note': note, 'checked': checked};
+  Map<String, dynamic> toJson() =>
+      {'marks': marks, 'note': note, 'checked': checked, 'answer': answer};
 }
 
 /// Whether a review is ready to finalize, and if not, why. Every question

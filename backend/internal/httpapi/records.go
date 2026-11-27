@@ -73,6 +73,18 @@ var recordKinds = map[string]recordKind{
 		domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher}},
 	// Any signed-in user registers their own device push tokens.
 	domain.RecordPushTokens: {scope: scopeOwner},
+	// Rooms, bookings and exam seating. The registry is leadership-owned;
+	// staff may reserve a room and build a seating plan. A seating plan names
+	// pupils, so its reads are staff-only even though the record is
+	// school-scoped (a parent must never receive the whole roster).
+	domain.RecordRooms:        {scope: scopeSchool, writers: roomWriters, readable: staffOnly, check: checkRoom},
+	domain.RecordRoomBookings: {scope: scopeSchool, writers: staffRoles, readable: staffOnly, check: checkRoomBooking},
+	domain.RecordSeatingPlans: {scope: scopeSchool, writers: staffRoles, readable: staffOnly, check: checkSeatingPlan},
+	// Events are a class (or school-wide, classId empty) collection; RSVPs are
+	// pupil-scoped so a family sees only its own reply while staff see the
+	// roll-up.
+	domain.RecordEvents: {scope: scopeClass, writers: staffRoles, check: checkEvent},
+	domain.RecordRsvps:  {scope: scopeStudent, check: checkRsvp},
 }
 
 // recordFields are the fields lifted out of a record's JSON.
@@ -181,6 +193,21 @@ func (s *Server) saveRecord(c *gin.Context) {
 			return
 		}
 	}
+	// Rooms and exam seating are school operations: an independent workspace
+	// has no site registry, no invigilation and no examinations officer.
+	if kind == domain.RecordRooms || kind == domain.RecordRoomBookings ||
+		kind == domain.RecordSeatingPlans {
+		if !domain.SchoolAllows(s.db(c).School().EffectiveKind(), domain.FeatRooms) {
+			fail(c, http.StatusForbidden, "This workspace does not include rooms and seating")
+			return
+		}
+	}
+	if kind == domain.RecordEvents || kind == domain.RecordRsvps {
+		if !domain.SchoolAllows(s.db(c).School().EffectiveKind(), domain.FeatEvents) {
+			fail(c, http.StatusForbidden, "This workspace does not include events and RSVPs")
+			return
+		}
+	}
 	u := currentUser(c)
 	raw, err := io.ReadAll(c.Request.Body)
 	if err != nil {
@@ -219,17 +246,24 @@ func (s *Server) saveRecord(c *gin.Context) {
 	if !s.canWriteRecord(c, u, kind, k, r) {
 		return
 	}
-	if k.check != nil {
-		var prev *domain.Record
+	var prev *domain.Record
+	if k.check != nil || kind == domain.RecordEvents {
 		if p, ok := s.db(c).RecordByID(kind, id); ok {
 			prev = &p
 		}
+	}
+	if k.check != nil {
 		if !k.check(s, c, u, prev, &r) {
 			return
 		}
 	}
 	if writeFailed(c, s.db(c).SaveRecord(r)) {
 		return
+	}
+	// A new event that asks for replies reaches the families it is for; an
+	// edit does not buzz every guardian again.
+	if kind == domain.RecordEvents && prev == nil {
+		s.notifyNewEvent(c, r)
 	}
 	s.audit(c, "record.save", kind+"/"+id, "Saved "+strings.ReplaceAll(kind, "_", " ")+" "+id, "")
 	c.Data(http.StatusOK, "application/json", r.Data)
@@ -255,8 +289,26 @@ func (s *Server) deleteRecord(c *gin.Context) {
 		fail(c, http.StatusConflict, "An approved report can't be deleted; reopen it first")
 		return
 	}
+	// A room booking belongs to the member of staff who made it; only
+	// leadership may cancel somebody else's.
+	if kind == domain.RecordRoomBookings && !roleIn(u.Role, roomWriters) {
+		if b, ok := decodeRecordBody[roomBookingBody](r.Data); ok &&
+			b.BookedByID != "" && b.BookedByID != u.ID {
+			fail(c, http.StatusForbidden, "This booking belongs to another member of staff")
+			return
+		}
+	}
 	if writeFailed(c, s.db(c).DeleteRecord(kind, r.ID)) {
 		return
+	}
+	// Removing an event removes the replies that only made sense against it.
+	if kind == domain.RecordEvents {
+		for _, rsvpRec := range s.db(c).Records(domain.RecordRsvps) {
+			if body, ok := decodeRecordBody[rsvpBody](rsvpRec.Data); ok &&
+				body.EventID == r.ID {
+				_ = s.db(c).DeleteRecord(domain.RecordRsvps, rsvpRec.ID)
+			}
+		}
 	}
 	s.audit(c, "record.delete", kind+"/"+r.ID, "Removed "+strings.ReplaceAll(kind, "_", " ")+" "+r.ID, "")
 	sendJSON(c, gin.H{"deleted": r.ID})
@@ -265,6 +317,44 @@ func (s *Server) deleteRecord(c *gin.Context) {
 // maxScanImage caps one scan photo. The app resizes captures to at most
 // 2400×3200 at quality 90, which lands well under this.
 const maxScanImage = 8 << 20
+
+// scanImageTypes is the raster whitelist. SVG is deliberately absent: it can
+// carry script, and the same bytes are served back to a browser from the
+// school's origin. HEIC is accepted by its declared type because Go's sniffer
+// does not recognise it, but it is never rendered as HTML.
+var scanImageTypes = map[string]bool{
+	"image/jpeg": true,
+	"image/png":  true,
+	"image/webp": true,
+	"image/gif":  true,
+	"image/heic": true,
+	"image/heif": true,
+}
+
+// scanImageContentType validates an upload. The sniffed type wins when it is a
+// raster image; otherwise a declared raster type is kept (HEIC), and markup
+// such as SVG or HTML is refused even when the client labels it image/*.
+func scanImageContentType(data []byte, declared string) (string, bool) {
+	declared = strings.ToLower(strings.TrimSpace(strings.Split(declared, ";")[0]))
+	if !scanImageTypes[declared] {
+		return "", false
+	}
+	detected := strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0]))
+	if scanImageTypes[detected] {
+		return detected, true
+	}
+	return declared, true
+}
+
+// scanImageKey namespaces the stored image. The processed page is the base
+// image; the untouched capture is kept beside it under "#original" so a
+// teacher can always compare the reading with what the camera actually saw.
+func scanImageKey(id, variant string) string {
+	if strings.EqualFold(strings.TrimSpace(variant), "original") {
+		return id + "#original"
+	}
+	return id
+}
 
 // putScanImage stores the photo for a scan page that already has a record.
 func (s *Server) putScanImage(c *gin.Context) {
@@ -278,8 +368,7 @@ func (s *Server) putScanImage(c *gin.Context) {
 	if !s.canWriteRecord(c, u, domain.RecordScans, k, r) {
 		return
 	}
-	ct := c.ContentType()
-	if !strings.HasPrefix(ct, "image/") {
+	if !strings.HasPrefix(strings.ToLower(c.ContentType()), "image/") {
 		fail(c, http.StatusUnsupportedMediaType, "Send the scan as an image")
 		return
 	}
@@ -296,10 +385,16 @@ func (s *Server) putScanImage(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "Empty image")
 		return
 	}
-	if writeFailed(c, s.db(c).SaveScanImage(r.ID, ct, data)) {
+	ct, ok := scanImageContentType(data, c.ContentType())
+	if !ok {
+		fail(c, http.StatusUnsupportedMediaType, "Only JPEG, PNG, WebP, GIF or HEIC images are accepted")
 		return
 	}
-	sendJSON(c, gin.H{"stored": r.ID, "bytes": len(data)})
+	key := scanImageKey(r.ID, c.Query("variant"))
+	if writeFailed(c, s.objects.Put(c.Request.Context(), s.db(c).School().ID, key, ct, data)) {
+		return
+	}
+	sendJSON(c, gin.H{"stored": key, "bytes": len(data)})
 }
 
 func (s *Server) getScanImage(c *gin.Context) {
@@ -309,8 +404,13 @@ func (s *Server) getScanImage(c *gin.Context) {
 		fail(c, http.StatusNotFound, "Scan not found")
 		return
 	}
-	ct, data, ok := s.db(c).ScanImage(r.ID)
-	if !ok {
+	key := scanImageKey(r.ID, c.Query("variant"))
+	ct, data, found, err := s.objects.Get(c.Request.Context(), s.db(c).School().ID, key)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "Could not read the image")
+		return
+	}
+	if !found {
 		fail(c, http.StatusNotFound, "No image uploaded for this scan")
 		return
 	}
@@ -362,8 +462,7 @@ func (s *Server) putSubmissionPageImage(c *gin.Context) {
 	if !s.canWriteRecord(c, u, kind, k, r) {
 		return
 	}
-	ct := c.ContentType()
-	if !strings.HasPrefix(ct, "image/") {
+	if !strings.HasPrefix(strings.ToLower(c.ContentType()), "image/") {
 		fail(c, http.StatusUnsupportedMediaType, "Send the page as an image")
 		return
 	}
@@ -380,10 +479,15 @@ func (s *Server) putSubmissionPageImage(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "Empty image")
 		return
 	}
+	ct, ok := scanImageContentType(data, c.ContentType())
+	if !ok {
+		fail(c, http.StatusUnsupportedMediaType, "Only JPEG, PNG, WebP, GIF or HEIC images are accepted")
+		return
+	}
 	// No explicit size check here: limitRequestBody already caps every PUT
 	// ending in "/image" at maxScanImage and turns an overflow into 413.
-	key := submissionPageKey(r.ID, page)
-	if writeFailed(c, s.db(c).SaveScanImage(key, ct, data)) {
+	key := scanImageKey(submissionPageKey(r.ID, page), c.Query("variant"))
+	if writeFailed(c, s.objects.Put(c.Request.Context(), s.db(c).School().ID, key, ct, data)) {
 		return
 	}
 	sendJSON(c, gin.H{"stored": r.ID, "page": page, "bytes": len(data)})
@@ -401,8 +505,13 @@ func (s *Server) getSubmissionPageImage(c *gin.Context) {
 	if !okPage {
 		return
 	}
-	ct, data, ok := s.db(c).ScanImage(submissionPageKey(r.ID, page))
-	if !ok {
+	ct, data, found, err := s.objects.Get(c.Request.Context(), s.db(c).School().ID,
+		scanImageKey(submissionPageKey(r.ID, page), c.Query("variant")))
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "Could not read the page image")
+		return
+	}
+	if !found {
 		fail(c, http.StatusNotFound, "No image uploaded for this page")
 		return
 	}

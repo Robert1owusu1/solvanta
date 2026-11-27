@@ -42,8 +42,11 @@ class ScansRepository {
   }
 
   /// Saves [scan] and, with a backend, mirrors it there with its photo
-  /// ([image]) so other staff devices can see the page.
-  Future<void> save(ScanPage scan, {Uint8List? image}) async {
+  /// ([image]) so other staff devices can see the page. The untouched capture
+  /// can be kept beside the processed page with [original]; it is never
+  /// overwritten by cropping or rotation.
+  Future<void> save(ScanPage scan,
+      {Uint8List? image, Uint8List? original}) async {
     final all = await _store.loadScans();
     final list = <ScanPage>[];
     var replaced = false;
@@ -64,6 +67,10 @@ class ScansRepository {
     if (image != null && image.isNotEmpty) {
       if (!await _upload(scan.id, image)) await _park(scan.id, image);
     }
+    if (original != null && original.isNotEmpty) {
+      final key = '${scan.id}#original';
+      if (!await _upload(key, original)) await _park(key, original);
+    }
   }
 
   Future<void> delete(String id) async {
@@ -73,13 +80,16 @@ class ScansRepository {
   }
 
   /// The photo for [scan]: from the server when there is one, else null
-  /// (this device previews its own captures from the picker).
-  Future<Uint8List?> image(ScanPage scan) async {
-    final pending = (await _pending())[scan.id];
+  /// (this device previews its own captures from the picker). Pass
+  /// [original] to fetch the untouched capture instead of the processed page.
+  Future<Uint8List?> image(ScanPage scan, {bool original = false}) async {
+    final key = original ? '${scan.id}#original' : scan.id;
+    final pending = (await _pending())[key];
     if (pending != null) return base64Decode(pending);
     if (!ServerSync.instance.enabled) return null;
     try {
-      return await ApiClient().getBytes('/api/scans/${scan.id}/image');
+      final variant = original ? '?variant=original' : '';
+      return await ApiClient().getBytes('/api/scans/${scan.id}/image$variant');
     } catch (e) {
       debugPrint('[Scans] image ${scan.id}: $e');
       return null;
@@ -96,9 +106,14 @@ class ScansRepository {
     await _savePending(pending);
   }
 
-  Future<bool> _upload(String id, Uint8List image) async {
+  Future<bool> _upload(String key, Uint8List image) async {
     try {
-      await ApiClient().putBytes('/api/scans/$id/image', image, _mime(image));
+      final base = key.split('#').first;
+      final original = key.endsWith('#original');
+      final path = original
+          ? '/api/scans/$base/image?variant=original'
+          : '/api/scans/$base/image';
+      await ApiClient().putBytes(path, image, _mime(image));
       return true;
     } on ApiException catch (e) {
       // 404: the record has not reached the server yet; keep it for later.

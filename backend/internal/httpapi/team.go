@@ -234,6 +234,7 @@ func (s *Server) resetTeamTeacherPassword(c *gin.Context) {
 		return
 	}
 	target.Password = hashPassword(body.New)
+	target.TokenVersion++
 	if writeFailed(c, s.db(c).SaveUser(target)) {
 		return
 	}
@@ -289,6 +290,7 @@ func (s *Server) banTeamTeacher(c *gin.Context) {
 	target.BanReason = body.Reason
 	target.BanExpires = body.Expires
 	target.BannedAt = now()
+	target.TokenVersion++
 	if writeFailed(c, s.db(c).SaveUser(target)) {
 		return
 	}
@@ -381,4 +383,47 @@ func (s *Server) removeCoAdmin(c *gin.Context) {
 	target.Password = ""
 	target.StudentIDs = nil
 	sendJSON(c, target)
+}
+
+// transferTeamOwnership hands the workspace to one teammate. Only the current
+// owner may do it; the new owner becomes a schoolAdmin and the old owner drops
+// back to teacher, so the workspace keeps exactly one owner. If a co-admin
+// exists they stay the co-admin (they are not the owner).
+func (s *Server) transferTeamOwnership(c *gin.Context) {
+	if !s.isWorkspaceOwner(c) {
+		fail(c, http.StatusForbidden, "Only the workspace owner can hand it over")
+		return
+	}
+	target, msg := s.teamMember(c, c.Param("id"))
+	if msg != "" {
+		fail(c, http.StatusNotFound, msg)
+		return
+	}
+	if target.BanActive(today()) {
+		fail(c, http.StatusConflict,
+			"Lift that teacher's suspension before handing over the workspace")
+		return
+	}
+	actor := currentUser(c)
+	school := s.db(c).School()
+
+	moved := target
+	moved.Role = domain.RoleSchoolAdmin
+	if writeFailed(c, s.db(c).SaveUser(moved)) {
+		return
+	}
+	former := actor
+	former.Role = domain.RoleTeacher
+	if writeFailed(c, s.db(c).SaveUser(former)) {
+		return
+	}
+	school.OwnerUserID = moved.ID
+	if writeFailed(c, s.db(c).SaveSchool(school)) {
+		return
+	}
+	s.audit(c, "team.owner", moved.ID,
+		"Handed the workspace from "+former.Name+" to "+moved.Name, "")
+	moved.Password = ""
+	moved.StudentIDs = nil
+	sendJSON(c, moved)
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"solvanta/backend/internal/domain"
+	"solvanta/backend/internal/store"
 )
 
 // Published report cards (parity Phase 3): a deliberate publish step, an
@@ -89,6 +90,94 @@ func (s *Server) resolveTemplate(c *gin.Context, id string) (domain.ReportCardTe
 	return domain.ReportCardTemplate{
 		ID: "default", Name: "Terminal report", Layout: domain.LayoutTerminal, Active: true,
 	}, true
+}
+
+type staleReportCard struct {
+	CardID      string `json:"cardId"`
+	StudentID   string `json:"studentId"`
+	StudentName string `json:"studentName"`
+	Term        string `json:"term"`
+	Year        string `json:"year"`
+	Version     int    `json:"version"`
+	PublishedAt string `json:"publishedAt"`
+}
+
+// staleReportCards lists published cards whose frozen marks no longer match
+// the live result for the same student/term. A correction after publication is
+// the normal cause; the school should publish a new version.
+func (s *Server) staleReportCards(c *gin.Context) {
+	st := s.db(c)
+	out := []staleReportCard{}
+	for _, card := range st.PublishedReportCards() {
+		student, ok := st.StudentByID(card.StudentID)
+		if !ok {
+			continue
+		}
+		term, ok := cardTerm(st, card.Term, card.Year)
+		if !ok {
+			continue
+		}
+		tmpl := cardTemplate(st, card.TemplateID)
+		var frozen domain.ReportCardSnapshot
+		if json.Unmarshal(card.Snapshot, &frozen) != nil {
+			continue
+		}
+		live := buildReportCardSnapshot(st, student, term, tmpl)
+		if reportCardMarksDiffer(frozen, live) {
+			out = append(out, staleReportCard{
+				CardID: card.ID, StudentID: card.StudentID, StudentName: card.StudentName,
+				Term: card.Term, Year: card.Year, Version: card.Version,
+				PublishedAt: card.PublishedAt,
+			})
+		}
+	}
+	sendJSON(c, out)
+}
+
+func cardTerm(st store.Store, name, year string) (domain.SchoolTerm, bool) {
+	candidates := append([]domain.SchoolTerm{st.Term()}, termsForTranscript(st)...)
+	for _, t := range candidates {
+		if t.Name == name && (year == "" || t.Year == year) {
+			return t, true
+		}
+	}
+	return domain.SchoolTerm{}, false
+}
+
+func cardTemplate(st store.Store, id string) domain.ReportCardTemplate {
+	if id != "" {
+		if t, ok := st.ReportCardTemplateByID(id); ok && t.Active {
+			return t
+		}
+	}
+	return domain.ReportCardTemplate{
+		ID: "default", Name: "Terminal report", Layout: domain.LayoutTerminal, Active: true,
+	}
+}
+
+func reportCardMarksDiffer(a, b domain.ReportCardSnapshot) bool {
+	if a.Overall != b.Overall || a.OverallGrade != b.OverallGrade {
+		return true
+	}
+	if a.Attendance != b.Attendance {
+		return true
+	}
+	if a.TeacherRemark != b.TeacherRemark || a.HeadRemark != b.HeadRemark ||
+		a.Conduct != b.Conduct || a.Attitude != b.Attitude || a.Interest != b.Interest {
+		return true
+	}
+	if len(a.Subjects) != len(b.Subjects) {
+		return true
+	}
+	for i := range a.Subjects {
+		x, y := a.Subjects[i], b.Subjects[i]
+		if x.SubjectID != y.SubjectID || x.Average != y.Average ||
+			x.Grade != y.Grade || x.Remark != y.Remark ||
+			x.Assessments != y.Assessments {
+			return true
+		}
+	}
+	return false
 }
 
 type publishReportCardBody struct {

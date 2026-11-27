@@ -144,6 +144,7 @@ class MyBilling {
   final String periodEnd;
   final int peakStudents;
   final int classes;
+  final int teachers;
   final int aiPages;
   final int exports;
   final int previewMonthPesewas;
@@ -165,6 +166,7 @@ class MyBilling {
     this.periodEnd = '',
     required this.peakStudents,
     this.classes = 0,
+    this.teachers = 0,
     this.aiPages = 0,
     this.exports = 0,
     required this.previewMonthPesewas,
@@ -207,6 +209,7 @@ class MyBilling {
       periodEnd: (sub['periodEnd'] ?? '') as String,
       peakStudents: ((usage['peakStudents'] ?? 0) as num).toInt(),
       classes: ((usage['classes'] ?? 0) as num).toInt(),
+      teachers: ((j['teachers'] ?? usage['teachers'] ?? 0) as num).toInt(),
       aiPages: ((usage['aiPages'] ?? 0) as num).toInt(),
       exports: ((usage['exports'] ?? 0) as num).toInt(),
       previewMonthPesewas: ((preview['month'] ?? 0) as num).toInt(),

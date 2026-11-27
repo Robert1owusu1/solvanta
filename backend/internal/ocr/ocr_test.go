@@ -223,12 +223,16 @@ func TestNewRouterPromotesRoutesWithKeys(t *testing.T) {
 		MathpixAppID:  "id",
 		MathpixAppKey: "key",
 		VisionAPIKey:  "key",
+		PaddleURL:     "http://paddle.local/ocr",
 	})
 	if got := r.Provider("MATH", "").Kind(); got != KindMathpix {
 		t.Errorf("math route = %q, want %q", got, KindMathpix)
 	}
 	if got := r.Provider("SCI", "").Kind(); got != KindVision {
 		t.Errorf("text route = %q, want %q", got, KindVision)
+	}
+	if got := r.Provider("ENG", "paddle").Kind(); got != KindPaddle {
+		t.Errorf("paddle override = %q, want %q", got, KindPaddle)
 	}
 	status := r.Status()
 	if strings.Contains(status, "unset") {

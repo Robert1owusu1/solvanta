@@ -16,8 +16,8 @@ import '../ocr/ocr_repository.dart';
 /// They are never marks: nothing here writes a grade.
 class MarkingDraftsRepository {
   MarkingDraftsRepository({LocalStore? store, OcrRepository? ocr})
-      : _store = store ?? LocalStore(),
-        _ocr = ocr ?? OcrRepository(store: store);
+    : _store = store ?? LocalStore(),
+      _ocr = ocr ?? OcrRepository(store: store);
 
   final LocalStore _store;
   final OcrRepository _ocr;
@@ -42,6 +42,66 @@ class MarkingDraftsRepository {
     return live.isEmpty ? null : live.last;
   }
 
+  /// The latest draft for one student and scheme, including one still being
+  /// evaluated. Used to open the review screen immediately after asking for
+  /// an AI draft.
+  Future<MarkingDraft?> latestFor({
+    required String studentId,
+    required String schemeId,
+  }) async {
+    final live = (await _store.loadMarkingDrafts())
+        .where(
+          (d) =>
+              d.studentId == studentId &&
+              d.schemeId == schemeId &&
+              d.status != 'discarded',
+        )
+        .toList();
+    return live.isEmpty ? null : live.last;
+  }
+
+  /// Whether the server has an AI provider configured, and which models it
+  /// routes to. Never contains a key. Offline, reports not-ready.
+  Future<Map<String, dynamic>> aiStatus() async {
+    if (!ApiClient.isConfigured || !ServerSync.instance.enabled) {
+      return {
+        'ready': false,
+        'unavailableMessage': 'AI marking needs the server.',
+      };
+    }
+    try {
+      final res = await ApiClient().request(
+        'GET',
+        '/api/ai/status',
+        offlineQueue: false,
+      );
+      if (res is Map<String, dynamic>) return res;
+    } catch (_) {
+      // Fall through to a safe not-ready answer.
+    }
+    return {'ready': false, 'unavailableMessage': 'AI status is unavailable.'};
+  }
+
+  /// AI spend ledger summary. School leaders only; a teacher gets null and the
+  /// screen explains that spend is a leadership view.
+  Future<Map<String, dynamic>?> aiUsage({String assessmentId = ''}) async {
+    if (!ApiClient.isConfigured || !ServerSync.instance.enabled) return null;
+    try {
+      final query = assessmentId.isEmpty
+          ? ''
+          : '?assessmentId=${Uri.encodeQueryComponent(assessmentId)}';
+      final res = await ApiClient().request(
+        'GET',
+        '/api/ai/usage$query',
+        offlineQueue: false,
+      );
+      if (res is Map<String, dynamic>) return res;
+    } catch (_) {
+      // 403 or offline: the screen keeps the status view.
+    }
+    return null;
+  }
+
   /// Asks for a draft from teacher-confirmed OCR readings ([ocrJobIds]) or
   /// from answers the teacher typed ([answers]: questionNumber, text,
   /// working) — exactly one of the two.
@@ -54,9 +114,12 @@ class MarkingDraftsRepository {
     required String studentId,
     List<String> ocrJobIds = const [],
     List<Map<String, dynamic>> answers = const [],
+    bool useAi = false,
   }) async {
     if (ocrJobIds.isEmpty == answers.isEmpty) {
-      throw ArgumentError('Give either confirmed OCR readings or typed answers');
+      throw ArgumentError(
+        'Give either confirmed OCR readings or typed answers',
+      );
     }
     final req = MarkingDraftRequest(
       id: 'MDR-${DateTime.now().microsecondsSinceEpoch}',
@@ -66,6 +129,7 @@ class MarkingDraftsRepository {
       ocrJobIds: ocrJobIds,
       answers: answers,
       createdAt: DateTime.now().toIso8601String(),
+      useAi: useAi,
     );
     await _saveRequest(req);
     await push(req);
@@ -160,12 +224,19 @@ class MarkingDraftsRepository {
     final all = await _store.loadDraftReviews();
     final raw = all[draftId];
     if (raw is! Map) return {};
-    return raw.map((k, v) =>
-        MapEntry(k as String, DraftDecision.fromJson(Map<String, dynamic>.from(v as Map))));
+    return raw.map(
+      (k, v) => MapEntry(
+        k as String,
+        DraftDecision.fromJson(Map<String, dynamic>.from(v as Map)),
+      ),
+    );
   }
 
   /// Saves the decisions locally, on every change: local first.
-  Future<void> saveDecisions(String draftId, Map<String, DraftDecision> decisions) async {
+  Future<void> saveDecisions(
+    String draftId,
+    Map<String, DraftDecision> decisions,
+  ) async {
     final all = await _store.loadDraftReviews();
     all[draftId] = decisions.map((k, v) => MapEntry(k, v.toJson()));
     await _store.saveDraftReviews(all);
@@ -175,12 +246,16 @@ class MarkingDraftsRepository {
   /// screen's confirmed Finalize reaches here, and it needs the server: the
   /// marks are recorded there. Throws [FinalizeException] with a message to
   /// show; the decisions stay on the device either way.
-  Future<MarkingDraft> finalize(MarkingDraft draft, Map<String, DraftDecision> decisions) async {
+  Future<MarkingDraft> finalize(
+    MarkingDraft draft,
+    Map<String, DraftDecision> decisions,
+  ) async {
     final blocker = reviewBlocker(draft, decisions);
     if (blocker != null) throw FinalizeException(blocker);
     if (!ApiClient.isConfigured || !ServerSync.instance.enabled) {
       throw const FinalizeException(
-          'No connection to the server. Your marks are saved on this device; finalize again when you are online.');
+        'No connection to the server. Your marks are saved on this device; finalize again when you are online.',
+      );
     }
     try {
       final res = await ApiClient().request(
@@ -193,6 +268,11 @@ class MarkingDraftsRepository {
                 'schemeQuestionId': a.schemeQuestionId,
                 'marks': decisions[a.schemeQuestionId]!.marks,
                 'note': decisions[a.schemeQuestionId]!.note,
+                if ((decisions[a.schemeQuestionId]!.answer ?? a.correctedAnswer)
+                    .isNotEmpty)
+                  'answer':
+                      decisions[a.schemeQuestionId]!.answer ??
+                      a.correctedAnswer,
               },
           ],
         },
@@ -207,8 +287,33 @@ class MarkingDraftsRepository {
     } on ApiException catch (e) {
       if (e.isNetwork) {
         throw const FinalizeException(
-            'Could not reach the server. Your marks are saved on this device; finalize again when you are online.');
+          'Could not reach the server. Your marks are saved on this device; finalize again when you are online.',
+        );
       }
+      throw FinalizeException(e.message);
+    }
+  }
+
+  /// Returns a finalized paper to review so an approved mark can be corrected.
+  /// Requires the server: the previous marks are written to the audit trail
+  /// there and the recorded result stays in place until the paper is finalized
+  /// again.
+  Future<MarkingDraft> reopen(MarkingDraft draft) async {
+    if (!ApiClient.isConfigured || !ServerSync.instance.enabled) {
+      throw const FinalizeException(
+        'No connection to the server. Reopening a recorded paper needs the server.',
+      );
+    }
+    try {
+      final res = await ApiClient().request(
+        'POST',
+        '/api/marking-drafts/${draft.id}/reopen',
+        offlineQueue: false,
+      );
+      final done = MarkingDraft.fromJson(res as Map<String, dynamic>);
+      await _keepDraft(done);
+      return done;
+    } on ApiException catch (e) {
       throw FinalizeException(e.message);
     }
   }

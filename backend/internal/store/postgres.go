@@ -226,9 +226,9 @@ func firstNonEmpty(a, b string) string {
 func (p *Postgres) School() domain.School {
 	var s domain.School
 	row := p.db.QueryRowContext(contextTODO(),
-		`SELECT id, name, COALESCE(motto,''), COALESCE(address,''), COALESCE(phone,''), COALESCE(email,''), COALESCE(region,''), COALESCE(marking_mode,''), COALESCE(kind,'school'), COALESCE(owner_user_id,''), COALESCE(data_protection_accepted_at,''), COALESCE(archived,FALSE) FROM schools ORDER BY id LIMIT 1`)
+		`SELECT id, name, COALESCE(motto,''), COALESCE(address,''), COALESCE(phone,''), COALESCE(email,''), COALESCE(region,''), COALESCE(marking_mode,''), COALESCE(kind,'school'), COALESCE(owner_user_id,''), COALESCE(data_protection_accepted_at,''), COALESCE(archived,FALSE), COALESCE(result_release,'immediate') FROM schools ORDER BY id LIMIT 1`)
 	err := row.Scan(&s.ID, &s.Name, &s.Motto, &s.Address, &s.Phone, &s.Email, &s.Region, &s.MarkingMode,
-		&s.Kind, &s.OwnerUserID, &s.DataProtectionAcceptedAt, &s.Archived)
+		&s.Kind, &s.OwnerUserID, &s.DataProtectionAcceptedAt, &s.Archived, &s.ResultRelease)
 	if err != nil && err != sql.ErrNoRows {
 		p.errLog("School", err)
 	}
@@ -243,18 +243,22 @@ func (p *Postgres) SaveSchool(s domain.School) error {
 	if kind == "" {
 		kind = domain.SchoolKindSchool
 	}
+	release := s.ResultRelease
+	if release == "" {
+		release = domain.ResultReleaseImmediate
+	}
 	_, err := p.db.ExecContext(contextTODO(), `
-		INSERT INTO schools (id, name, motto, address, phone, email, region, marking_mode, kind, owner_user_id, data_protection_accepted_at, archived)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		INSERT INTO schools (id, name, motto, address, phone, email, region, marking_mode, kind, owner_user_id, data_protection_accepted_at, archived, result_release)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT (id) DO UPDATE SET
 			name = EXCLUDED.name, motto = EXCLUDED.motto, address = EXCLUDED.address,
 			phone = EXCLUDED.phone, email = EXCLUDED.email, region = EXCLUDED.region,
 			marking_mode = EXCLUDED.marking_mode, kind = EXCLUDED.kind,
 			owner_user_id = EXCLUDED.owner_user_id,
 			data_protection_accepted_at = EXCLUDED.data_protection_accepted_at,
-			archived = EXCLUDED.archived`,
+			archived = EXCLUDED.archived, result_release = EXCLUDED.result_release`,
 		s.ID, s.Name, nullStr(s.Motto), nullStr(s.Address), nullStr(s.Phone), nullStr(s.Email), nullStr(s.Region), nullStr(s.MarkingMode),
-		kind, nullStr(s.OwnerUserID), nullStr(s.DataProtectionAcceptedAt), s.Archived)
+		kind, nullStr(s.OwnerUserID), nullStr(s.DataProtectionAcceptedAt), s.Archived, release)
 	if err != nil {
 		p.errLog("SaveSchool", err)
 		return err
@@ -365,12 +369,14 @@ func (p *Postgres) SaveTerm(t domain.SchoolTerm) error {
 
 const userColumns = `id, name, email, COALESCE(phone,''), password, role,
 	COALESCE(school_id,''), COALESCE(class_id,''), COALESCE(mfa_secret,''), COALESCE(mfa_enabled,FALSE),
-	COALESCE(banned,FALSE), COALESCE(ban_reason,''), COALESCE(ban_expires::text,''), COALESCE(banned_at,'')`
+	COALESCE(banned,FALSE), COALESCE(ban_reason,''), COALESCE(ban_expires::text,''), COALESCE(banned_at,''),
+	COALESCE(token_version,0)`
 
 func scanUser(row interface{ Scan(...any) error }) (domain.User, error) {
 	var u domain.User
 	err := row.Scan(&u.ID, &u.Name, &u.Email, &u.Phone, &u.Password, &u.Role, &u.SchoolID, &u.ClassID,
-		&u.MFASecret, &u.MFAEnabled, &u.Banned, &u.BanReason, &u.BanExpires, &u.BannedAt)
+		&u.MFASecret, &u.MFAEnabled, &u.Banned, &u.BanReason, &u.BanExpires, &u.BannedAt,
+		&u.TokenVersion)
 	return u, err
 }
 
@@ -450,18 +456,19 @@ func (p *Postgres) SaveUser(u domain.User) error {
 
 	if _, err := tx.ExecContext(contextTODO(), `
 		INSERT INTO users (id, name, email, phone, password, role, school_id, class_id, mfa_secret, mfa_enabled,
-			banned, ban_reason, ban_expires, banned_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+			banned, ban_reason, ban_expires, banned_at, token_version)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT (id) DO UPDATE SET
 			name = EXCLUDED.name, email = EXCLUDED.email, phone = EXCLUDED.phone,
 			password = EXCLUDED.password, role = EXCLUDED.role,
 			school_id = EXCLUDED.school_id, class_id = EXCLUDED.class_id,
 			mfa_secret = EXCLUDED.mfa_secret, mfa_enabled = EXCLUDED.mfa_enabled,
 			banned = EXCLUDED.banned, ban_reason = EXCLUDED.ban_reason,
-			ban_expires = EXCLUDED.ban_expires, banned_at = EXCLUDED.banned_at`,
+			ban_expires = EXCLUDED.ban_expires, banned_at = EXCLUDED.banned_at,
+			token_version = EXCLUDED.token_version`,
 		u.ID, u.Name, u.Email, nullStr(u.Phone), u.Password, u.Role, nullStr(u.SchoolID), nullStr(u.ClassID),
 		nullStr(u.MFASecret), u.MFAEnabled, u.Banned, nullStr(u.BanReason), nullStr(u.BanExpires),
-		nullStr(u.BannedAt)); err != nil {
+		nullStr(u.BannedAt), u.TokenVersion); err != nil {
 		p.errLog("SaveUser", err)
 		return err
 	}
@@ -3852,12 +3859,12 @@ func (p *Postgres) SaveAIRequest(r domain.GenRequest) error {
 
 // --- Assessments (doc §16) ---
 
-const assessmentColumns = `id, title, type, subject_id, class_id, date::text, COALESCE(created_by,''), max_score`
+const assessmentColumns = `id, title, type, subject_id, class_id, date::text, COALESCE(created_by,''), COALESCE(created_by_id,''), max_score`
 
 func scanAssessment(row interface{ Scan(...any) error }) (domain.Assessment, error) {
 	var a domain.Assessment
 	var maxScore sql.NullFloat64
-	err := row.Scan(&a.ID, &a.Title, &a.Type, &a.SubjectID, &a.ClassID, &a.Date, &a.CreatedBy, &maxScore)
+	err := row.Scan(&a.ID, &a.Title, &a.Type, &a.SubjectID, &a.ClassID, &a.Date, &a.CreatedBy, &a.CreatedByID, &maxScore)
 	if maxScore.Valid {
 		v := maxScore.Float64
 		a.MaxScore = &v
@@ -3959,13 +3966,14 @@ func (p *Postgres) SaveAssessment(a domain.Assessment) error {
 	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(contextTODO(), `
-		INSERT INTO assessments (id, title, type, subject_id, class_id, date, created_by, max_score)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		INSERT INTO assessments (id, title, type, subject_id, class_id, date, created_by, created_by_id, max_score)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 		ON CONFLICT (id) DO UPDATE SET
 			title = EXCLUDED.title, type = EXCLUDED.type, subject_id = EXCLUDED.subject_id,
 			class_id = EXCLUDED.class_id, date = EXCLUDED.date, created_by = EXCLUDED.created_by,
-			max_score = EXCLUDED.max_score`,
-		a.ID, a.Title, a.Type, a.SubjectID, a.ClassID, a.Date, nullStr(a.CreatedBy), nullFloat(a.MaxScore)); err != nil {
+			created_by_id = EXCLUDED.created_by_id, max_score = EXCLUDED.max_score`,
+		a.ID, a.Title, a.Type, a.SubjectID, a.ClassID, a.Date, nullStr(a.CreatedBy),
+		nullStr(a.CreatedByID), nullFloat(a.MaxScore)); err != nil {
 		p.errLog("SaveAssessment", err)
 		return err
 	}
@@ -4003,9 +4011,10 @@ func (p *Postgres) SaveAssessmentWithMarks(a domain.Assessment, subs []domain.Su
 	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(contextTODO(), `
-		INSERT INTO assessments (id, title, type, subject_id, class_id, date, created_by, max_score)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		a.ID, a.Title, a.Type, a.SubjectID, a.ClassID, a.Date, nullStr(a.CreatedBy), nullFloat(a.MaxScore)); err != nil {
+		INSERT INTO assessments (id, title, type, subject_id, class_id, date, created_by, created_by_id, max_score)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		a.ID, a.Title, a.Type, a.SubjectID, a.ClassID, a.Date, nullStr(a.CreatedBy),
+		nullStr(a.CreatedByID), nullFloat(a.MaxScore)); err != nil {
 		p.errLog("SaveAssessmentWithMarks assessment", err)
 		return err
 	}
@@ -5310,24 +5319,36 @@ const draftColumns = `id, scheme_id, scheme_version, target_kind, submission_id,
 	class_id, source_text, ocr_job_ids::text, unassigned::text, status,
 	draft_total::float8, max_total::float8, needs_review, created_by,
 	to_char(created_at, 'YYYY-MM-DD HH24:MI'), COALESCE(finalized_by,''),
-	COALESCE(to_char(finalized_at, 'YYYY-MM-DD HH24:MI'),'')`
+	COALESCE(to_char(finalized_at, 'YYYY-MM-DD HH24:MI'),''),
+	COALESCE(evaluator,'matching'), COALESCE(ai_model,''),
+	COALESCE(ai_cost_pesewas,0), COALESCE(ai_confidence,0)::float8,
+	COALESCE(ai_warnings,'[]'::jsonb)::text, COALESCE(reopened_by,''),
+	COALESCE(to_char(reopened_at, 'YYYY-MM-DD HH24:MI'),'')`
 
 func scanDraft(row interface{ Scan(...any) error }) (domain.MarkingDraft, error) {
 	var d domain.MarkingDraft
-	var jobs, unassigned string
+	var jobs, unassigned, warnings string
 	err := row.Scan(&d.ID, &d.SchemeID, &d.SchemeVersion, &d.TargetKind, &d.SubmissionID,
 		&d.StudentID, &d.ClassID, &d.SourceText, &jobs, &unassigned, &d.Status,
 		&d.DraftTotal, &d.MaxTotal, &d.NeedsReview, &d.CreatedBy, &d.CreatedAt,
-		&d.FinalizedBy, &d.FinalizedAt)
+		&d.FinalizedBy, &d.FinalizedAt, &d.Evaluator, &d.AIModel,
+		&d.AICostPesewas, &d.AIConfidence, &warnings, &d.ReopenedBy, &d.ReopenedAt)
 	if err == nil {
 		_ = json.Unmarshal([]byte(jobs), &d.OcrJobIDs)
 		_ = json.Unmarshal([]byte(unassigned), &d.Unassigned)
+		_ = json.Unmarshal([]byte(warnings), &d.Warnings)
 	}
 	if d.OcrJobIDs == nil {
 		d.OcrJobIDs = []string{}
 	}
 	if d.Unassigned == nil {
 		d.Unassigned = []string{}
+	}
+	if d.Warnings == nil {
+		d.Warnings = []string{}
+	}
+	if d.Evaluator == "" {
+		d.Evaluator = domain.DraftEvaluatorMatching
 	}
 	return d, err
 }
@@ -5345,21 +5366,35 @@ func (p *Postgres) SaveMarkingDraft(d domain.MarkingDraft) error {
 
 	jobs, _ := json.Marshal(nonNilStrings(d.OcrJobIDs))
 	unassigned, _ := json.Marshal(nonNilStrings(d.Unassigned))
+	warnings, _ := json.Marshal(nonNilStrings(d.Warnings))
+	evaluator := d.Evaluator
+	if evaluator == "" {
+		evaluator = domain.DraftEvaluatorMatching
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO marking_drafts (id, scheme_id, scheme_version, target_kind, submission_id,
 			student_id, class_id, source_text, ocr_job_ids, unassigned, status,
-			draft_total, max_total, needs_review, created_by, created_at, finalized_by, finalized_at)
+			draft_total, max_total, needs_review, created_by, created_at, finalized_by, finalized_at,
+			evaluator, ai_model, ai_cost_pesewas, ai_confidence, ai_warnings,
+			reopened_by, reopened_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15,
-			COALESCE($16::timestamptz, now()), $17, $18::timestamptz)
+			COALESCE($16::timestamptz, now()), $17, $18::timestamptz,
+			$19,$20,$21,$22,$23::jsonb,$24,$25::timestamptz)
 		ON CONFLICT (id) DO UPDATE SET
 			status = EXCLUDED.status, draft_total = EXCLUDED.draft_total,
 			max_total = EXCLUDED.max_total, needs_review = EXCLUDED.needs_review,
 			unassigned = EXCLUDED.unassigned,
-			finalized_by = EXCLUDED.finalized_by, finalized_at = EXCLUDED.finalized_at`,
+			finalized_by = EXCLUDED.finalized_by, finalized_at = EXCLUDED.finalized_at,
+			evaluator = EXCLUDED.evaluator, ai_model = EXCLUDED.ai_model,
+			ai_cost_pesewas = EXCLUDED.ai_cost_pesewas, ai_confidence = EXCLUDED.ai_confidence,
+			ai_warnings = EXCLUDED.ai_warnings,
+			reopened_by = EXCLUDED.reopened_by, reopened_at = EXCLUDED.reopened_at`,
 		d.ID, d.SchemeID, d.SchemeVersion, d.TargetKind, d.SubmissionID, d.StudentID,
 		d.ClassID, d.SourceText, string(jobs), string(unassigned), d.Status,
 		d.DraftTotal, d.MaxTotal, d.NeedsReview, d.CreatedBy, nullStr(d.CreatedAt),
-		nullStr(d.FinalizedBy), nullStr(d.FinalizedAt)); err != nil {
+		nullStr(d.FinalizedBy), nullStr(d.FinalizedAt),
+		evaluator, d.AIModel, d.AICostPesewas, d.AIConfidence, string(warnings),
+		nullStr(d.ReopenedBy), nullStr(d.ReopenedAt)); err != nil {
 		p.errLog("SaveMarkingDraft", err)
 		return err
 	}
@@ -5377,7 +5412,8 @@ func (p *Postgres) SaveMarkingDraft(d domain.MarkingDraft) error {
 			INSERT INTO marking_draft_answers (draft_id, scheme_question_id, question_number,
 				student_answer, working, draft_marks, total_marks, method, matched_text,
 				matched_answer_id, misconception_id, likely_cause, needs_review, reasons, steps,
-				final_marks, teacher_note)
+				final_marks, teacher_note, confidence, explanation, expected_answer,
+				corrected_answer)
 			SELECT $1, a->>'schemeQuestionId', (a->>'questionNumber')::int,
 				a->>'studentAnswer', COALESCE(a->'working','[]'::jsonb),
 				(a->>'draftMarks')::numeric, (a->>'totalMarks')::numeric, a->>'method',
@@ -5385,7 +5421,9 @@ func (p *Postgres) SaveMarkingDraft(d domain.MarkingDraft) error {
 				NULLIF((a->>'matchedAnswerId')::bigint, 0), NULLIF((a->>'misconceptionId')::bigint, 0),
 				COALESCE(a->>'likelyCause',''), (a->>'needsReview')::boolean,
 				COALESCE(a->'reasons','[]'::jsonb), COALESCE(a->'steps','[]'::jsonb),
-				(a->>'finalMarks')::numeric, COALESCE(a->>'teacherNote','')
+				(a->>'finalMarks')::numeric, COALESCE(a->>'teacherNote',''),
+				COALESCE((a->>'confidence')::numeric, 0), COALESCE(a->>'explanation',''),
+				COALESCE(a->>'expectedAnswer',''), COALESCE(a->>'correctedAnswer','')
 			FROM jsonb_array_elements($2::jsonb) AS a`, d.ID, string(answers)); err != nil {
 			p.errLog("SaveMarkingDraft answers", err)
 			return err
@@ -5410,7 +5448,8 @@ func (p *Postgres) draftAnswers(draftID string) []domain.MarkingDraftAnswer {
 		SELECT scheme_question_id, question_number, student_answer, working::text,
 		       draft_marks::float8, total_marks::float8, method, matched_text,
 		       COALESCE(matched_answer_id,0), COALESCE(misconception_id,0), likely_cause,
-		       needs_review, reasons::text, steps::text, final_marks::float8, teacher_note
+		       needs_review, reasons::text, steps::text, final_marks::float8, teacher_note,
+		       confidence::float8, explanation, expected_answer, corrected_answer
 		FROM marking_draft_answers WHERE draft_id = $1 ORDER BY question_number`, draftID)
 	if err != nil {
 		p.errLog("draftAnswers", err)
@@ -5425,7 +5464,8 @@ func (p *Postgres) draftAnswers(draftID string) []domain.MarkingDraftAnswer {
 		if err := rows.Scan(&a.SchemeQuestionID, &a.QuestionNumber, &a.StudentAnswer, &working,
 			&a.DraftMarks, &a.TotalMarks, &a.Method, &a.MatchedText, &a.MatchedAnswerID,
 			&a.MisconceptionID, &a.LikelyCause, &a.NeedsReview, &reasons, &steps,
-			&final, &a.TeacherNote); err != nil {
+			&final, &a.TeacherNote, &a.Confidence, &a.Explanation, &a.ExpectedAnswer,
+			&a.CorrectedAnswer); err != nil {
 			p.errLog("draftAnswers scan", err)
 			continue
 		}
@@ -5500,4 +5540,122 @@ func (p *Postgres) SetMarkingDraftStatus(id, status string) error {
 		return err
 	}
 	return nil
+}
+
+func (p *Postgres) AIUsage() []domain.AIUsage {
+	rows, err := p.db.QueryContext(contextTODO(), `
+		SELECT id, COALESCE(assessment_id,''), COALESCE(student_id,''), question_number,
+		       provider, model, prompt_tokens, output_tokens, total_tokens, cost_pesewas,
+		       duration_ms, retries, status, COALESCE(error,''), COALESCE(created_by,''),
+		       to_char(created_at, 'YYYY-MM-DD HH24:MI')
+		FROM ai_usage ORDER BY created_at, id`)
+	if err != nil {
+		p.errLog("AIUsage", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.AIUsage
+	for rows.Next() {
+		var u domain.AIUsage
+		if err := rows.Scan(&u.ID, &u.AssessmentID, &u.StudentID, &u.QuestionNumber,
+			&u.Provider, &u.Model, &u.PromptTokens, &u.OutputTokens, &u.TotalTokens,
+			&u.CostPesewas, &u.DurationMS, &u.Retries, &u.Status, &u.Error,
+			&u.CreatedBy, &u.CreatedAt); err != nil {
+			p.errLog("AIUsage scan", err)
+			continue
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+func (p *Postgres) SaveAIUsage(u domain.AIUsage) error {
+	if u.CreatedAt == "" {
+		u.CreatedAt = time.Now().Format("2006-01-02 15:04")
+	}
+	if _, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO ai_usage (id, assessment_id, student_id, question_number, provider, model,
+			prompt_tokens, output_tokens, total_tokens, cost_pesewas, duration_ms, retries,
+			status, error, created_by, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::timestamptz)
+		ON CONFLICT (id) DO NOTHING`,
+		u.ID, u.AssessmentID, u.StudentID, u.QuestionNumber, u.Provider, u.Model,
+		u.PromptTokens, u.OutputTokens, u.TotalTokens, u.CostPesewas, u.DurationMS,
+		u.Retries, u.Status, u.Error, u.CreatedBy, u.CreatedAt); err != nil {
+		p.errLog("SaveAIUsage", err)
+		return err
+	}
+	return nil
+}
+
+const aiJobColumns = `id, draft_id, status, attempts, COALESCE(last_error,''),
+	to_char(created_at, 'YYYY-MM-DD HH24:MI'), COALESCE(to_char(started_at,'YYYY-MM-DD HH24:MI'),''),
+	COALESCE(to_char(finished_at,'YYYY-MM-DD HH24:MI'),'')`
+
+func scanAIJob(row interface{ Scan(...any) error }) (domain.AIJob, error) {
+	var j domain.AIJob
+	err := row.Scan(&j.ID, &j.DraftID, &j.Status, &j.Attempts, &j.LastError,
+		&j.CreatedAt, &j.StartedAt, &j.FinishedAt)
+	return j, err
+}
+
+func (p *Postgres) AIJobs() []domain.AIJob {
+	rows, err := p.db.QueryContext(contextTODO(),
+		`SELECT `+aiJobColumns+` FROM ai_jobs ORDER BY created_at, id`)
+	if err != nil {
+		p.errLog("AIJobs", err)
+		return nil
+	}
+	defer rows.Close()
+	var out []domain.AIJob
+	for rows.Next() {
+		j, err := scanAIJob(rows)
+		if err != nil {
+			p.errLog("AIJobs scan", err)
+			continue
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
+func (p *Postgres) SaveAIJob(j domain.AIJob) error {
+	if j.CreatedAt == "" {
+		j.CreatedAt = time.Now().Format("2006-01-02 15:04")
+	}
+	_, err := p.db.ExecContext(contextTODO(), `
+		INSERT INTO ai_jobs (id, draft_id, status, attempts, last_error, created_at, started_at, finished_at)
+		VALUES ($1,$2,$3,$4,$5,COALESCE($6::timestamptz, now()),$7::timestamptz,$8::timestamptz)
+		ON CONFLICT (id) DO UPDATE SET
+			status = EXCLUDED.status, attempts = EXCLUDED.attempts,
+			last_error = EXCLUDED.last_error, started_at = EXCLUDED.started_at,
+			finished_at = EXCLUDED.finished_at`,
+		j.ID, j.DraftID, j.Status, j.Attempts, j.LastError,
+		nullStr(j.CreatedAt), nullStr(j.StartedAt), nullStr(j.FinishedAt))
+	if err != nil {
+		p.errLog("SaveAIJob", err)
+	}
+	return err
+}
+
+func (p *Postgres) ClaimAIJob(staleBefore string) (domain.AIJob, bool) {
+	row := p.db.QueryRowContext(contextTODO(), `
+		UPDATE ai_jobs SET status = 'processing', attempts = attempts + 1, started_at = now()
+		WHERE id = (
+			SELECT id FROM ai_jobs
+			WHERE status = 'queued'
+			   OR (status = 'processing' AND started_at < $1::timestamptz)
+			ORDER BY created_at
+			LIMIT 1
+			FOR UPDATE SKIP LOCKED
+		)
+		RETURNING `+aiJobColumns, staleBefore)
+	j, err := scanAIJob(row)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			p.errLog("ClaimAIJob", err)
+		}
+		return domain.AIJob{}, false
+	}
+	return j, true
 }

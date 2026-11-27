@@ -43,7 +43,10 @@ func (s *Server) listStudents(c *gin.Context) {
 		}
 		sendJSON(c, []domain.Student{})
 	default:
-		sendJSON(c, all)
+		// Least privilege for any role that is not explicitly listed above.
+		// The accountant and content-editor seats are already kept out by
+		// their scopes; a future role must opt in, not inherit the roster.
+		sendJSON(c, []domain.Student{})
 	}
 }
 
@@ -53,6 +56,13 @@ func stringToStudentID(userID string) string {
 		return userID[4:]
 	}
 	return userID
+}
+
+// canViewStudentData is canViewStudent plus the classroom rule: a teacher may
+// only read data for a pupil in a class they are assigned to. Leaders, staff,
+// parents and pupils keep their existing scope.
+func (s *Server) canViewStudentData(c *gin.Context, u domain.User, st domain.Student) bool {
+	return s.canViewStudent(u, st) && s.teacherCoversClass(c, u, st.ClassID)
 }
 
 // canViewStudent gates single-student reads: staff see everyone, students see

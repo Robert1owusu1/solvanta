@@ -103,12 +103,30 @@ func (s *Server) meDelete(c *gin.Context) {
 		return
 	}
 	school := s.db(c).School()
+	soloIndependentOwner := false
 	if school.IsIndependent() && school.OwnerUserID == u.ID {
-		fail(c, http.StatusConflict,
-			"Your workspace holds pupils' data. Transfer it to a school or ask for it to be closed first.")
-		return
+		// A workspace must not lose its owner while teammates still depend on
+		// it: the owner removes them first (or hands the workspace over). A
+		// solo owner may close their own account, which suspends the empty
+		// workspace below.
+		others := 0
+		for _, other := range s.db(c).Users() {
+			if other.ID == u.ID {
+				continue
+			}
+			switch other.Role {
+			case domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher:
+				others++
+			}
+		}
+		if others > 0 {
+			fail(c, http.StatusConflict,
+				"Your workspace still has teachers. Remove them, hand the workspace over, or transfer it to a school before deleting your account.")
+			return
+		}
+		soloIndependentOwner = true
 	}
-	if u.Role == domain.RoleSchoolAdmin {
+	if u.Role == domain.RoleSchoolAdmin && !soloIndependentOwner {
 		admins := 0
 		for _, other := range s.db(c).Users() {
 			if other.Role == domain.RoleSchoolAdmin {
@@ -127,6 +145,14 @@ func (s *Server) meDelete(c *gin.Context) {
 	}
 	if u.Email != "" {
 		_ = s.tenants.ForgetEmail(u.Email)
+	}
+	if soloIndependentOwner {
+		// No account remains in the workspace: suspend it so the leftover rows
+		// cannot be reached by a future sign-in. Archiving is not enough — the
+		// owner's own account is gone.
+		_ = s.tenants.SetSuspended(school.ID, true)
+		s.audit(c, "workspace.close", school.ID,
+			"Closed the workspace after its owner deleted their account", "")
 	}
 	// End the current session immediately.
 	if tc, ok := s.claimsFromRequest(c); ok {
