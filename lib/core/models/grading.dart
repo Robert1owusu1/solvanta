@@ -55,6 +55,11 @@ class GradingScheme {
   final double? repeatBelow;
   final double? interventionBelow;
 
+  /// The mark at which subject work passes (50 by convention). The report
+  /// card's performance stats band, count and print it — so schools that
+  /// pass elsewhere say so on the card instead of a fixed 50.
+  final double passMark;
+
   const GradingScheme({
     required this.id,
     required this.name,
@@ -69,6 +74,7 @@ class GradingScheme {
     this.promoteAt,
     this.repeatBelow,
     this.interventionBelow,
+    this.passMark = 50,
   });
 
   factory GradingScheme.fromJson(Map<String, dynamic> json) => GradingScheme(
@@ -93,6 +99,7 @@ class GradingScheme {
         promoteAt: (json['promoteAt'] as num?)?.toDouble(),
         repeatBelow: (json['repeatBelow'] as num?)?.toDouble(),
         interventionBelow: (json['interventionBelow'] as num?)?.toDouble(),
+        passMark: ((json['passMark'] ?? 50) as num).toDouble(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -106,6 +113,7 @@ class GradingScheme {
         'showAggregate': showAggregate,
         'coreSubjects': coreSubjects,
         'bestOthers': bestOthers,
+        if (passMark != 50) 'passMark': passMark,
         if (promoteAt != null) 'promoteAt': promoteAt,
         if (repeatBelow != null) 'repeatBelow': repeatBelow,
         if (interventionBelow != null) 'interventionBelow': interventionBelow,
@@ -121,6 +129,7 @@ class GradingScheme {
     bool? showAggregate,
     List<String>? coreSubjects,
     int? bestOthers,
+    double? passMark,
   }) =>
       GradingScheme(
         id: id,
@@ -133,6 +142,7 @@ class GradingScheme {
         showAggregate: showAggregate ?? this.showAggregate,
         coreSubjects: coreSubjects ?? this.coreSubjects,
         bestOthers: bestOthers ?? this.bestOthers,
+        passMark: passMark ?? this.passMark,
         promoteAt: promoteAt,
         repeatBelow: repeatBelow,
         interventionBelow: interventionBelow,
@@ -187,10 +197,6 @@ class GradingScheme {
       interventionBelow != null && (average * 10).round() / 10 < interventionBelow!;
 
   /// The band a 0–100 [total] falls in (rounded, as printed).
-  /// Conventional pass mark for basic-school subjects (50%). Used by the
-  /// report card's statistics to count how many subjects a pupil passed.
-  double get passMark => 50;
-
   GradeBand bandFor(double total) {
     final t = total.round();
     return bands.firstWhere((b) => t >= b.min, orElse: () => bands.last);
@@ -245,6 +251,9 @@ class GradingScheme {
       if (t != null && (t < 0 || t > 100)) {
         return '$name: year-average thresholds must be between 0 and 100.';
       }
+    }
+    if (passMark < 0 || passMark > 100) {
+      return '$name: the pass mark must be between 0 and 100.';
     }
     if (promoteAt != null && repeatBelow != null && repeatBelow! > promoteAt!) {
       return "$name: the repeat mark can't be above the promotion mark.";

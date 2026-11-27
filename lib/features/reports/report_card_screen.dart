@@ -38,6 +38,18 @@ void reportCardFailSnack(BuildContext context, String message) {
     );
 }
 
+/// Preview paper size in design units (A4 ratio) — the page replica the
+/// preview and the fullscreen zoom both scale.
+const double _paperW = 420;
+const double _paperH = 594;
+
+/// Fit the whole A4 design page inside `w × h`: the page scales to the
+/// tighter axis, so the full sheet is visible and nothing is cropped.
+double _fitScale(double w, double h) => math
+    .min((w - 24) / _paperW, (h - 24) / _paperH)
+    .clamp(0.05, 4.0)
+    .toDouble();
+
 /// Report cards: pick a student, switch between the Ghanaian terminal
 /// report / Modern / Transcript templates, watch a live first-page preview and share the
 /// generated A4 PDF.
@@ -58,11 +70,6 @@ class ReportCardScreen extends StatefulWidget {
 }
 
 class _ReportCardScreenState extends State<ReportCardScreen> {
-  /// Preview paper size in design units (A4 ratio) — the parent scales it to
-  /// the available width.
-  static const double _paperW = 420;
-  static const double _paperH = 594;
-
   late Future<ReportCardSource> _data;
   String? _studentId;
   User? _me;
@@ -305,12 +312,20 @@ class _ReportCardScreenState extends State<ReportCardScreen> {
     return SvEntrance(child: child);
   }
 
+  /// Fullscreen pinch-zoom of the same page replica — from the toolbar
+  /// button or a tap on the preview (the only way to read fine print on
+  /// a phone).
+  void _openZoom(ReportCardData card) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => _PreviewZoomPage(data: card, template: _template),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: SvScreenHeader(
         title: 'Report Cards',
-        subtitle: 'Terminal report, Modern & Transcript layouts',
         actions: [
           IconButton(
             tooltip: 'Refresh marks & attendance',
@@ -394,33 +409,36 @@ class _ReportCardScreenState extends State<ReportCardScreen> {
           final card = _cardFor(src, student);
           final report = src.reportFor(student);
 
-          return Column(
+          // Student, actions, template and generate — the left column on
+          // wide windows, a compact stack on phones.
+          final controls = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: DropdownButtonFormField<String>(
-                  initialValue: student.id,
-                  // "name · class" is dynamic — expanded + ellipsis keeps it
-                  // sharing the row with the arrow (no right overflow).
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                    labelText: 'Student',
-                  ),
-                  items: [
-                    for (final s in students)
-                      DropdownMenuItem(
-                        value: s.id,
-                        child: Text(
-                          '${s.fullName} · ${s.classId}',
-                          overflow: TextOverflow.ellipsis,
-                          maxLines: 1,
-                        ),
-                      ),
-                  ],
-                  onChanged: (v) => setState(() => _studentId = v),
+              DropdownButtonFormField<String>(
+                initialValue: student.id,
+                // "name · class" is dynamic — expanded + ellipsis keeps it
+                // sharing the row with the arrow (no right overflow).
+                isExpanded: true,
+                isDense: true,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  labelText: 'Student',
                 ),
+                items: [
+                  for (final s in students)
+                    DropdownMenuItem(
+                      value: s.id,
+                      child: Text(
+                        '${s.fullName} · ${s.classId}',
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _studentId = v),
               ),
+              const SizedBox(height: 8),
               _ReportStatusBar(
                 report: report,
                 canWrite: _canWriteRemarks(student, report),
@@ -438,36 +456,83 @@ class _ReportCardScreenState extends State<ReportCardScreen> {
                 onApprove: () => _approve(src, student),
                 onReopen: () => _reopen(src, student),
               ),
-              const SizedBox(height: 4),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Template',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                  ),
-                ),
+              const SizedBox(height: 10),
+              const Text(
+                'Template',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
               ),
               const SizedBox(height: 6),
               _entrance(
-                SvFilterChips(
-                  options: [
+                // A wrap, not a horizontal scroller: all three templates are
+                // reachable without swiping, even at 390 px.
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
                     for (final t in ReportCardTemplate.values)
-                      SvFilterOption(t.label, selected: t == _template),
+                      ChoiceChip(
+                        label: Text(t.label),
+                        selected: t == _template,
+                        showCheckmark: false,
+                        onSelected: (_) {
+                          svHaptic(SvHaptic.selection);
+                          setState(() => _template = t);
+                        },
+                        selectedColor: AppTheme.brand,
+                        backgroundColor: AppColors.surface,
+                        side: BorderSide(
+                          color: t == _template
+                              ? AppTheme.brand
+                              : AppColors.border,
+                        ),
+                        labelStyle: TextStyle(
+                          color: t == _template
+                              ? Colors.white
+                              : AppColors.ink,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                      ),
                   ],
-                  onSelected: (i) {
-                    svHaptic(SvHaptic.selection);
-                    setState(() => _template = ReportCardTemplate.values[i]);
-                  },
                 ),
               ),
-              const SizedBox(height: 8),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 44,
+                child: FilledButton.icon(
+                  onPressed: _working ? null : () => _share(student.id),
+                  icon: _working
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.ios_share),
+                  label: Text(
+                    _working ? 'Building PDF…' : 'Generate & share',
+                  ),
+                ),
+              ),
+            ],
+          );
+          // The sheet: a slim toolbar plus the whole A4 page fitted to the
+          // space — never cropped, never scrolled. The printed card is
+          // always exactly one page, so there is no pager control.
+          final pane = Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
                 child: Row(
                   children: [
-                    Expanded(
+                    const Expanded(
                       child: Text(
                         'Live preview',
                         style: TextStyle(
@@ -476,18 +541,31 @@ class _ReportCardScreenState extends State<ReportCardScreen> {
                         ),
                       ),
                     ),
-                    Text('A4 · first page', style: TextStyle(fontSize: 11.5)),
+                    const Text(
+                      'A4 · first page',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
+                    IconButton(
+                      tooltip: 'Open fullscreen preview',
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 22,
+                      onPressed: () => _openZoom(card),
+                      icon: const Icon(Icons.fullscreen),
+                    ),
                   ],
                 ),
               ),
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    final scale = ((constraints.maxWidth - 24) / _paperW)
-                        .clamp(0.4, 3.0)
-                        .toDouble();
-                    return SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                    final scale = _fitScale(
+                      constraints.maxWidth,
+                      constraints.maxHeight,
+                    );
+                    return GestureDetector(
+                      key: const ValueKey('report-preview-tap'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _openZoom(card),
                       child: Center(
                         child: SizedBox(
                           width: _paperW * scale,
@@ -519,33 +597,39 @@ class _ReportCardScreenState extends State<ReportCardScreen> {
                   },
                 ),
               ),
-              SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: FilledButton.icon(
-                      onPressed: _working ? null : () => _share(student.id),
-                      icon: _working
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Icon(Icons.ios_share),
-                      label: Text(
-                        _working ? 'Building PDF…' : 'Generate & share',
+            ],
+          );
+
+          return LayoutBuilder(
+            builder: (context, c) {
+              if (c.maxWidth >= 900) {
+                // Two columns: controls left, the page at full height right.
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      width: 372,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 12, 16),
+                        child: controls,
                       ),
                     ),
+                    const VerticalDivider(width: 1, thickness: 1),
+                    Expanded(child: pane),
+                  ],
+                );
+              }
+              // Stacked: compact controls, the page takes what's left.
+              return Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                    child: controls,
                   ),
-                ),
-              ),
-            ],
+                  Expanded(child: pane),
+                ],
+              );
+            },
           );
         },
       ),
@@ -614,10 +698,80 @@ class _ReportPreview extends StatelessWidget {
         width: 420,
         height: 594,
         color: AppPalette.light.surface,
-        child: switch (template) {
-          ReportCardTemplate.classic => _previewClassic(data),
-          ReportCardTemplate.modern => _previewModern(data),
-          ReportCardTemplate.transcript => _previewTranscript(data),
+        // Content lays out at its natural height and is clipped at the
+        // sheet edge — the page never scrolls, exactly like the print.
+        child: ClipRect(
+          child: OverflowBox(
+            alignment: Alignment.topLeft,
+            minWidth: 420,
+            maxWidth: 420,
+            minHeight: 0,
+            maxHeight: double.infinity,
+            child: switch (template) {
+              ReportCardTemplate.classic => _previewClassic(data),
+              ReportCardTemplate.modern => _previewModern(data),
+              ReportCardTemplate.transcript => _previewTranscript(data),
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Fullscreen pinch-to-zoom of the same page replica: opened from the
+/// toolbar button or a tap on the preview, so fine print stays readable
+/// on a phone. Close returns to the fitted page.
+class _PreviewZoomPage extends StatelessWidget {
+  const _PreviewZoomPage({required this.data, required this.template});
+
+  final ReportCardData data;
+  final ReportCardTemplate template;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('Live preview · ${template.label}'),
+        leading: IconButton(
+          tooltip: 'Close preview',
+          icon: const Icon(Icons.close),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          // Fitted first, then pinch to zoom (up to 8×) and pan.
+          final scale = _fitScale(
+            constraints.maxWidth,
+            constraints.maxHeight,
+          );
+          return InteractiveViewer(
+            maxScale: 8,
+            minScale: 0.2,
+            child: Center(
+              child: SizedBox(
+                width: _paperW * scale,
+                height: _paperH * scale,
+                child: Transform.scale(
+                  scale: scale,
+                  alignment: Alignment.topLeft,
+                  child: OverflowBox(
+                    alignment: Alignment.topLeft,
+                    minWidth: _paperW,
+                    maxWidth: _paperW,
+                    minHeight: _paperH,
+                    maxHeight: _paperH,
+                    child: MediaQuery(
+                      data: MediaQuery.of(context)
+                          .copyWith(textScaler: TextScaler.noScaling),
+                      child: _ReportPreview(data: data, template: template),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
         },
       ),
     );
@@ -626,181 +780,171 @@ class _ReportPreview extends StatelessWidget {
 
 /// Modern: white masthead, navy rules, per-subject bars, oversized overall.
 Widget _previewModern(ReportCardData d) {
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Expanded(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(26, 22, 26, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
+  // No inner scroll: the sheet clips at the A4 edge, like the print.
+  return Padding(
+    padding: const EdgeInsets.fromLTRB(26, 22, 26, 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          d.schoolName,
-                          style: TextStyle(
-                            color: AppColors.brand,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        Text(d.schoolMotto, style: _pvMuted),
-                      ],
+                  Text(
+                    d.schoolName,
+                    style: TextStyle(
+                      color: AppColors.brand,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      const Text(
-                        'REPORT CARD',
-                        style: TextStyle(
-                          color: Colors.black,
-                          fontSize: 9,
-                          letterSpacing: 1.6,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(d.termLabel, style: _pvMuted),
-                    ],
-                  ),
+                  Text(d.schoolMotto, style: _pvMuted),
                 ],
               ),
-              const SizedBox(height: 8),
-              Container(height: 2, color: AppTheme.brand),
-              const SizedBox(height: 2),
-              Container(height: 1, color: AppTheme.brandLight),
-              const SizedBox(height: 14),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SvPhotoAvatar(
-                    photoUrl: d.photoUrl,
-                    fallbackText: _pvInitials(d.studentName),
-                    size: 56,
-                    square: true,
-                    borderColor: AppPalette.light.border,
-                    fallbackColor: AppPalette.light.ink,
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                const Text(
+                  'REPORT CARD',
+                  style: TextStyle(
+                    color: Colors.black,
+                    fontSize: 9,
+                    letterSpacing: 1.6,
+                    fontWeight: FontWeight.w700,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          d.studentName,
-                          style: TextStyle(
-                            color: AppPalette.light.ink,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text('${d.classId} · ${d.admissionNo}', style: _pvMuted),
-                        if (d.gender.isNotEmpty || d.dateOfBirth.isNotEmpty)
-                          Text(
-                            [
-                              if (d.gender.isNotEmpty) d.gender,
-                              if (d.dateOfBirth.isNotEmpty) 'DOB ${d.dateOfBirth}',
-                            ].join(' · '),
-                            style: _pvMuted,
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  _pvStat('Average', d.overallLabel),
-                  _pvStat('Position', d.rankLabel),
-                  _pvStat('Attendance', d.attendance?.label ?? '–'),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  _pvStat('Passed', d.passLabel),
-                  _pvStat('Best', d.bestSubject?.name ?? '–'),
-                  _pvStat('Needs work', d.weakestSubject?.name ?? '–'),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  _pvStat(
-                    'Strengths',
-                    _pvRatio(d.strengthSubjects.length, d.subjectsMarked),
-                  ),
-                  _pvStat(
-                    'To focus on',
-                    _pvRatio(d.focusSubjects.length, d.subjectsMarked),
-                  ),
-                  _pvStat('Best mark', d.bestSubject?.averageLabel ?? '–'),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Text('Subjects', style: _pvSection),
-              const SizedBox(height: 4),
-              for (final s in d.subjects) _pvModernRow(s),
-              const SizedBox(height: 6),
-              _pvInsights(
-                d,
-                title: Text('Performance insights', style: _pvSection),
-              ),
-              const SizedBox(height: 6),
-              const Divider(height: 12, thickness: 0.6),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('OVERALL', style: _pvMuted),
-                        const SizedBox(height: 2),
-                        Text("Class teacher's remark", style: _pvLabel),
-                      ],
-                    ),
-                  ),
-                  Text(d.overallLabel, style: _pvScore),
-                  const SizedBox(width: 6),
-                  SizedBox(
-                    width: 18,
-                    child: Text(
-                      d.overallGrade,
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(
-                        color: Colors.black,
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(d.remark, style: _pvValue),
-              const SizedBox(height: 4),
-              Text(
-                d.teacherName.isEmpty
-                    ? 'Class teacher'
-                    : 'Class teacher · ${d.teacherName}',
-                style: _pvMuted,
-              ),
-              const SizedBox(height: 8),
-              _pvFooter(d),
-            ],
-          ),
+                ),
+                Text(d.termLabel, style: _pvMuted),
+              ],
+            ),
+          ],
         ),
-      ),
-    ],
+        const SizedBox(height: 8),
+        Container(height: 2, color: AppTheme.brand),
+        const SizedBox(height: 2),
+        Container(height: 1, color: AppTheme.brandLight),
+        const SizedBox(height: 14),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SvPhotoAvatar(
+              photoUrl: d.photoUrl,
+              fallbackText: _pvInitials(d.studentName),
+              size: 56,
+              square: true,
+              borderColor: AppPalette.light.border,
+              fallbackColor: AppPalette.light.ink,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    d.studentName,
+                    style: TextStyle(
+                      color: AppPalette.light.ink,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text('${d.classId} · ${d.admissionNo}', style: _pvMuted),
+                  if (d.gender.isNotEmpty || d.dateOfBirth.isNotEmpty)
+                    Text(
+                      [
+                        if (d.gender.isNotEmpty) d.gender,
+                        if (d.dateOfBirth.isNotEmpty) 'DOB ${d.dateOfBirth}',
+                      ].join(' · '),
+                      style: _pvMuted,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _pvSummaryRow(d),
+        const SizedBox(height: 12),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text('Subjects', style: _pvSection),
+            Flexible(
+              child: Text(
+                barKeyLine(d.scheme),
+                textAlign: TextAlign.right,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: AppPalette.light.body,
+                  fontSize: 5.5,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        for (final s in d.subjects)
+          _pvModernRow(
+            s,
+            threshold: d.scheme.passMark,
+            prev: d.previousSubjectAverages[s.subjectId],
+          ),
+        const SizedBox(height: 6),
+        _pvInsights(
+          d,
+          title: Text('Performance insights', style: _pvSection),
+          trend: true,
+        ),
+        const SizedBox(height: 6),
+        const Divider(height: 12, thickness: 0.6),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('OVERALL', style: _pvMuted),
+                  const SizedBox(height: 2),
+                  Text("Class teacher's remark", style: _pvLabel),
+                ],
+              ),
+            ),
+            Text(d.overallLabel, style: _pvScore),
+            const SizedBox(width: 6),
+            SizedBox(
+              width: 18,
+              child: Text(
+                d.overallGrade,
+                textAlign: TextAlign.right,
+                style: const TextStyle(
+                  color: Colors.black,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(d.remark, style: _pvValue),
+        const SizedBox(height: 4),
+        Text(
+          d.teacherName.isEmpty
+              ? 'Class teacher'
+              : 'Class teacher · ${d.teacherName}',
+          style: _pvMuted,
+        ),
+        const SizedBox(height: 8),
+        _pvFooter(d),
+      ],
+    ),
   );
 }
 
@@ -842,7 +986,8 @@ final BoxDecoration _pvGhDotted = BoxDecoration(
 );
 final TableBorder _pvGhGrid = TableBorder.all(color: Colors.black, width: 0.5);
 
-/// Double-ruled frame around a scrollable page body.
+/// Double-ruled frame around the page body — no inner scroll: the sheet
+/// clips at the A4 edge, like the print.
 Widget _pvGhFrame(List<Widget> children) => Padding(
   padding: const EdgeInsets.all(12),
   child: Container(
@@ -854,7 +999,7 @@ Widget _pvGhFrame(List<Widget> children) => Padding(
       decoration: BoxDecoration(
         border: Border.all(color: AppTheme.brand, width: 0.4),
       ),
-      child: SingleChildScrollView(
+      child: Padding(
         padding: const EdgeInsets.fromLTRB(11, 10, 11, 6),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1368,12 +1513,12 @@ Widget _previewClassic(ReportCardData d) {
           style: _pvGhSmall,
         ),
       ),
-    if (d.termNumber >= 2 && d.year.average != null) YearProgressChart(d),
+    if (d.trendTerms >= 2) YearProgressChart(d),
     _pvInsights(
       d,
       title: _pvGhSectionTitle('PERFORMANCE INSIGHTS'),
       font: 5.8,
-      pie: 40,
+      bars: true,
     ),
     const SizedBox(height: 4),
     Row(
@@ -1573,34 +1718,89 @@ Widget _pvStat(String label, String value) => Expanded(
   ),
 );
 
+/// The compact summary row: only what this card can really show — the
+/// average when work is marked, the aggregate when the scheme computes
+/// one, attendance when it is recorded and the position when the school
+/// ranks. Missing data leaves its tile out instead of printing a dash.
+Widget _pvSummaryRow(ReportCardData d) {
+  final items = <(String, String)>[
+    if (d.overall != null) ('Average', d.overallLabel),
+    if (d.scheme.showAggregate && d.aggregate != null)
+      ('Aggregate', '${d.aggregate}'),
+    if (d.attendance != null) ('Attendance', d.attendance!.label),
+    if (d.rank != null) ('Position', d.rankLabel),
+  ];
+  if (items.isEmpty) return const SizedBox.shrink();
+  return Row(children: [for (final (label, value) in items) _pvStat(label, value)]);
+}
+
 Widget _pvFooter(ReportCardData d) => Text(
   '${approvalLine(d)} · Generated by SOLVANTA · ${d.schoolName}',
   textAlign: TextAlign.center,
   style: _pvMuted,
 );
 
-/// Navy-only progress bar — one navy ramp, never traffic lights.
-Widget _pvBar(double? average) {
-  final filled = average == null
-      ? 0.0
-      : average.clamp(0, 100).toDouble() / 100 * 80;
-  return Container(
-    width: 80,
-    height: 6,
-    color: AppTheme.navy100,
-    child: Align(
-      alignment: Alignment.centerLeft,
-      child: Container(width: filled, height: 6, color: AppTheme.brand),
+/// Navy-only progress bar — one navy ramp, never traffic lights — with
+/// the class average ticked in black and the pass mark as a dashed
+/// line. The ticks are shapes, so a greyscale print keeps every mark.
+Widget _pvBar(
+  double? average, {
+  required double? classAverage,
+  required double threshold,
+}) {
+  const width = 80.0;
+  const h = 6.0;
+  if (average == null) {
+    return Container(
+      width: width,
+      height: h,
+      decoration: BoxDecoration(
+        border: Border.all(color: AppPalette.light.border, width: 0.5),
+      ),
+    );
+  }
+  final filled = average.clamp(0, 100).toDouble() / 100 * width;
+  double at(double v) => (v.clamp(0, 100) / 100) * width;
+  return SizedBox(
+    width: width,
+    height: h,
+    child: Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Container(width: width, height: h, color: AppTheme.navy100),
+        Container(width: filled, height: h, color: AppTheme.brand),
+        if (classAverage != null)
+          Positioned(
+            left: at(classAverage) - 0.6,
+            top: 0,
+            child: Container(width: 1.2, height: h, color: Colors.black),
+          ),
+        Positioned(
+          left: at(threshold) - 0.5,
+          top: -1.5,
+          child: _pvDashedV(h + 3),
+        ),
+      ],
     ),
   );
 }
 
-Widget _pvModernRow(SubjectResult s) => Padding(
+Widget _pvModernRow(
+  SubjectResult s, {
+  required double threshold,
+  required double? prev,
+}) => Padding(
   padding: const EdgeInsets.symmetric(vertical: 3),
   child: Row(
     children: [
-      Expanded(child: Text(s.name, style: _pvInk)),
-      _pvBar(s.average),
+      Expanded(
+        child: Text(s.name, style: _pvInk, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+      _pvBar(
+        s.average,
+        classAverage: s.classAverage,
+        threshold: threshold,
+      ),
       const SizedBox(width: 8),
       SizedBox(
         width: 50,
@@ -1623,69 +1823,57 @@ Widget _pvModernRow(SubjectResult s) => Padding(
           ),
         ),
       ),
+      SizedBox(
+        width: 12,
+        child: Text(
+          deltaArrow(s.average, prev),
+          textAlign: TextAlign.right,
+          style: const TextStyle(color: Colors.black, fontSize: 9),
+        ),
+      ),
     ],
   ),
 );
 
-/// `2 / 6`, or `–` when nothing is marked.
-String _pvRatio(int n, int of) => of == 0 ? '–' : '$n / $of';
-
 /// Navy ramp across the grade bands — darkest for the best grade, so the
-/// spread pie reads as one family of colour rather than traffic lights.
+/// spread reads as one family of colour rather than traffic lights.
 Color _pvBandTint(int i, int n) => n <= 1
     ? AppTheme.brand
     : Color.lerp(AppTheme.brand, const Color(0xFFC9D8EC), i / (n - 1))!;
 
-/// "Performance insights": how the subjects split (strong, on track,
-/// focus, not marked) and how the grades spread — two pies with legends —
-/// then the strengths and the subjects that need more attention. Glyphs
-/// (✓ ✗) carry the reading alongside colour, never colour alone.
+/// "Performance insights": one plain sentence, the grade spread as a
+/// single bar with its counts written out, the year's trend when there
+/// are two terms to draw, and the strengths / to-work-on lines. With
+/// [bars] the dense GES form also carries the per-subject bars here —
+/// score, grade, the class marker and the change since last term — as a
+/// grid beside the rest. The widget twin of the print's `_pwInsights`;
+/// glyphs and dashes carry the reading, never colour alone.
 Widget _pvInsights(
   ReportCardData d, {
   required Widget title,
   double font = 7.5,
-  double pie = 44,
+  bool bars = false,
+  bool trend = false,
 }) {
-  final split = <(String, Color, int)>[
-    ('Strong', AppPalette.light.correct, d.strengthSubjects.length),
-    ('On track', AppPalette.light.brandFg, d.steadySubjects.length),
-    ('Focus', AppPalette.light.incorrect, d.focusSubjects.length),
-    ('Not marked', AppPalette.light.notAttempted, d.unmarkedSubjects.length),
-  ];
-  final bands = d.gradeSpreadByBand;
-  final grades = <(String, Color, int)>[
-    for (var i = 0; i < bands.length; i++)
-      (bands[i].$1, _pvBandTint(i, bands.length), bands[i].$2),
-  ];
-  final muted = TextStyle(color: AppPalette.light.body, fontSize: font);
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
+  final ink = TextStyle(color: AppPalette.light.ink, fontSize: font);
+  final muted = TextStyle(color: AppPalette.light.body, fontSize: font * 0.82);
+  final sentence = Padding(
+    padding: EdgeInsets.only(bottom: font * 0.4),
+    child: Text(insightSummary(d), style: ink),
+  );
+  final distribution = Padding(
+    padding: EdgeInsets.only(bottom: font * 0.4),
+    child: _pvDistribution(d, font: font),
+  );
+  final trendLine = trend && d.trendTerms >= 2
+      ? Padding(
+          padding: EdgeInsets.only(bottom: font * 0.4),
+          child: _pvTrend(d, font: font),
+        )
+      : const SizedBox.shrink();
+  final lines = Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      title,
-      SizedBox(height: font / 1.5),
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _PvPie(
-            slices: [for (final (_, colour, n) in split) (n.toDouble(), colour)],
-            size: pie,
-          ),
-          SizedBox(width: font / 2),
-          Expanded(child: _pvLegend(split, font: font)),
-          SizedBox(width: font),
-          _PvPie(
-            slices: [for (final (_, colour, n) in grades) (n.toDouble(), colour)],
-            size: pie,
-          ),
-          SizedBox(width: font / 2),
-          Expanded(
-            child: grades.isEmpty
-                ? Text('No grades yet', style: muted)
-                : _pvLegend(grades, font: font, wrap: true),
-          ),
-        ],
-      ),
-      SizedBox(height: font / 2),
       _pvInsight(
         '✓',
         AppPalette.light.correct,
@@ -1696,114 +1884,358 @@ Widget _pvInsights(
       _pvInsight(
         '✗',
         AppPalette.light.incorrect,
-        'Needs focus',
+        'To work on',
         d.focusLine,
         font: font,
       ),
     ],
   );
-}
 
-/// One pie of [slices] at [size] — arcs drawn on the paper, no chart
-/// package. An empty share list draws a hollow ring: no data, not a
-/// whole pie of nothing.
-class _PvPie extends StatelessWidget {
-  const _PvPie({required this.slices, this.size = 44});
-
-  /// (share, colour) pairs; shares of zero are skipped.
-  final List<(double, Color)> slices;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: size,
-    height: size,
-    child: CustomPaint(painter: _PvPiePainter(slices)),
-  );
-}
-
-class _PvPiePainter extends CustomPainter {
-  const _PvPiePainter(this.slices);
-
-  final List<(double, Color)> slices;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final total = slices.fold<double>(0, (a, s) => a + s.$1);
-    if (total <= 0) {
-      canvas.drawCircle(
-        size.center(Offset.zero),
-        size.width / 2 - 0.75,
-        Paint()
-          ..color = AppPalette.light.border
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5,
-      );
-      return;
-    }
-    final rect = Offset.zero & size;
-    final fill = Paint()..style = PaintingStyle.fill;
-    final edge = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    var start = -math.pi / 2;
-    for (final (value, colour) in slices) {
-      if (value <= 0) continue;
-      final sweep = value / total * 2 * math.pi;
-      fill.color = colour;
-      canvas.drawArc(rect, start, sweep, true, fill);
-      canvas.drawArc(rect, start, sweep, true, edge);
-      start += sweep;
-    }
-  }
-
-  @override
-  bool shouldRepaint(_PvPiePainter old) => old.slices != slices;
-}
-
-/// Colour swatch + label + count per slice; [wrap] flows the chips into
-/// columns so nine grade bands still fit beside their pie.
-Widget _pvLegend(
-  List<(String, Color, int)> rows, {
-  required double font,
-  bool wrap = false,
-}) {
-  Widget chip((String, Color, int) row) {
-    final (label, colour, count) = row;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+  if (!bars) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(width: font, height: font, color: colour),
-        SizedBox(width: font / 2),
-        Text(
-          '$label $count',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: AppPalette.light.ink, fontSize: font),
-        ),
+        title,
+        SizedBox(height: font * 0.5),
+        sentence,
+        distribution,
+        trendLine,
+        lines,
       ],
     );
   }
 
-  if (wrap) {
-    return Wrap(
-      spacing: font,
-      runSpacing: font / 3,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [for (final row in rows) chip(row)],
+  // Dense form: the bar grid on the left, the distribution and the two
+  // lines beside it, the sentence running underneath.
+  final prev = d.previousSubjectAverages;
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          title,
+          SizedBox(width: font),
+          Expanded(
+            child: Text(
+              barKeyLine(d.scheme),
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: muted,
+            ),
+          ),
+        ],
+      ),
+      SizedBox(height: font * 0.5),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 3,
+            child: _pvBarGrid(
+              d,
+              font: font,
+              threshold: d.scheme.passMark,
+              prev: prev,
+            ),
+          ),
+          SizedBox(width: font),
+          Expanded(
+            flex: 2,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [distribution, lines],
+            ),
+          ),
+        ],
+      ),
+      sentence,
+    ],
+  );
+}
+
+/// The per-subject bars, [perRow] cells to a row — a full class of
+/// subjects stays inside the height the old pie row occupied.
+Widget _pvBarGrid(
+  ReportCardData d, {
+  required double font,
+  required double threshold,
+  required Map<String, double> prev,
+  int perRow = 3,
+}) => Column(
+  crossAxisAlignment: CrossAxisAlignment.stretch,
+  children: [
+    for (var i = 0; i < d.subjects.length; i += perRow)
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var j = i; j < i + perRow && j < d.subjects.length; j++)
+            Expanded(
+              child: _pvSubjectBar(
+                d.subjects[j],
+                font: font,
+                threshold: threshold,
+                prev: prev[d.subjects[j].subjectId],
+              ),
+            ),
+        ],
+      ),
+  ],
+);
+
+/// One bar cell: subject name, the bar itself, the score, the grade and
+/// the change since last term — fixed widths so the cell keeps its shape
+/// however wide the sheet prints it.
+Widget _pvSubjectBar(
+  SubjectResult s, {
+  required double font,
+  required double threshold,
+  required double? prev,
+}) {
+  final bold = TextStyle(
+    color: AppPalette.light.ink,
+    fontSize: font,
+    fontWeight: FontWeight.w700,
+  );
+  final arrow = deltaArrow(s.average, prev);
+  return Padding(
+    padding: EdgeInsets.symmetric(vertical: font * 0.12),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            s.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: AppPalette.light.ink, fontSize: font),
+          ),
+        ),
+        SizedBox(width: font * 0.4),
+        SizedBox(
+          width: font * 5.2,
+          child: _pvSubjectBarTrack(
+            s.average,
+            classAverage: s.classAverage,
+            threshold: threshold,
+            width: font * 5.2,
+            font: font,
+          ),
+        ),
+        SizedBox(width: font * 0.35),
+        SizedBox(
+          width: font * 3.3,
+          child: Text(s.averageLabel, textAlign: TextAlign.right, style: bold),
+        ),
+        SizedBox(
+          width: font * 1.7,
+          child: Text(s.grade, textAlign: TextAlign.right, style: bold),
+        ),
+        SizedBox(
+          width: font * 1.1,
+          child: Text(
+            arrow,
+            textAlign: TextAlign.right,
+            style: TextStyle(
+              fontSize: font,
+              color: arrow.isEmpty
+                  ? AppPalette.light.body
+                  : AppPalette.light.ink,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// The bar itself: a track, the fill up to the pupil's average, the
+/// class-average tick in black and the pass mark as a dashed line —
+/// hollow when the subject carries no mark, so "nothing yet" never
+/// reads as zero.
+Widget _pvSubjectBarTrack(
+  double? average, {
+  required double? classAverage,
+  required double threshold,
+  required double width,
+  required double font,
+}) {
+  final h = font * 0.8;
+  if (average == null) {
+    return Container(
+      width: width,
+      height: h,
+      decoration: BoxDecoration(
+        border: Border.all(color: AppPalette.light.border, width: 0.5),
+      ),
+    );
+  }
+  double at(double v) => (v.clamp(0, 100) / 100) * width;
+  return SizedBox(
+    width: width,
+    height: h,
+    child: Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Container(width: width, height: h, color: AppTheme.navy100),
+        Container(width: at(average), height: h, color: AppTheme.brand),
+        if (classAverage != null)
+          Positioned(
+            left: at(classAverage) - 0.55,
+            top: 0,
+            child: Container(width: 1.1, height: h, color: Colors.black),
+          ),
+        Positioned(
+          left: at(threshold) - 0.45,
+          top: -font * 0.12,
+          child: _pvDashedV(h + font * 0.24),
+        ),
+      ],
+    ),
+  );
+}
+
+/// A dashed vertical line — Flutter's box borders can't dash a single
+/// side, so the pass mark is drawn as short black slivers.
+Widget _pvDashedV(double height) => SizedBox(
+  width: 1,
+  height: height,
+  child: Column(
+    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    children: [
+      for (var y = 0.0; y < height; y += 3)
+        Container(width: 1, height: 1.6, color: AppPalette.light.ink),
+    ],
+  ),
+);
+
+/// The grade spread as one bar — one segment per band the scheme
+/// defines — with `grade ×count` written beneath it in words, so the
+/// reading survives a black-and-white print.
+Widget _pvDistribution(ReportCardData d, {required double font}) {
+  final bands = d.gradeSpreadByBand;
+  if (bands.isEmpty) {
+    return Text(
+      'No grades yet',
+      style: TextStyle(color: AppPalette.light.body, fontSize: font),
     );
   }
   return Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      for (final row in rows)
-        Padding(
-          padding: EdgeInsets.only(bottom: font / 4),
-          child: chip(row),
+      SizedBox(
+        height: font * 0.9,
+        child: Row(
+          children: [
+            for (var i = 0; i < bands.length; i++)
+              Expanded(
+                flex: bands[i].$2,
+                child: Container(
+                  height: font * 0.9,
+                  margin: const EdgeInsets.only(right: 0.6),
+                  color: _pvBandTint(i, bands.length),
+                ),
+              ),
+          ],
         ),
+      ),
+      SizedBox(height: font * 0.25),
+      Wrap(
+        spacing: font * 1.1,
+        runSpacing: font * 0.25,
+        children: [
+          for (final (grade, count) in bands)
+            Text(
+              '$grade ×$count',
+              style: TextStyle(
+                fontSize: font * 0.9,
+                color: AppPalette.light.ink,
+              ),
+            ),
+        ],
+      ),
     ],
+  );
+}
+
+/// The year's term averages as one line with dots and labelled points —
+/// drawn only when [ReportCardData.trendTerms] reaches two, so a first
+/// term never shows a one-point "trend".
+Widget _pvTrend(ReportCardData d, {required double font}) {
+  const w = 170.0;
+  const plot = 15.0;
+  const labelTop = plot + 1.5;
+  const total = plot + 13.0;
+  final pts = trendPoints(d);
+  if (pts.length < 2) return const SizedBox.shrink();
+  final dots = trendDots(pts, w, plot);
+  return SizedBox(
+    width: w,
+    height: total,
+    child: Stack(
+      clipBehavior: Clip.none,
+      children: [
+        for (var i = 0; i < dots.length - 1; i++)
+          Positioned(
+            left: (dots[i].x + dots[i + 1].x) / 2 -
+                segLength(dots[i], dots[i + 1]) / 2,
+            top: (dots[i].y + dots[i + 1].y) / 2 - 0.6,
+            width: segLength(dots[i], dots[i + 1]),
+            height: 1.2,
+            child: Transform.rotate(
+              angle: segAngle(dots[i], dots[i + 1]),
+              child: Container(
+                width: segLength(dots[i], dots[i + 1]),
+                height: 1.2,
+                color: AppTheme.brand,
+              ),
+            ),
+          ),
+        for (final p in dots)
+          Positioned(
+            left: p.x - 1.7,
+            top: p.y - 1.7,
+            child: Container(
+              width: 3.4,
+              height: 3.4,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppTheme.brand,
+              ),
+            ),
+          ),
+        for (var i = 0; i < pts.length; i++)
+          Positioned(
+            left: dots[i].x - 24,
+            top: labelTop,
+            width: 48,
+            child: Column(
+              children: [
+                Text(
+                  pts[i].value.toStringAsFixed(1),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: font * 0.8,
+                    color: AppPalette.light.ink,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  pts[i].label,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: font * 0.75,
+                    color: AppPalette.light.body,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    ),
   );
 }
 

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -194,6 +195,7 @@ class SubjectResult {
     this.partial = false,
     this.position,
     this.positionOf = 0,
+    this.classAverage,
     this.termGrade,
     this.termRemark = '',
     this.teacherInitials = '',
@@ -234,6 +236,11 @@ class SubjectResult {
   final int? position;
   final int positionOf;
 
+  /// The class mean for this subject across the cohort's marked work, or
+  /// `null` when no classmates' marks are on record — the marker on the
+  /// performance bar. Frozen cards saved before it existed read back null.
+  final double? classAverage;
+
   /// The school's grade for [total] (`1`, `A1`, `B`…), or `null` when
   /// unmarked, and that band's remark (`Highest`, `Credit`…).
   final String? termGrade;
@@ -271,6 +278,7 @@ class SubjectResult {
         'partial': partial,
         'position': position,
         'positionOf': positionOf,
+        'classAverage': classAverage,
         'termGrade': termGrade,
         'termRemark': termRemark,
         'teacherInitials': teacherInitials,
@@ -289,6 +297,7 @@ class SubjectResult {
         partial: (j['partial'] ?? false) as bool,
         position: (j['position'] as num?)?.toInt(),
         positionOf: ((j['positionOf'] ?? 0) as num).toInt(),
+        classAverage: _d(j['classAverage']),
         termGrade: j['termGrade'] as String?,
         termRemark: (j['termRemark'] ?? '') as String,
         teacherInitials: (j['teacherInitials'] ?? '') as String,
@@ -787,12 +796,32 @@ class ReportCardData {
           : '${bestSubject!.name} ${bestSubject!.averageLabel} · best so far';
 
   /// The insights' focus line: subjects below the pass mark, weakest
-  /// first — or the all-clear when everything marked has passed.
+  /// first — or the next goal when everything marked has passed.
   String get focusLine => focusSubjects.isNotEmpty
       ? insightNames(focusSubjects)
       : subjectsMarked == 0
           ? 'no marks yet'
-          : 'none below ${scheme.passMark.round()}% — keep it up';
+          : 'Next goal: keep every subject at '
+              '${scheme.passMark.round()}% or above';
+
+  /// The term before this one on the card — `history` is oldest-first with
+  /// this term last — or `null` on a card that has only one term.
+  TermRecord? get previousTerm =>
+      history.length >= 2 ? history[history.length - 2] : null;
+
+  /// The previous term's average per subject, the baseline the insights'
+  /// up/down arrows read against. Empty when there is no previous term.
+  Map<String, double> get previousSubjectAverages {
+    final prev = previousTerm;
+    if (prev == null) return const {};
+    return {
+      for (final s in prev.subjects)
+        if (s.average != null) s.subjectId: s.average!,
+    };
+  }
+
+  /// Marked terms on the year so far — a trend line draws from two up.
+  int get trendTerms => year.terms.where((t) => t.average != null).length;
 }
 
 /// `Mathematics 92.0% · Integrated Science 84.0% · +1 more` — subjects
@@ -803,6 +832,36 @@ String insightNames(List<SubjectResult> list, {int max = 3}) {
   final out = [for (final s in list.take(max)) '${s.name} ${s.averageLabel}'];
   if (list.length > max) out.add('+${list.length - max} more');
   return out.join(' · ');
+}
+
+/// One plain sentence about the term: the pupil's average and where the
+/// work stands — the weakest subjects when any sit under the pass mark,
+/// otherwise the spread between strongest and weakest. Shared by the
+/// preview and the printed card.
+String insightSummary(ReportCardData d) {
+  final first =
+      d.studentName.trim().split(RegExp(r'\s+')).firstOrNull ?? d.studentName;
+  if (d.subjectsMarked == 0 || d.overall == null) {
+    return 'No work has been marked for $first yet.';
+  }
+  final head = '$first averaged ${d.overallLabel}';
+  final focus = d.focusSubjects;
+  if (focus.isNotEmpty) {
+    final shown = [for (final s in focus.take(3)) s.name];
+    final more = focus.length - shown.length;
+    var names = shown.length == 1
+        ? shown.single
+        : '${shown.take(shown.length - 1).join(', ')} and ${shown.last}';
+    if (more > 0) names = '$names and $more more';
+    return '$head; $names ${focus.length == 1 ? 'is' : 'are'} below the '
+        '${d.scheme.passMark.round()}% pass mark.';
+  }
+  final best = d.bestSubject;
+  if (best == null) return head;
+  final weak = d.weakestSubject;
+  return weak != null && weak.name != best.name
+      ? '$head, strongest in ${best.name} and weakest in ${weak.name}.'
+      : '$head, strongest in ${best.name}.';
 }
 
 // ---------------------------------------------------------------------------
@@ -1092,20 +1151,20 @@ class ReportCardDataBuilder {
     var ranked = 0;
     final subjectAhead = <String, int>{};
     final subjectRanked = <String, int>{};
+    final subjectSum = <String, double>{};
+    final subjectN = <String, int>{};
     for (final mate in cohort) {
-      final mateScores = _terminalScores(
-        svc.rowsFor(
-          student: mate,
-          assessments: assessments,
-          subs: subs,
-          classId: classId,
-          // Every classmate is ranked on the same rows: a student with
-          // finalized homework must not be scored on more or fewer papers
-          // than the ones they are placed against.
-          assignmentRows: assignmentRows,
-        ),
-        scheme,
+      final mateRows = svc.rowsFor(
+        student: mate,
+        assessments: assessments,
+        subs: subs,
+        classId: classId,
+        // Every classmate is ranked on the same rows: a student with
+        // finalized homework must not be scored on more or fewer papers
+        // than the ones they are placed against.
+        assignmentRows: assignmentRows,
       );
+      final mateScores = _terminalScores(mateRows, scheme);
       final mateTotal = _sumTotals(mateScores);
       if (mateTotal != null) {
         ranked++;
@@ -1119,6 +1178,14 @@ class ReportCardDataBuilder {
         if (mine != null && t > mine) {
           subjectAhead.update(e.key, (n) => n + 1, ifAbsent: () => 1);
         }
+      }
+      // The cohort's mean, in the same scale the pupil's own [average]
+      // uses — the class-average marker on the performance bar.
+      for (final s in svc.subjectsFor(rows: mateRows)) {
+        final a = s.average;
+        if (a == null) continue;
+        subjectSum.update(s.subjectId, (v) => v + a, ifAbsent: () => a);
+        subjectN.update(s.subjectId, (n) => n + 1, ifAbsent: () => 1);
       }
     }
 
@@ -1139,6 +1206,9 @@ class ReportCardDataBuilder {
               ? null
               : (subjectAhead[s.subjectId] ?? 0) + 1,
           positionOf: subjectRanked[s.subjectId] ?? 0,
+          classAverage: subjectN[s.subjectId] == null
+              ? null
+              : subjectSum[s.subjectId]! / subjectN[s.subjectId]!,
           teacherInitials: initialsOf(
             _setterOf(assessments, classId, s.subjectId),
           ),
@@ -1332,8 +1402,6 @@ final PdfColor _correct =
     PdfColor.fromInt(AppPalette.light.correct.toARGB32());
 final PdfColor _incorrect =
     PdfColor.fromInt(AppPalette.light.incorrect.toARGB32());
-final PdfColor _notAttempted =
-    PdfColor.fromInt(AppPalette.light.notAttempted.toARGB32());
 
 // Text styles are runtime `final`s rather than `const`: pdf's `TextStyle`
 // const-ctor evaluates its initializer list at compile time, and the analyzer
@@ -2148,12 +2216,12 @@ pw.Widget _terminalPage(ReportCardData d) => _ghFrame(
             style: _ghSmall,
           ),
         ),
-      if (d.termNumber >= 2 && d.year.average != null) _ghYearBlock(d),
+      if (d.trendTerms >= 2) _ghYearBlock(d),
       _pwInsights(
         d,
         title: _ghSectionTitle('PERFORMANCE INSIGHTS'),
         font: 5.5,
-        pie: 34,
+        bars: true,
       ),
       pw.SizedBox(height: 4),
       pw.Row(
@@ -2297,19 +2365,25 @@ pw.Widget _modernPage(ReportCardData d) => pw.Container(
       pw.SizedBox(height: 2),
       pw.Text('${d.classId} · ${d.admissionNo}', style: _mutedText),
       pw.SizedBox(height: 12),
-      pw.Row(
-        children: [
-          _stat('Class', d.classId),
-          _stat('Position', d.rankLabel),
-          _stat('Attendance', d.attendance?.label ?? '–'),
-        ],
-      ),
+      _pwSummaryRow(d),
       _title('Subjects'),
-      for (final s in d.subjects) _modernSubjectRow(s),
+      pw.Container(
+        alignment: pw.Alignment.centerRight,
+        padding: const pw.EdgeInsets.only(bottom: 2),
+        child: pw.Text(
+          barKeyLine(d.scheme, change: 'ˆv'),
+          style: pw.TextStyle(fontSize: 5.5, color: _muted),
+          maxLines: 1,
+          overflow: pw.TextOverflow.clip,
+        ),
+      ),
+      for (final s in d.subjects)
+        _modernSubjectRow(s, threshold: d.scheme.passMark, prev: d.previousSubjectAverages[s.subjectId]),
       pw.SizedBox(height: 6),
       _pwInsights(
         d,
         title: pw.Text('Performance insights', style: _section),
+        trend: true,
       ),
       pw.SizedBox(height: 6),
       pw.Divider(thickness: 0.6, color: _hair),
@@ -2354,12 +2428,27 @@ pw.Widget _modernPage(ReportCardData d) => pw.Container(
 );
 
 /// One modern subject row: name, navy progress bar, average and grade.
-pw.Widget _modernSubjectRow(SubjectResult s) => pw.Padding(
+pw.Widget _modernSubjectRow(
+  SubjectResult s, {
+  required double threshold,
+  required double? prev,
+}) => pw.Padding(
   padding: const pw.EdgeInsets.symmetric(vertical: 3),
   child: pw.Row(
     children: [
-      pw.Expanded(child: pw.Text(s.name, style: _subjectName)),
-      _bar(s.average),
+      pw.Expanded(
+        child: pw.Text(
+          s.name,
+          style: _subjectName,
+          maxLines: 1,
+          overflow: pw.TextOverflow.clip,
+        ),
+      ),
+      _bar(
+        s.average,
+        classAverage: s.classAverage,
+        threshold: threshold,
+      ),
       pw.SizedBox(width: 8),
       pw.SizedBox(
         width: 46,
@@ -2374,23 +2463,69 @@ pw.Widget _modernSubjectRow(SubjectResult s) => pw.Padding(
         width: 18,
         child: pw.Text(s.grade, textAlign: pw.TextAlign.right, style: _grade),
       ),
+      pw.SizedBox(
+        width: 12,
+        child: pw.Text(
+          printedArrow(deltaArrow(s.average, prev)),
+          textAlign: pw.TextAlign.right,
+          style: pw.TextStyle(fontSize: 8, color: _ink),
+        ),
+      ),
     ],
   ),
 );
 
-/// Navy-only bar (one navy ramp — never traffic lights).
-pw.Widget _bar(double? average) {
+/// Navy-only bar (one navy ramp — never traffic lights) with the class
+/// average ticked in black and the pass mark as a dashed line. The ticks
+/// are shapes, so a greyscale print keeps every mark.
+pw.Widget _bar(
+  double? average, {
+  required double? classAverage,
+  required double threshold,
+}) {
+  const width = 92.0;
+  const h = 6.0;
   final filled = average == null
       ? 0.0
-      : average.clamp(0, 100).toDouble() / 100 * 92;
-  return pw.Container(
-    width: 92,
-    height: 6,
-    color: _navy100,
-    child: pw.Align(
-      alignment: pw.Alignment.centerLeft,
-      child: pw.Container(width: filled, height: 6, color: _navy),
-    ),
+      : average.clamp(0, 100).toDouble() / 100 * width;
+  double at(double v) => (v.clamp(0, 100) / 100) * width;
+  if (average == null) {
+    return pw.Container(
+      width: width,
+      height: h,
+      decoration: pw.BoxDecoration(
+        border: pw.Border.all(color: _hair, width: 0.5),
+      ),
+    );
+  }
+  return pw.Stack(
+    children: [
+      pw.Container(width: width, height: h, color: _navy100),
+      pw.Container(width: filled, height: h, color: _navy),
+      if (classAverage != null)
+        pw.Positioned(
+          left: at(classAverage) - 0.6,
+          top: 0,
+          child: pw.Container(width: 1.2, height: h, color: PdfColors.black),
+        ),
+      pw.Positioned(
+        left: at(threshold) - 0.5,
+        top: -1.5,
+        child: pw.Container(
+          width: 1,
+          height: h + 3,
+          decoration: pw.BoxDecoration(
+            border: pw.Border(
+              left: pw.BorderSide(
+                color: _ink,
+                width: 0.8,
+                style: pw.BorderStyle.dashed,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ],
   );
 }
 
@@ -2398,76 +2533,469 @@ pw.Widget _bar(double? average) {
 // Performance insights — the printed twin of the preview's `_pvInsights`
 // ---------------------------------------------------------------------------
 
-/// "Performance insights": how the subjects split (strong, on track,
-/// focus, not marked) and how the grades spread, as two pies with
-/// legends, then the strengths and the subjects that need more attention.
-/// The preview prefixes those two lines with ✓ / ✗; print carries the
-/// pairing in the coloured, bold label instead, because the bundled font
-/// is not guaranteed to have the dingbats.
+/// What the marks on a performance bar mean — set beside the heading of
+/// the bars that carry them (`dashed = pass 50% · tick = class average …`).
+/// [change] names the change mark: the preview draws ↑↓, print sets
+/// `ˆv` because the bundled font carries no dingbats at all.
+String barKeyLine(GradingScheme scheme, {String change = '↑↓'}) =>
+    'dashed = pass ${scheme.passMark.round()}% · tick = class average · '
+    '$change = vs last term';
+
+/// The printed form of a [deltaArrow] glyph: the bundled NotoSans has
+/// no ↑↓ (nor ▲▼, ✓✗ — no dingbats), so print sets direction with the
+/// characters it does carry — a circumflex up, a `v` down — while the
+/// preview keeps the real arrows.
+String printedArrow(String arrow) {
+  if (arrow == '↑') return 'ˆ';
+  if (arrow == '↓') return 'v';
+  return '';
+}
+
+/// `↑`, `↓` or `''`: whether [average] moved half a point or more from
+/// [prev], the same subject's last term. Direction rides on the glyph, so
+/// a greyscale print reads it as well as colour ever could.
+String deltaArrow(double? average, double? prev) {
+  if (average == null || prev == null) return '';
+  final change = average - prev;
+  if (change >= 0.5) return '↑';
+  if (change <= -0.5) return '↓';
+  return '';
+}
+
+/// Each marked term as (label, average) — the points of the trend line.
+List<({String label, double value})> trendPoints(ReportCardData d) => [
+      for (final t in d.year.terms)
+        if (t.average != null) (label: t.name, value: t.average!),
+    ];
+
+/// The points' centres inside a [w]-wide, [plot]-tall box: x spreads
+/// evenly across, y follows the 0–100 scale up the box with [inset] of
+/// room for the dots. Shared so preview and print draw one line.
+List<({double x, double y})> trendDots(
+  List<({String label, double value})> pts,
+  double w,
+  double plot, {
+  double inset = 4,
+}) => [
+      for (var i = 0; i < pts.length; i++)
+        (
+          x: pts.length == 1
+              ? w / 2
+              : inset + i * (w - 2 * inset) / (pts.length - 1),
+          y: inset +
+              (1 - pts[i].value.clamp(0, 100) / 100) * (plot - 2 * inset),
+        ),
+    ];
+
+/// "Performance insights": one plain sentence, the grade spread as a
+/// single bar with its counts written out, the year's trend when there
+/// are two terms to draw, and the strengths / to-work-on lines. With
+/// [bars] the dense GES form also carries the per-subject bars here —
+/// score, grade, the class marker and the change since last term — as a
+/// grid beside the rest, so the whole section still fits the space the
+/// two pies used to take. The printed twin of the preview's `_pvInsights`;
+/// nothing means by colour alone, so greyscale prints read it too.
 pw.Widget _pwInsights(
   ReportCardData d, {
   required pw.Widget title,
   double font = 7,
-  double pie = 40,
+  bool bars = false,
+  bool trend = false,
 }) {
-  final split = <(String, PdfColor, int)>[
-    ('Strong', _correct, d.strengthSubjects.length),
-    ('On track', _navy, d.steadySubjects.length),
-    ('Focus', _incorrect, d.focusSubjects.length),
-    ('Not marked', _notAttempted, d.unmarkedSubjects.length),
-  ];
-  final bands = d.gradeSpreadByBand;
-  final grades = <(String, PdfColor, int)>[
-    for (var i = 0; i < bands.length; i++)
-      (bands[i].$1, _pwBandTint(i, bands.length), bands[i].$2),
-  ];
+  final ink = pw.TextStyle(fontSize: font, color: _ink);
+  final muted = pw.TextStyle(fontSize: font * 0.82, color: _muted);
+  final sentence = pw.Padding(
+    padding: pw.EdgeInsets.only(bottom: font * 0.4),
+    child: pw.Text(insightSummary(d), style: ink),
+  );
+  final distribution = pw.Padding(
+    padding: pw.EdgeInsets.only(bottom: font * 0.4),
+    child: _pwDistribution(d, font: font),
+  );
+  final trendLine = trend && d.trendTerms >= 2
+      ? pw.Padding(
+          padding: pw.EdgeInsets.only(bottom: font * 0.4),
+          child: _pwTrend(d, font: font),
+        )
+      : pw.SizedBox.shrink();
+  final lines = pw.Column(
+    crossAxisAlignment: pw.CrossAxisAlignment.start,
+    children: [
+      _pwInsight(_correct, 'Strengths', d.strengthsLine, font: font),
+      _pwInsight(_incorrect, 'To work on', d.focusLine, font: font),
+    ],
+  );
+
+  if (!bars) {
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+      children: [
+        title,
+        pw.SizedBox(height: font * 0.5),
+        sentence,
+        distribution,
+        trendLine,
+        lines,
+      ],
+    );
+  }
+
+  // Dense form: the bar grid on the left, the distribution and the two
+  // lines beside it, the sentence running underneath.
+  final prev = d.previousSubjectAverages;
   return pw.Column(
     crossAxisAlignment: pw.CrossAxisAlignment.stretch,
     children: [
-      title,
-      pw.SizedBox(height: font),
       pw.Row(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        crossAxisAlignment: pw.CrossAxisAlignment.end,
         children: [
-          _pwPie([for (final (_, c, n) in split) (n, c)], size: pie),
-          pw.SizedBox(width: font / 2),
-          pw.Expanded(child: _pwLegend(split, font: font)),
+          title,
           pw.SizedBox(width: font),
-          _pwPie([for (final (_, c, n) in grades) (n, c)], size: pie),
-          pw.SizedBox(width: font / 2),
           pw.Expanded(
-            child: grades.isEmpty
-                ? pw.Text(
-                    'No grades yet',
-                    style: pw.TextStyle(fontSize: font, color: _muted),
-                  )
-                : _pwLegend(grades, font: font, wrap: true),
+            child: pw.Container(
+              alignment: pw.Alignment.centerRight,
+              padding: pw.EdgeInsets.only(bottom: font * 0.2),
+              child: pw.Text(
+                barKeyLine(d.scheme, change: 'ˆv'),
+                style: muted,
+                maxLines: 1,
+                overflow: pw.TextOverflow.clip,
+              ),
+            ),
           ),
         ],
       ),
-      pw.SizedBox(height: font / 2),
-      _pwInsight(_correct, 'Strengths', d.strengthsLine, font: font),
-      _pwInsight(_incorrect, 'Needs focus', d.focusLine, font: font),
+      pw.SizedBox(height: font * 0.5),
+      pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Expanded(
+            flex: 3,
+            child: _pwBarGrid(
+              d,
+              font: font,
+              threshold: d.scheme.passMark,
+              prev: prev,
+            ),
+          ),
+          pw.SizedBox(width: font),
+          pw.Expanded(
+            flex: 2,
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+              children: [distribution, lines],
+            ),
+          ),
+        ],
+      ),
+      sentence,
     ],
   );
 }
 
-/// One pie of [slices] at [size]. The grid divides by the total, so an
-/// empty share list gets a flat placeholder instead of reaching it.
-pw.Widget _pwPie(List<(num, PdfColor)> slices, {required double size}) {
-  final live = [for (final s in slices) if (s.$1 > 0) s];
-  return pw.SizedBox(
-    width: size,
-    height: size,
-    child: pw.Chart(
-      grid: pw.PieGrid(),
-      datasets: live.isEmpty
-          ? [pw.PieDataSet(value: 1, color: _hair)]
-          : [
-              for (final (value, colour) in live)
-                pw.PieDataSet(value: value, color: colour),
-            ],
+/// The per-subject bars, [perRow] cells to a row — a full class of
+/// subjects stays inside the height the old pie row occupied.
+pw.Widget _pwBarGrid(
+  ReportCardData d, {
+  required double font,
+  required double threshold,
+  required Map<String, double> prev,
+  int perRow = 3,
+}) => pw.Column(
+  crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+  children: [
+    for (var i = 0; i < d.subjects.length; i += perRow)
+      pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          for (var j = i; j < i + perRow && j < d.subjects.length; j++)
+            pw.Expanded(
+              child: _pwSubjectBar(
+                d.subjects[j],
+                font: font,
+                threshold: threshold,
+                prev: prev[d.subjects[j].subjectId],
+              ),
+            ),
+        ],
+      ),
+  ],
+);
+
+/// One bar cell: subject name, the bar itself, the score, the grade and
+/// the change since last term. Nothing stretches — the cell keeps the
+/// same shape however wide the sheet prints it.
+pw.Widget _pwSubjectBar(
+  SubjectResult s, {
+  required double font,
+  required double threshold,
+  required double? prev,
+}) {
+  final bold = pw.TextStyle(
+    fontSize: font,
+    color: _ink,
+    fontWeight: pw.FontWeight.bold,
+  );
+  return pw.Padding(
+    padding: pw.EdgeInsets.symmetric(vertical: font * 0.12),
+    child: pw.Row(
+      children: [
+        pw.Expanded(
+          child: pw.Text(
+            s.name,
+            maxLines: 1,
+            overflow: pw.TextOverflow.clip,
+            style: pw.TextStyle(fontSize: font, color: _ink),
+          ),
+        ),
+        pw.SizedBox(width: font * 0.4),
+        pw.SizedBox(
+          width: font * 5.2,
+          child: _pwSubjectBarTrack(
+            s.average,
+            classAverage: s.classAverage,
+            threshold: threshold,
+            width: font * 5.2,
+            font: font,
+          ),
+        ),
+        pw.SizedBox(width: font * 0.35),
+        pw.SizedBox(
+          width: font * 3.3,
+          child: pw.Text(
+            s.averageLabel,
+            textAlign: pw.TextAlign.right,
+            style: bold,
+          ),
+        ),
+        pw.SizedBox(
+          width: font * 1.7,
+          child: pw.Text(
+            s.grade,
+            textAlign: pw.TextAlign.right,
+            style: bold,
+          ),
+        ),
+        pw.SizedBox(
+          width: font * 1.1,
+          child: pw.Text(
+            printedArrow(deltaArrow(s.average, prev)),
+            textAlign: pw.TextAlign.right,
+            style: pw.TextStyle(
+              fontSize: font,
+              color: printedArrow(deltaArrow(s.average, prev)).isEmpty
+                  ? _muted
+                  : _ink,
+            ),
+          ),
+        ),
+      ],
     ),
+  );
+}
+
+/// The bar itself: a track, the fill up to the pupil's average, the
+/// class-average tick and the dashed pass line — hollow when the
+/// subject carries no mark, so "nothing yet" never reads as zero.
+pw.Widget _pwSubjectBarTrack(
+  double? average, {
+  required double? classAverage,
+  required double threshold,
+  required double width,
+  required double font,
+}) {
+  final h = font * 0.8;
+  if (average == null) {
+    return pw.Container(
+      width: width,
+      height: h,
+      decoration: pw.BoxDecoration(
+        border: pw.Border.all(color: _hair, width: 0.5),
+      ),
+    );
+  }
+  double at(double v) => (v.clamp(0, 100) / 100) * width;
+  return pw.Stack(
+    children: [
+      pw.Container(width: width, height: h, color: _navy50),
+      pw.Container(width: at(average), height: h, color: _navy),
+      if (classAverage != null)
+        pw.Positioned(
+          left: at(classAverage) - 0.55,
+          top: 0,
+          child: pw.Container(width: 1.1, height: h, color: PdfColors.black),
+        ),
+      pw.Positioned(
+        left: at(threshold) - 0.45,
+        top: -font * 0.12,
+        child: pw.Container(
+          width: 1,
+          height: h + font * 0.24,
+          decoration: pw.BoxDecoration(
+            border: pw.Border(
+              left: pw.BorderSide(
+                color: _ink,
+                width: 0.7,
+                style: pw.BorderStyle.dashed,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+/// The grade spread as one bar — one segment per band the scheme
+/// defines — with `grade ×count` written beneath it in words, so the
+/// reading survives a black-and-white print.
+pw.Widget _pwDistribution(ReportCardData d, {required double font}) {
+  final bands = d.gradeSpreadByBand;
+  if (bands.isEmpty) {
+    return pw.Text(
+      'No grades yet',
+      style: pw.TextStyle(fontSize: font, color: _muted),
+    );
+  }
+  return pw.Column(
+    crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+    children: [
+      pw.SizedBox(
+        height: font * 0.9,
+        child: pw.Row(
+          children: [
+            for (var i = 0; i < bands.length; i++)
+              pw.Expanded(
+                flex: bands[i].$2,
+                child: pw.Container(
+                  height: font * 0.9,
+                  margin: const pw.EdgeInsets.only(right: 0.6),
+                  color: _pwBandTint(i, bands.length),
+                ),
+              ),
+          ],
+        ),
+      ),
+      pw.SizedBox(height: font * 0.25),
+      pw.Wrap(
+        spacing: font * 1.1,
+        runSpacing: font * 0.25,
+        children: [
+          for (final (grade, count) in bands)
+            pw.Text(
+              '$grade ×$count',
+              style: pw.TextStyle(fontSize: font * 0.9, color: _ink),
+            ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// The year's term averages as one line with dots and labelled points —
+/// drawn only when [ReportCardData.trendTerms] reaches two, so a first
+/// term never shows a one-point "trend".
+pw.Widget _pwTrend(ReportCardData d, {required double font}) {
+  const w = 170.0;
+  const plot = 15.0;
+  const labelTop = plot + 1.5;
+  const total = plot + 13.0;
+  final pts = trendPoints(d);
+  if (pts.length < 2) return pw.SizedBox.shrink();
+  final dots = trendDots(pts, w, plot);
+  final segs = <pw.Widget>[
+    for (var i = 0; i < dots.length - 1; i++)
+      pw.Positioned(
+        left: (dots[i].x + dots[i + 1].x) / 2 -
+            segLength(dots[i], dots[i + 1]) / 2,
+        top: (dots[i].y + dots[i + 1].y) / 2 - 0.6,
+        child: pw.Transform.rotate(
+          angle: segAngle(dots[i], dots[i + 1]),
+          child: pw.Container(
+            width: segLength(dots[i], dots[i + 1]),
+            height: 1.2,
+            color: _navy,
+          ),
+        ),
+      ),
+    for (final p in dots)
+      pw.Positioned(
+        left: p.x - 1.7,
+        top: p.y - 1.7,
+        child: pw.Container(
+          width: 3.4,
+          height: 3.4,
+          decoration: pw.BoxDecoration(
+            borderRadius: const pw.BorderRadius.all(pw.Radius.circular(1.7)),
+            color: _navy,
+          ),
+        ),
+      ),
+    for (var i = 0; i < pts.length; i++)
+      pw.Positioned(
+        left: dots[i].x - 24,
+        top: labelTop,
+        child: pw.SizedBox(
+          width: 48,
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              pw.Text(
+                pts[i].value.toStringAsFixed(1),
+                textAlign: pw.TextAlign.center,
+                maxLines: 1,
+                style: pw.TextStyle(
+                  fontSize: font * 0.8,
+                  color: _ink,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+              ),
+              pw.Text(
+                pts[i].label,
+                textAlign: pw.TextAlign.center,
+                maxLines: 1,
+                overflow: pw.TextOverflow.clip,
+                style: pw.TextStyle(fontSize: font * 0.75, color: _muted),
+              ),
+            ],
+          ),
+        ),
+      ),
+  ];
+  return pw.Column(
+    crossAxisAlignment: pw.CrossAxisAlignment.start,
+    children: [
+      pw.SizedBox(width: w, height: total, child: pw.Stack(children: segs)),
+    ],
+  );
+}
+
+/// Length and angle of the segment from [a] to [b] — the trend line is
+/// built from rotated slivers, in both the preview and the print.
+double segLength(({double x, double y}) a, ({double x, double y}) b) {
+  final dx = b.x - a.x;
+  final dy = b.y - a.y;
+  return math.sqrt(dx * dx + dy * dy);
+}
+
+double segAngle(({double x, double y}) a, ({double x, double y}) b) =>
+    math.atan2(b.y - a.y, b.x - a.x);
+
+/// The compact summary row: only what this card can really show — the
+/// average when work is marked, the aggregate when the scheme computes
+/// one, attendance when it is recorded and the position when the school
+/// ranks. Missing data leaves its tile out instead of printing a dash.
+pw.Widget _pwSummaryRow(ReportCardData d) {
+  final items = <(String, String)>[
+    if (d.overall != null) ('Average', d.overallLabel),
+    if (d.scheme.showAggregate && d.aggregate != null)
+      ('Aggregate', '${d.aggregate}'),
+    if (d.attendance != null) ('Attendance', d.attendance!.label),
+    if (d.rank != null) ('Position', d.rankLabel),
+  ];
+  if (items.isEmpty) return pw.SizedBox.shrink();
+  return pw.Row(
+    children: [for (final (label, value) in items) _stat(label, value)],
   );
 }
 
@@ -2480,48 +3008,6 @@ PdfColor _pwBandTint(int i, int n) {
   final g = (0x3B + (0xD8 - 0x3B) * t).round();
   final b = (0x6F + (0xEC - 0x6F) * t).round();
   return PdfColor.fromInt(0xFF000000 | (r << 16) | (g << 8) | b);
-}
-
-/// Colour swatch + label + count per slice; [wrap] flows the chips into
-/// rows so nine grade bands still fit beside their pie.
-pw.Widget _pwLegend(
-  List<(String, PdfColor, int)> rows, {
-  required double font,
-  bool wrap = false,
-}) {
-  pw.Widget chip((String, PdfColor, int) row) {
-    final (label, colour, count) = row;
-    return pw.Row(
-      mainAxisSize: pw.MainAxisSize.min,
-      children: [
-        pw.Container(width: font, height: font, color: colour),
-        pw.SizedBox(width: font / 2),
-        pw.Text(
-          '$label $count',
-          style: pw.TextStyle(fontSize: font, color: _ink),
-        ),
-      ],
-    );
-  }
-
-  if (wrap) {
-    return pw.Wrap(
-      spacing: font,
-      runSpacing: font / 3,
-      children: [for (final row in rows) chip(row)],
-    );
-  }
-  return pw.Column(
-    crossAxisAlignment: pw.CrossAxisAlignment.start,
-    mainAxisSize: pw.MainAxisSize.min,
-    children: [
-      for (final row in rows)
-        pw.Padding(
-          padding: pw.EdgeInsets.only(bottom: font / 4),
-          child: chip(row),
-        ),
-    ],
-  );
 }
 
 /// `Strengths: Mathematics 92.0% · …` — a bold, coloured label paired
