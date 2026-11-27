@@ -274,7 +274,7 @@ class _AssessmentMarkingWorkspaceScreenState
             if (s.student.admissionNo.isNotEmpty) s.student.admissionNo,
             if (s.scanCount > 0) '${s.scanCount} page(s)',
             if (s.needsReview > 0) '${s.needsReview} to check',
-            if (score != null) score,
+            ?score,
           ].join(' · '),
         ),
         trailing: SvStatusBadge(
@@ -408,12 +408,13 @@ class _StudentPaperScreenState extends State<StudentPaperScreen> {
       await _scans.save(scan, image: cropped.bytes, original: raw);
       await _loadPages();
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         svSnack(
           context,
           'Could not save that page. Please try again.',
           error: true,
         );
+      }
     } finally {
       if (mounted) setState(() => _working = false);
     }

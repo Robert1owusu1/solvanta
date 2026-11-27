@@ -45,10 +45,11 @@ class _HomeChartsState extends State<HomeCharts> {
   }
 
   void _reload() {
-    if (mounted)
+    if (mounted) {
       setState(() {
         _future = _load();
       });
+    }
   }
 
   Future<_ChartData> _load() async {
