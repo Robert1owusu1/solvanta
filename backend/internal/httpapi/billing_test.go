@@ -47,7 +47,7 @@ func TestBillingRBACSuperAdminOnly(t *testing.T) {
 			t.Errorf("teacher GET %s: got %d want 403", path, rec.Code)
 		}
 	}
-	if rec := do(r, "PUT", "/api/platform/billing", `{"billingMode":"live"}`, teacher); rec.Code != http.StatusForbidden {
+	if rec := do(r, "PUT", "/api/platform/billing", `{"billingMode":"live","enforcementEnabled":true}`, teacher); rec.Code != http.StatusForbidden {
 		t.Errorf("teacher PUT billing: got %d want 403", rec.Code)
 	}
 }
@@ -102,7 +102,7 @@ func TestLiveModeEnforcesFeatureAndLimit(t *testing.T) {
 	do(r, "PUT", "/api/school/classes/JHS1A", `{"name":"JHS 1","stream":"A"}`, tok)
 
 	// Go live immediately.
-	if rec := do(r, "PUT", "/api/platform/billing", `{"billingMode":"live","graceDays":7}`, super); rec.Code != http.StatusOK {
+	if rec := do(r, "PUT", "/api/platform/billing", `{"billingMode":"live","enforcementEnabled":true,"graceDays":7}`, super); rec.Code != http.StatusOK {
 		t.Fatalf("go live: %d %s", rec.Code, rec.Body.String())
 	}
 
@@ -139,7 +139,7 @@ func TestLiveStartDateDefersEnforcement(t *testing.T) {
 	do(r, "PUT", "/api/school/classes/JHS1A", `{"name":"JHS 1","stream":"A"}`, tok)
 
 	// Live, but not until the far future — enforcement stays off for now.
-	do(r, "PUT", "/api/platform/billing", `{"billingMode":"live","liveStartDate":"2099-01-01","graceDays":7}`, super)
+	do(r, "PUT", "/api/platform/billing", `{"billingMode":"live","enforcementEnabled":true,"liveStartDate":"2099-01-01","graceDays":7}`, super)
 	if rec := do(r, "POST", "/api/students", `{"firstName":"A","lastName":"B","gender":"M","classId":"JHS1A"}`, tok); rec.Code != http.StatusCreated {
 		t.Errorf("before the live start date student creation should pass: got %d %s", rec.Code, rec.Body.String())
 	}
@@ -158,7 +158,7 @@ func TestLivePlanGatesEveryCatalogueFeature(t *testing.T) {
 		`{"id":"plan-locked","name":"Locked","kind":"independent","features":{},"limits":{}}`, super)
 	do(r, "POST", "/api/subscriptions",
 		`{"tenantId":"`+reg.SchoolID+`","planId":"plan-locked","status":"active"}`, super)
-	if rec := do(r, "PUT", "/api/platform/billing", `{"billingMode":"live","graceDays":7}`, super); rec.Code != http.StatusOK {
+	if rec := do(r, "PUT", "/api/platform/billing", `{"billingMode":"live","enforcementEnabled":true,"graceDays":7}`, super); rec.Code != http.StatusOK {
 		t.Fatalf("go live: %d %s", rec.Code, rec.Body.String())
 	}
 

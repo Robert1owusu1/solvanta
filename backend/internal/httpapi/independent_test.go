@@ -167,7 +167,7 @@ func TestClassLimitCountsOnlyNewClasses(t *testing.T) {
 			`"features":{"classes.manage":true},"limits":{"max_classes":2}}`, super)
 	do(r, "POST", "/api/subscriptions",
 		`{"tenantId":"`+reg.SchoolID+`","planId":"plan-twoclasses","status":"active"}`, super)
-	if rec := do(r, "PUT", "/api/platform/billing", `{"billingMode":"live","graceDays":7}`, super); rec.Code != http.StatusOK {
+	if rec := do(r, "PUT", "/api/platform/billing", `{"billingMode":"live","enforcementEnabled":true,"graceDays":7}`, super); rec.Code != http.StatusOK {
 		t.Fatalf("go live: %d %s", rec.Code, rec.Body.String())
 	}
 

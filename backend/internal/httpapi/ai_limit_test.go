@@ -25,7 +25,7 @@ func TestAIPageLimitBlocksASecondPaper(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 	if err := srv.platform.SaveSettings(domain.PlatformSettings{
-		BillingMode: domain.BillingModeLive, GraceDays: 0,
+		BillingMode: domain.BillingModeLive, EnforcementEnabled: true, GraceDays: 0,
 	}); err != nil {
 		t.Fatalf("settings: %v", err)
 	}
@@ -42,6 +42,12 @@ func TestAIPageLimitBlocksASecondPaper(t *testing.T) {
 		PeriodStart: "2026-01-01", PeriodEnd: "2027-01-01", Status: domain.SubActive,
 	}); err != nil {
 		t.Fatalf("subscription: %v", err)
+	}
+	// Live enforcement also requires AI-marking credits. Grant a small
+	// allowance so this test exercises the plan's page limit, not the wallet.
+	if _, err := srv.Billing().GrantCredits("SCH-001", "ai_marking_credit", 5,
+		"test", "test-grant", "USR-SUPER"); err != nil {
+		t.Fatalf("grant credits: %v", err)
 	}
 	r := srv.Router()
 	teacher := login(t, r, "efua.mensah@school.gh", "teacher123")

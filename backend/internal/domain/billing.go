@@ -47,6 +47,16 @@ const (
 	CycleTerm  = "term"
 )
 
+// Credit types. Credits are tracked separately per type; one is never spent as
+// another.
+const (
+	CreditAIMarking    = "ai_marking_credit"
+	CreditExpertReview = "expert_review_credit"
+)
+
+// CreditTypes is every credit type, in display order.
+var CreditTypes = []string{CreditAIMarking, CreditExpertReview}
+
 // PlatformSettings is the single platform-wide billing configuration, stored in
 // `public` and editable only by the super admin.
 type PlatformSettings struct {
@@ -54,19 +64,65 @@ type PlatformSettings struct {
 	// LiveStartDate is when `live` mode actually begins enforcing (yyyy-MM-dd).
 	// Before it, teachers see a warning banner but nothing is blocked.
 	LiveStartDate string `json:"liveStartDate,omitempty"`
+	// EnforcementEnabled is the master switch for limits, charges and credit
+	// deductions. When false the platform is effectively free: every feature is
+	// allowed, no renewal is attempted and no credit is reserved or consumed.
+	// It is separate from BillingMode so the super admin can put the catalogue
+	// and checkout screens in front of schools without taking money yet.
+	EnforcementEnabled bool `json:"enforcementEnabled"`
 	// GraceDays is how long a past_due subscription keeps working before blocks
 	// apply.
 	GraceDays int `json:"graceDays"`
+	// Currency is the billing currency; the platform collects GHS only.
+	Currency string `json:"currency"`
+	// DefaultBillingCycle is used when a checkout omits the cycle.
+	DefaultBillingCycle string `json:"defaultBillingCycle"`
+	// AICreditPricePesewas and ExpertReviewCreditPricePesewas price one credit
+	// when no top-up pack applies (super-admin grants and pay-as-you-go).
+	AICreditPricePesewas           int `json:"aiCreditPricePesewas"`
+	ExpertReviewCreditPricePesewas int `json:"expertReviewCreditPricePesewas"`
+	ExpertReviewSLAHours           int `json:"expertReviewSlaHours"`
+	LowCreditThreshold             int `json:"lowCreditThreshold"`
+	RenewalReminderDays            int `json:"renewalReminderDays"`
+	// DunningDays is the days after a failed renewal on which to retry, as a
+	// comma-separated list (for example "1,3,5").
+	DunningDays string `json:"dunningDays"`
+	// ProrationMode is "next_cycle" (default) or "immediate".
+	ProrationMode string `json:"prorationMode"`
+	// SchoolTopupEnabled lets schools buy self-service credit top-ups. The
+	// school subscription itself always stays a sales arrangement.
+	SchoolTopupEnabled bool `json:"schoolTopupEnabled"`
+	// Sales contacts shown wherever a school is told to contact sales.
+	SalesPhone    string `json:"salesPhone"`
+	SalesWhatsApp string `json:"salesWhatsapp"`
+	SalesEmail    string `json:"salesEmail"`
+	// PaystackCallbackURL is the app URL Paystack returns the payer to.
+	PaystackCallbackURL string `json:"paystackCallbackUrl"`
+	// UpdatedAt/UpdatedBy record the last change for the admin screen.
+	UpdatedAt string `json:"updatedAt,omitempty"`
+	UpdatedBy string `json:"updatedBy,omitempty"`
 }
 
 // DefaultPlatformSettings is what the platform runs on until the super admin
 // changes it: testing mode, free for everyone.
 func DefaultPlatformSettings() PlatformSettings {
-	return PlatformSettings{BillingMode: BillingModeTesting, GraceDays: 7}
+	return PlatformSettings{
+		BillingMode:          BillingModeTesting,
+		GraceDays:            7,
+		Currency:             "GHS",
+		DefaultBillingCycle:  CycleMonth,
+		ExpertReviewSLAHours: 72,
+		LowCreditThreshold:   5,
+		RenewalReminderDays:  7,
+		DunningDays:          "1,3,5",
+		ProrationMode:        "next_cycle",
+		SchoolTopupEnabled:   true,
+	}
 }
 
-// LiveOn reports whether enforcement is active on the given date: the mode is
-// `live` and the start date has arrived (an empty start date means immediately).
+// LiveOn reports whether the platform is in live mode on the given date: the
+// mode is `live` and the start date has arrived (an empty start date means
+// immediately). It does not include EnforcementEnabled; use Enforced for that.
 func (s PlatformSettings) LiveOn(today string) bool {
 	if s.BillingMode != BillingModeLive {
 		return false
@@ -74,16 +130,34 @@ func (s PlatformSettings) LiveOn(today string) bool {
 	return s.LiveStartDate == "" || today >= s.LiveStartDate
 }
 
+// Enforced reports whether limits, charges and credit deductions apply. Both
+// the master switch and the live mode/start date must allow it.
+func (s PlatformSettings) Enforced(today string) bool {
+	return s.EnforcementEnabled && s.LiveOn(today)
+}
+
 // Plan is a platform-wide plan (in `public`, not per tenant).
 type Plan struct {
-	ID                   string          `json:"id"`
-	Name                 string          `json:"name"`
-	Kind                 string          `json:"kind"`
-	IsFreeTier           bool            `json:"isFreeTier"`
-	PricePerStudentMonth int             `json:"pricePerStudentMonth"` // pesewas
-	PricePerStudentTerm  int             `json:"pricePerStudentTerm"`  // pesewas
-	Currency             string          `json:"currency"`             // "GHS"
-	Active               bool            `json:"active"`
+	ID                   string `json:"id"`
+	Name                 string `json:"name"`
+	Description          string `json:"description,omitempty"`
+	Kind                 string `json:"kind"`
+	IsFreeTier           bool   `json:"isFreeTier"`
+	PricePerStudentMonth int    `json:"pricePerStudentMonth"` // pesewas
+	PricePerStudentTerm  int    `json:"pricePerStudentTerm"`  // pesewas
+	Currency             string `json:"currency"`             // "GHS"
+	Active               bool   `json:"active"`
+	BillingPeriod        string `json:"billingPeriod,omitempty"`
+	SortOrder            int    `json:"sortOrder,omitempty"`
+	// Included credits are granted at the start of each billing period when
+	// the subscription is activated or renewed. They are wallet grants, not a
+	// monthly reset: unused credits carry forward.
+	AICreditsIncluded           int `json:"aiCreditsIncluded,omitempty"`
+	ExpertReviewCreditsIncluded int `json:"expertReviewCreditsIncluded,omitempty"`
+	// Paystack plan codes are optional: the platform charges per student with
+	// charge_authorization, not Paystack's own recurring plans.
+	PaystackPlanCodeTest string          `json:"paystackPlanCodeTest,omitempty"`
+	PaystackPlanCodeLive string          `json:"paystackPlanCodeLive,omitempty"`
 	CreatedAt            string          `json:"createdAt"`
 	UpdatedAt            string          `json:"updatedAt"`
 	Features             map[string]bool `json:"features"` // feature_key → enabled
@@ -195,6 +269,41 @@ type Subscription struct {
 	PeriodStart  string `json:"periodStart"`
 	PeriodEnd    string `json:"periodEnd"`
 	Status       string `json:"status"`
+	// UserID is the independent workspace owner who pays. A school
+	// subscription is paid by the school (empty UserID) and activated by the
+	// super admin after the sales arrangement.
+	UserID string `json:"userId,omitempty"`
+	// Source is "manual" (super admin), "paystack" (verified checkout) or
+	// "seed" (the free plan assigned at registration).
+	Source string `json:"source,omitempty"`
+	Notes  string `json:"notes,omitempty"`
+	// Paystack authorization fields. Only the reusable authorization code and
+	// non-sensitive card metadata are stored — never a PAN, expiry or CVV.
+	PaystackCustomerCode      string `json:"paystackCustomerCode,omitempty"`
+	PaystackAuthorizationCode string `json:"paystackAuthorizationCode,omitempty"`
+	PaystackEmailToken        string `json:"-"`
+	PayerEmail                string `json:"-"`
+	PaystackPlanCode          string `json:"paystackPlanCode,omitempty"`
+	// NextPaymentDate is when the next renewal charge is attempted.
+	NextPaymentDate   string `json:"nextPaymentDate,omitempty"`
+	CancelAtPeriodEnd bool   `json:"cancelAtPeriodEnd"`
+	// GraceUntil is the last day a past_due subscription keeps working.
+	GraceUntil           string `json:"graceUntil,omitempty"`
+	LastPaymentAt        string `json:"lastPaymentAt,omitempty"`
+	LastPaymentReference string `json:"lastPaymentReference,omitempty"`
+	CreatedAt            string `json:"createdAt,omitempty"`
+	UpdatedAt            string `json:"updatedAt,omitempty"`
+}
+
+// IncludedCredits returns the wallet grant a plan carries for a period.
+func (p Plan) IncludedCredits(creditType string) int {
+	switch creditType {
+	case CreditAIMarking:
+		return p.AICreditsIncluded
+	case CreditExpertReview:
+		return p.ExpertReviewCreditsIncluded
+	}
+	return 0
 }
 
 // PlanPriceHistory records a price change so it can be shown and so billing is
@@ -260,7 +369,7 @@ func GraceExpired(sub Subscription, graceDays int, today string) bool {
 // regardless. A cancelled subscription blocks; a past_due one blocks only once
 // its configurable grace window (s.GraceDays) has passed.
 func FeatureAllowed(s PlatformSettings, plan Plan, sub Subscription, feature, today string) bool {
-	if !s.LiveOn(today) {
+	if !s.Enforced(today) {
 		return true
 	}
 	switch sub.Status {
@@ -278,7 +387,7 @@ func FeatureAllowed(s PlatformSettings, plan Plan, sub Subscription, feature, to
 // permitted: unlimited (NULL) always passes, and in testing mode everything
 // passes. currentUsage is the count BEFORE this action.
 func LimitAllowed(s PlatformSettings, plan Plan, limitKey string, currentUsage int, today string) bool {
-	if !s.LiveOn(today) {
+	if !s.Enforced(today) {
 		return true
 	}
 	value, unlimited := plan.LimitFor(limitKey)

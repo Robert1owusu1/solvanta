@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -15,8 +16,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"solvanta/backend/internal/billing"
 	"solvanta/backend/internal/httpapi"
 	"solvanta/backend/internal/objects"
+	"solvanta/backend/internal/payments"
 	"solvanta/backend/internal/store"
 )
 
@@ -44,6 +47,7 @@ func main() {
 	// Platform billing data is shared by every school and must survive a
 	// restart; with PostgreSQL it gets its own small pool in `public`.
 	var platform store.Platform
+	var billingStore billing.Store
 	if dsn := os.Getenv("POSTGRES_DSN"); dsn != "" {
 		if cfg.Production && !strings.Contains(dsn, "sslmode=require") &&
 			!strings.Contains(dsn, "sslmode=verify-ca") &&
@@ -63,6 +67,12 @@ func main() {
 		}
 		defer pp.Close()
 		platform = pp
+		bs, err := billing.NewPostgresStore(dsn)
+		if err != nil {
+			log.Fatalf("postgres billing: %v", err)
+		}
+		defer bs.Close()
+		billingStore = bs
 	} else {
 		// In memory, a restart loses every school's records: never in
 		// production.
@@ -77,6 +87,8 @@ func main() {
 		tenants = store.NewMemoryTenants(def)
 	}
 	cfg.Platform = platform
+	cfg.BillingStore = billingStore
+	cfg.Paystack = payments.PaystackFromEnv()
 	cfg.Objects = objects.FromEnv(tenants)
 	if cfg.Production && os.Getenv("OBJECT_STORE_DIR") == "" && os.Getenv("OBJECT_STORE_URL") == "" {
 		log.Println("WARNING: neither OBJECT_STORE_DIR nor OBJECT_STORE_URL is set; examination images are stored in PostgreSQL")
@@ -94,6 +106,10 @@ func main() {
 	server, err := httpapi.NewTenantServer(tenants, cfg)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if billingSchedulerEnabled(cfg.Production) {
+		server.Billing().StartScheduler(context.Background(), time.Hour)
+		log.Println("billing scheduler started (renewals, dunning, expiry, daily reconciliation)")
 	}
 	r := server.Router()
 
@@ -146,6 +162,22 @@ func envLabel(cfg httpapi.Config) string {
 		return "production"
 	}
 	return "development"
+}
+
+// billingSchedulerEnabled decides whether this process runs the background
+// renewal/reconciliation loop. Production defaults on; development defaults
+// off so a laptop server does not charge anyone. BILLING_SCHEDULER=false
+// disables it anywhere, and a multi-instance deployment should enable it on
+// exactly one worker (overlap is idempotent but noisy).
+func billingSchedulerEnabled(production bool) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("BILLING_SCHEDULER")))
+	switch v {
+	case "true", "1", "yes":
+		return true
+	case "false", "0", "no":
+		return false
+	}
+	return production
 }
 
 // splitList reads a comma-separated env value, dropping blanks.

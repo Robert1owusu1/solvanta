@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"solvanta/backend/internal/ai"
+	"solvanta/backend/internal/billing"
 	"solvanta/backend/internal/domain"
 	"solvanta/backend/internal/email"
 	"solvanta/backend/internal/metrics"
@@ -78,6 +79,10 @@ type Server struct {
 	// payments collects plan upgrades. The mock provider is the default until
 	// a real mobile-money gateway is wired in; the seam is already here.
 	payments payments.Provider
+
+	// billing is the Paystack-backed billing service: checkouts, wallets,
+	// expert reviews, renewals and reconciliation.
+	billing *billing.Service
 
 	// metrics collects request counts/latency for the /metrics endpoint.
 	metrics *metrics.Registry
@@ -146,6 +151,35 @@ func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
 	if payer == nil {
 		payer = payments.NewMock()
 	}
+	paystackClient := cfg.Paystack
+	if paystackClient == nil {
+		paystackClient = payments.PaystackFromEnv()
+	}
+	billingStore := cfg.BillingStore
+	if billingStore == nil {
+		billingStore = billing.NewMemoryStore()
+	}
+	bill := billing.NewService(billingStore, platform, paystackClient)
+	// Billing notifications are written to the tenant's in-app feed. A
+	// missing tenant (for example a deleted workspace) is ignored: the
+	// ledger and audit trail remain the source of truth.
+	bill.SetNotifier(func(tenantID, userID, title, body string) {
+		st, err := t.For(tenantID)
+		if err != nil {
+			return
+		}
+		st.AddNotification(domain.Notification{
+			ID: newID("NOTIF"), Kind: domain.NotifSystem, Title: title, Body: body,
+			Timestamp: now(), UserID: userID,
+		})
+	})
+	bill.SetBillableStudents(func(tenantID string) int {
+		st, err := t.For(tenantID)
+		if err != nil {
+			return 0
+		}
+		return len(st.Students())
+	})
 	aiEngine := cfg.AI
 	if aiEngine == nil {
 		aiEngine = ai.FromEnv()
@@ -175,6 +209,7 @@ func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
 		objects:  objStore,
 		platform: platform,
 		payments: payer,
+		billing:  bill,
 		metrics:  metrics.New(),
 		revoked:  map[string]time.Time{},
 	}
@@ -201,6 +236,10 @@ func NewTenantServer(t store.Tenants, cfg Config) (*Server, error) {
 	}
 	return srv, nil
 }
+
+// Billing exposes the billing service to the process entry point (scheduler
+// and one-off reconcile command).
+func (s *Server) Billing() *billing.Service { return s.billing }
 
 // OCRStatus is the startup summary of which engine serves which route and
 // why. Printed once at boot so nobody has to guess whether a key took effect,
@@ -552,7 +591,7 @@ func (s *Server) accountantScope() gin.HandlerFunc {
 		"/api/canteen", "/api/canteen-analytics",
 		"/api/inventory", "/api/inventory-analytics", "/api/retail",
 		"/api/subjects", "/api/school", "/api/notifications",
-		"/api/push/register", "/api/billing/me", "/api/me", "/api/me/export",
+		"/api/push/register", "/api/billing", "/api/me", "/api/me/export",
 	}
 	return func(c *gin.Context) {
 		if currentUser(c).Role != domain.RoleAccountant {
@@ -740,6 +779,11 @@ func (s *Server) Router() *gin.Engine {
 	// Signed, expiring, read-only assessment draft preview (parity Phase 5).
 	public.GET("/assessments/drafts/preview", s.publicVerifyRateLimit(), s.previewDraft)
 
+	// Paystack webhook. Public by necessity; the HMAC-SHA512 signature over
+	// the raw body is the authentication. Registered outside /api so the
+	// bearer-token middleware never touches it.
+	r.POST("/api/webhooks/paystack", limitRequestBody(), s.paystackWebhook)
+
 	auth := r.Group("/auth", limitRequestBody())
 	{
 		auth.POST("/login", s.loginRateLimit(), s.login)
@@ -790,6 +834,25 @@ func (s *Server) Router() *gin.Engine {
 		platform.GET("/sms/credits", s.getSMSCredits)
 		platform.PUT("/sms/credits", s.putSMSCredits)
 		platform.GET("/sms/activity", s.getSMSActivity)
+		// Paystack catalogue, ledger and reconciliation. The catalogue is
+		// data, not code: prices, packs and feature charges are all set here.
+		platform.GET("/subscriptions", s.platformSubscriptions)
+		platform.GET("/billing/packs", s.listTopupPacks)
+		platform.POST("/billing/packs", s.saveTopupPack)
+		platform.PUT("/billing/packs/:id", s.saveTopupPack)
+		platform.DELETE("/billing/packs/:id", s.deleteTopupPack)
+		platform.GET("/billing/feature-prices", s.listFeaturePrices)
+		platform.PUT("/billing/feature-prices", s.saveFeaturePrice)
+		platform.GET("/billing/transactions", s.platformBillingTransactions)
+		platform.GET("/billing/invoices", s.platformBillingInvoices)
+		platform.GET("/billing/wallets", s.platformBillingWallets)
+		platform.GET("/billing/ledger", s.platformBillingLedger)
+		platform.GET("/billing/audit", s.platformBillingAudit)
+		platform.POST("/billing/credits", s.platformGrantCredits)
+		platform.GET("/billing/reconciliation", s.platformReconciliation)
+		platform.POST("/billing/reconciliation", s.platformReconcile)
+		platform.GET("/billing/reconciliation/:id/flags", s.platformReconciliationFlags)
+		platform.POST("/billing/refunds", s.platformRefund)
 	}
 	plans := api.Group("/plans", requireRole(domain.RoleSuperAdmin))
 	{
@@ -805,6 +868,32 @@ func (s *Server) Router() *gin.Engine {
 	api.GET("/billing/me", s.myBilling)
 	// The owner of an independent workspace can choose their own plan.
 	api.POST("/billing/subscribe", s.subscribePlan)
+
+	// Paystack billing: public configuration, catalogue, wallet and checkout.
+	api.GET("/billing/config", s.billingConfig)
+	api.GET("/billing/packs", s.billingPacks)
+	api.GET("/billing/wallet", s.billingWallet)
+	api.GET("/billing/ledger", s.billingLedger)
+	api.GET("/billing/transactions", s.billingTransactions)
+	api.GET("/billing/invoices", s.billingInvoices)
+	api.POST("/billing/checkout", s.billingCheckout)
+	api.GET("/billing/verify/:reference", s.billingVerify)
+
+	// Expert reviews. A teacher asks for one; only a platform expert may
+	// submit marks; the requesting teacher accepts (consume) or rejects
+	// (release). Experts see only their assigned queue.
+	reviewers := requireRole(domain.RoleTeacher, domain.RoleHeadteacher,
+		domain.RoleSchoolAdmin, domain.RoleSuperAdmin)
+	api.POST("/billing/expert-reviews", reviewers, s.requestExpertReview)
+	api.GET("/billing/expert-reviews", s.listExpertReviews)
+	api.GET("/billing/expert-reviews/:id", s.getExpertReview)
+	api.POST("/billing/expert-reviews/:id/assign",
+		requireRole(domain.RoleSuperAdmin), s.assignExpertReview)
+	api.POST("/billing/expert-reviews/:id/submit",
+		requireRole(domain.RoleExpert), s.submitExpertReview)
+	api.POST("/billing/expert-reviews/:id/accept", s.acceptExpertReview)
+	api.POST("/billing/expert-reviews/:id/reject", s.rejectExpertReview)
+	api.POST("/billing/expert-reviews/:id/cancel", s.cancelExpertReview)
 
 	// Data-subject rights: export a copy of your own data, or erase your account.
 	api.GET("/me/export", s.meExport)

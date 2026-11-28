@@ -16,7 +16,7 @@ func paidPlan() Plan {
 }
 
 func live() PlatformSettings {
-	return PlatformSettings{BillingMode: BillingModeLive, GraceDays: 7}
+	return PlatformSettings{BillingMode: BillingModeLive, EnforcementEnabled: true, GraceDays: 7}
 }
 func testingMode() PlatformSettings { return DefaultPlatformSettings() }
 
@@ -109,7 +109,7 @@ func TestGracePeriod(t *testing.T) {
 func TestTestingToLiveRespectsStartDate(t *testing.T) {
 	p := paidPlan()
 	sub := Subscription{Status: SubActive}
-	s := PlatformSettings{BillingMode: BillingModeLive, LiveStartDate: "2026-12-01", GraceDays: 7}
+	s := PlatformSettings{BillingMode: BillingModeLive, EnforcementEnabled: true, LiveStartDate: "2026-12-01", GraceDays: 7}
 	// Before the start date, enforcement is off (disabled feature still allowed).
 	if !FeatureAllowed(s, p, sub, FeatExportXlsx, "2026-11-20") {
 		t.Error("before the live start date nothing should be blocked")

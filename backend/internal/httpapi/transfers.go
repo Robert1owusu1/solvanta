@@ -418,13 +418,21 @@ func (s *Server) transferExecute(c *gin.Context) {
 		}
 	}
 
-	// 7. Archive the workspace read-only and suspend its subscription. It is
-	// never deleted automatically.
+	// 7. Archive the workspace read-only and stop its personal subscription.
+	// The teacher now uses the school's plan and the school's credit wallet.
 	srcSchool.Archived = true
 	if writeFailed(c, src.SaveSchool(srcSchool)) {
 		return
 	}
 	_ = s.tenants.SetSuspended(srcID, true)
+	if err := s.billing.CancelSubscription(srcID, currentUser(c).ID,
+		"Your workspace was transferred into a school, so the school's plan now covers your marking."); err != nil {
+		// The transfer itself has succeeded; a billing failure is recorded but
+		// must not roll back the move. The operator can cancel it manually.
+		src.AddAudit(domain.AuditEntry{ID: newID("AUD"), Action: "workspace.transfer.billing",
+			Actor: currentUser(c).Name, Target: srcID,
+			Detail: "Could not cancel the personal subscription: " + err.Error(), Timestamp: now()})
+	}
 
 	// 8. Audit in both tenants.
 	detail := "Transferred workspace " + srcID + " into school " + dstID +
