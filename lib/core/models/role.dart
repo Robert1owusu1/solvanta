@@ -10,7 +10,9 @@ enum AppRole {
   staff('Authorized Staff'),
   educationAuthority('Education Authority'),
   contentEditor('Content Editor'),
-  accountant('Accountant / Bursar');
+  accountant('Accountant / Bursar'),
+  // Platform-level human reviewer: sees only the expert review queue.
+  expert('Expert Reviewer');
 
   const AppRole(this.label);
 
@@ -29,6 +31,16 @@ enum AppRole {
 
   /// The finance-only seat: fees and the money ledger, no academic data.
   bool get isAccountant => this == AppRole.accountant;
+
+  /// A platform expert reviewer: only the assigned review queue.
+  bool get isExpert => this == AppRole.expert;
+
+  /// May buy AI/expert credit top-ups for a school. Independent workspaces
+  /// are decided by ownership on the server (`canBuyCredits`).
+  bool get canBuyCredits =>
+      this == AppRole.superAdmin ||
+      this == AppRole.schoolAdmin ||
+      this == AppRole.accountant;
 
   /// May see the money ledger at all. Broader than [isSchoolStaff] (the bursar
   /// is not academic staff) and narrower than every signed-in user — parents

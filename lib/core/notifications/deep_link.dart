@@ -53,7 +53,9 @@ String? notificationDestination(NotificationKind kind, AppRole role) {
       // Every role has the Announcements module except the curriculum-only
       // editor and the finance-only bursar, whose dashboards deliberately stay
       // on their own surfaces.
-      if (role == AppRole.contentEditor || role == AppRole.accountant) {
+      if (role == AppRole.contentEditor ||
+          role == AppRole.accountant ||
+          role == AppRole.expert) {
         return null;
       }
       return 'Announcements';

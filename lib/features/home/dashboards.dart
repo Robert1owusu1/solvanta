@@ -74,6 +74,8 @@ import '../students/guardian_link_screen.dart';
 import '../students/student_qr_screen.dart';
 import '../students/students_screen.dart';
 import '../timetable/timetable_screen.dart';
+import '../billing/credits_screen.dart';
+import '../billing/expert_reviews_screen.dart';
 import 'child_view_screen.dart';
 import 'widgets/dashboard_scaffold.dart';
 
@@ -683,6 +685,45 @@ final _accountantModules = [
       builder: (_) => const NotificationSettingsScreen()),
 ];
 
+final _creditsModule = Module(Icons.toll_outlined, 'Credits & Billing', NavSection.finance,
+    subtitle: 'AI & expert credits, top-ups, payments',
+    builder: (_) => const CreditsScreen());
+
+final _expertReviewsModule = Module(
+    Icons.verified_user_outlined, 'Expert Reviews', NavSection.marking,
+    subtitle: 'Human review of marked papers',
+    builder: (_) => const ExpertReviewsScreen());
+
+final _expertAssignModule = Module(
+    Icons.assignment_ind_outlined, 'Expert Reviews', NavSection.marking,
+    subtitle: 'Assign reviews to experts, track SLA',
+    builder: (_) => const ExpertReviewsScreen(canAssign: true));
+
+final _expertModules = [
+  Module(Icons.fact_check_outlined, 'Review Queue', NavSection.marking,
+      subtitle: 'Papers assigned to you',
+      builder: (_) => const ExpertReviewsScreen(expertMode: true)),
+  Module(Icons.notifications_active_outlined, 'Notification Settings',
+      NavSection.comms,
+      subtitle: 'Channels & push devices for your account',
+      builder: (_) => const NotificationSettingsScreen()),
+];
+
+class ExpertDashboard extends StatelessWidget {
+  const ExpertDashboard({super.key, required this.user});
+
+  final User user;
+
+  @override
+  Widget build(BuildContext context) {
+    return DashboardScaffold(
+      user: user,
+      listTitle: 'Expert reviews',
+      modules: modulesFor(user.role),
+    );
+  }
+}
+
 class AccountantDashboard extends StatelessWidget {
   const AccountantDashboard({super.key, required this.user});
 
@@ -709,14 +750,23 @@ Widget _planAware(Widget Function() build) => ValueListenableBuilder<int>(
 /// [`dashboardFor`] uses. Mirrors the backend's per-route role gates.
 List<Module> modulesFor(AppRole role) {
   final base = switch (role) {
-    AppRole.superAdmin => _superAdminModules,
-    AppRole.schoolAdmin || AppRole.headteacher => _adminModules,
-    AppRole.teacher => _teacherModules,
+    AppRole.superAdmin => [
+        ..._superAdminModules,
+        _creditsModule,
+        _expertAssignModule,
+      ],
+    AppRole.schoolAdmin || AppRole.headteacher => [
+        ..._adminModules,
+        _creditsModule,
+        _expertReviewsModule,
+      ],
+    AppRole.teacher => [..._teacherModules, _expertReviewsModule],
     AppRole.parent => _parentModules,
     AppRole.student => _studentModules,
     AppRole.staff || AppRole.educationAuthority => _staffModules,
     AppRole.contentEditor => _contentEditorModules,
-    AppRole.accountant => _accountantModules,
+    AppRole.accountant => [..._accountantModules, _creditsModule],
+    AppRole.expert => _expertModules,
   };
   final independent = Capabilities.currentKind == SchoolKind.independent;
   // The workspace owner (and later the co-admin) is the only role that sets up
@@ -830,4 +880,5 @@ Widget dashboardFor(User user) => switch (user.role) {
       AppRole.staff || AppRole.educationAuthority => StaffDashboard(user: user),
       AppRole.contentEditor => ContentEditorDashboard(user: user),
       AppRole.accountant => AccountantDashboard(user: user),
+      AppRole.expert => ExpertDashboard(user: user),
     };

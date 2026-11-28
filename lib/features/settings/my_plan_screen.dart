@@ -6,6 +6,8 @@ import '../../core/models/billing.dart';
 import '../../core/models/capabilities.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/ui/ui_kit.dart';
+import '../billing/credits_screen.dart';
+import '../billing/paystack_checkout.dart';
 
 /// The independent teacher's "My Plan" screen.
 ///
@@ -72,44 +74,47 @@ class _MyPlanScreenState extends State<MyPlanScreen> {
 
   Future<void> _choose(MyBilling billing, Plan plan) async {
     if (_busy || plan.id == billing.plan.id) return;
+    // A display estimate only; the server recomputes the amount from its own
+    // student count and the catalogue before Paystack is opened.
     final amount = _cycle == 'term'
         ? plan.pricePerStudentTerm * billing.peakStudents
         : plan.pricePerStudentMonth * billing.peakStudents;
-    final paid = plan.isPaid;
-    final live = billing.liveOn;
+    final charge = plan.isPaid && billing.enforced;
     final ok = await svConfirm(
       context,
       title: 'Move to ${plan.name}?',
-      message: paid && live
-          ? 'This is a paid plan. About ${formatGhs(amount)} for '
-              '${billing.peakStudents} student(s) per $_cycle will be charged '
-              'through ${billing.paymentProvider} payment collection.'
-          : paid
+      message: charge
+          ? 'About ${formatGhs(amount)} for ${billing.peakStudents} student(s) '
+              'per $_cycle. You will pay securely with Paystack (card or mobile '
+              'money) and the plan activates once Paystack confirms.'
+          : plan.isPaid
               ? 'Billing is still in testing, so this change is free for now. '
-                  'It becomes a real ${formatGhs(amount)} / $_cycle charge for '
+                  'It becomes a ${formatGhs(amount)} / $_cycle charge for '
                   '${billing.peakStudents} student(s) once live billing starts.'
               : 'The free plan has no charge. You can move to a paid plan later.',
-      confirmLabel: plan.id == billing.plan.id ? 'Keep plan' : 'Confirm',
+      confirmLabel: charge ? 'Continue to payment' : 'Confirm',
     );
     if (!ok || !mounted) return;
 
     setState(() => _busy = true);
-    try {
-      final updated =
-          await _remote.subscribePlan(planId: plan.id, billingCycle: _cycle);
-      Capabilities.applyBilling(updated);
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _data = Future.value(updated);
-      });
-      _snack('Your plan is now ${updated.plan.name}.');
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      _snack(e.message, error: true);
+    final outcome = await runPaystackCheckout(context,
+        remote: _remote, planId: plan.id, billingCycle: _cycle);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    switch (outcome) {
+      case CheckoutOutcome.succeeded:
+        _snack('Your plan is now ${plan.name}.');
+      case CheckoutOutcome.pending:
+        _snack('Waiting for Paystack to confirm. Your plan updates automatically.');
+      case CheckoutOutcome.failed:
+      case CheckoutOutcome.cancelled:
+        break;
     }
+    _reload();
   }
+
+  void _openCredits() => Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => CreditsScreen(remote: widget.remote)));
 
   @override
   Widget build(BuildContext context) {
@@ -164,6 +169,8 @@ class _MyPlanScreenState extends State<MyPlanScreen> {
             AppColors.warning,
           ),
         ],
+        const SizedBox(height: 12),
+        _creditsCard(b),
         const SizedBox(height: 18),
         const SvSectionTitle('What this plan includes'),
         _featuresCard(plan),
@@ -194,9 +201,9 @@ class _MyPlanScreenState extends State<MyPlanScreen> {
           for (final p in b.availablePlans) _planCard(b, p),
           const SizedBox(height: 8),
           Text(
-            b.liveOn
-                ? 'Payment collection is handled by ${b.paymentProvider} until '
-                    'a mobile-money gateway is connected.'
+            b.enforced
+                ? 'Payments are processed securely by Paystack (card and mobile '
+                    'money). SOLVANTA never sees your card details.'
                 : 'Plans can be changed freely during testing.',
             style: TextStyle(fontSize: 11.5, color: AppColors.muted),
           ),
@@ -205,10 +212,12 @@ class _MyPlanScreenState extends State<MyPlanScreen> {
           const SizedBox(height: 18),
           _notice(
             'Your school manages this plan',
-            'Ask your school administrator about changing it. '
-                'You can contact sales at $salesContact.',
+            'School plans are arranged with our sales team. Ask your school '
+                'administrator, or contact sales below.',
             AppColors.info,
           ),
+          const SizedBox(height: 10),
+          ContactSalesButtons(sales: b.sales),
         ],
       ],
     );
@@ -275,6 +284,23 @@ class _MyPlanScreenState extends State<MyPlanScreen> {
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _creditsCard(MyBilling b) {
+    final ai = b.wallet.of(aiMarkingCredit);
+    final expert = b.wallet.of(expertReviewCredit);
+    return Card(
+      child: ListTile(
+        leading: Icon(Icons.auto_awesome,
+            color: b.wallet.low && b.enforced ? AppColors.warning : AppColors.brand),
+        title: Text('${ai.available} AI marking · ${expert.available} expert review credits'),
+        subtitle: Text(b.canBuyCredits
+            ? 'Buy top-ups and see your payment history'
+            : 'See balances and payment history'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: _openCredits,
       ),
     );
   }

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/models/assessment.dart';
 import '../../core/models/marking_workspace.dart';
 import '../../core/models/scan_page.dart';
@@ -10,6 +11,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/ui/ui_kit.dart';
 import '../assignments/assignment_crop_screen.dart';
 import '../auth/auth_repository.dart';
+import '../billing/credits_screen.dart';
 import '../marking/draft_review_screen.dart';
 import '../reports/records_widgets.dart';
 import 'assessment_repository.dart';
@@ -493,6 +495,20 @@ class _StudentPaperScreenState extends State<StudentPaperScreen> {
         ),
       );
       if (mounted) _loadPages();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.message);
+      // Out of AI marking credits: offer the top-up screen directly.
+      if (e.statusCode == 402 && e.body?['credits'] == true) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(e.message),
+          action: SnackBarAction(
+            label: 'Buy credits',
+            onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const CreditsScreen())),
+          ),
+        ));
+      }
     } catch (e) {
       if (mounted) {
         setState(

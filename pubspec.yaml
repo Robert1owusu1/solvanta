@@ -67,6 +67,8 @@ dependencies:
   idb_shim: ^2.11.1
   path: ^1.9.1
   flutter_secure_storage: ^11.2.0
+  url_launcher: ^6.3.3
+  webview_flutter: ^4.14.1
 
 dev_dependencies:
   flutter_test:

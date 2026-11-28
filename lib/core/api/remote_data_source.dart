@@ -276,16 +276,93 @@ class RemoteDataSource {
   Future<MyBilling> myBilling() async =>
       MyBilling.fromJson(await client.get('/api/billing/me') as JsonMap);
 
-  /// Lets the owner of an independent workspace choose a plan. The server
-  /// records the change (and, once live, charges through its payment seam).
-  Future<MyBilling> subscribePlan({
-    required String planId,
+  /// Starts a Paystack checkout for a plan (independent owner only) or a
+  /// credit top-up pack (school admin/accountant, or the independent owner).
+  /// The server computes the amount; the client only names the item.
+  Future<CheckoutResult> startCheckout({
+    String? planId,
+    String? topupPackId,
     String billingCycle = 'month',
   }) async =>
-      MyBilling.fromJson(await client.post('/api/billing/subscribe', {
-        'planId': planId,
-        'billingCycle': billingCycle,
-      }) as JsonMap);
+      // Never queued offline: a replayed checkout hours later would open a
+      // payment the teacher no longer expects.
+      CheckoutResult.fromJson(await client.request('POST', '/api/billing/checkout',
+          body: {
+            'planId': ?planId,
+            'topupPackId': ?topupPackId,
+            'billingCycle': billingCycle,
+          },
+          offlineQueue: false) as JsonMap);
+
+  /// Server-side Paystack verification; safe to call repeatedly.
+  Future<PaymentStatus> verifyPayment(String reference) async =>
+      PaymentStatus.fromJson(await client
+          .get('/api/billing/verify/${Uri.encodeComponent(reference)}') as JsonMap);
+
+  Future<WalletSummary> wallet() async =>
+      WalletSummary.fromJson(await client.get('/api/billing/wallet') as JsonMap);
+
+  Future<List<TopupPack>> topupPacks() async =>
+      ((await client.get('/api/billing/packs')) as List)
+          .map((e) => TopupPack.fromJson(e as JsonMap))
+          .toList();
+
+  Future<List<PaymentRecord>> paymentHistory() async =>
+      ((await client.get('/api/billing/transactions')) as List)
+          .map((e) => PaymentRecord.fromJson(e as JsonMap))
+          .toList();
+
+  Future<List<LedgerEntry>> creditLedger() async =>
+      ((await client.get('/api/billing/ledger')) as List)
+          .map((e) => LedgerEntry.fromJson(e as JsonMap))
+          .toList();
+
+  // --- Expert reviews ------------------------------------------------------
+
+  Future<ExpertReview> requestExpertReview({
+    String studentId = '',
+    String assessmentId = '',
+    String draftId = '',
+    String notes = '',
+  }) async =>
+      ExpertReview.fromJson(await client.request('POST', '/api/billing/expert-reviews',
+          body: {
+            'studentId': studentId,
+            'assessmentId': assessmentId,
+            'draftId': draftId,
+            'notes': notes,
+          },
+          offlineQueue: false) as JsonMap);
+
+  Future<List<ExpertReview>> expertReviews({String status = ''}) async =>
+      ((await client.get('/api/billing/expert-reviews'
+              '${status.isEmpty ? '' : '?status=$status'}')) as List)
+          .map((e) => ExpertReview.fromJson(e as JsonMap))
+          .toList();
+
+  Future<ExpertReview> _reviewAction(String id, String action, [Object? body]) async =>
+      ExpertReview.fromJson(await client.request('POST',
+          '/api/billing/expert-reviews/${Uri.encodeComponent(id)}/$action',
+          body: body ?? const {}, offlineQueue: false) as JsonMap);
+
+  Future<ExpertReview> acceptExpertReview(String id, {String note = ''}) =>
+      _reviewAction(id, 'accept', {'note': note});
+
+  Future<ExpertReview> rejectExpertReview(String id, {String reason = ''}) =>
+      _reviewAction(id, 'reject', {'reason': reason});
+
+  Future<ExpertReview> cancelExpertReview(String id) => _reviewAction(id, 'cancel');
+
+  Future<ExpertReview> submitExpertReview(String id,
+          {required List<ReviewMark> marks, String decision = '', String notes = ''}) =>
+      _reviewAction(id, 'submit', {
+        'marks': marks.map((m) => m.toJson()).toList(),
+        'decision': decision,
+        'notes': notes,
+      });
+
+  Future<ExpertReview> assignExpertReview(String id, String expertUserId) =>
+      _reviewAction(id, 'assign', {'expertUserId': expertUserId});
 
   Future<GradingConfig> grading() async => GradingConfig.fromJson(
       await client.get('/api/school/grading') as JsonMap);
