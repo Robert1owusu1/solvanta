@@ -5371,6 +5371,9 @@ func (p *Postgres) SaveMarkingDraft(d domain.MarkingDraft) error {
 	if evaluator == "" {
 		evaluator = domain.DraftEvaluatorMatching
 	}
+	// reopened_by is NOT NULL DEFAULT '' (migration 031): the empty marker
+	// means "never reopened", but nullStr turns it into NULL — so coalesce
+	// it back to '' here or every fresh draft insert fails.
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO marking_drafts (id, scheme_id, scheme_version, target_kind, submission_id,
 			student_id, class_id, source_text, ocr_job_ids, unassigned, status,
@@ -5379,7 +5382,7 @@ func (p *Postgres) SaveMarkingDraft(d domain.MarkingDraft) error {
 			reopened_by, reopened_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15,
 			COALESCE($16::timestamptz, now()), $17, $18::timestamptz,
-			$19,$20,$21,$22,$23::jsonb,$24,$25::timestamptz)
+			$19,$20,$21,$22,$23::jsonb,COALESCE($24,''),$25::timestamptz)
 		ON CONFLICT (id) DO UPDATE SET
 			status = EXCLUDED.status, draft_total = EXCLUDED.draft_total,
 			max_total = EXCLUDED.max_total, needs_review = EXCLUDED.needs_review,
