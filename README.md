@@ -136,6 +136,26 @@ docker compose up --build
 Local Postgres without Docker on this machine (`/mnt/devdrive/DevTools/postgresql`,
 extracted binaries, no sudo): see `backend/README.md` → *Local PostgreSQL*.
 
+## Payments (Paystack)
+
+Billing ships switched off (testing mode, enforcement off): nothing is charged
+and no credits are deducted. To try real Paystack test payments locally:
+
+```sh
+# backend/.env
+PAYSTACK_SECRET_KEY=sk_test_…
+PAYSTACK_PUBLIC_KEY=pk_test_…
+
+cd backend && go run ./cmd/server
+ngrok http 8080   # set https://<id>.ngrok-free.app/api/webhooks/paystack as the
+                  # Test Webhook URL in the Paystack dashboard
+```
+
+Then, as the super admin, set prices and top-up packs in **Plans & Pricing**,
+switch to **Live** and turn **Enforcement** on. Full flow, test cards, credit
+rules, reconciliation and the go-live security checklist:
+[`docs/PAYMENTS.md`](docs/PAYMENTS.md).
+
 ## Live API wiring
 
 The app runs fully offline on its seeded `LocalStore`; with an API configured,

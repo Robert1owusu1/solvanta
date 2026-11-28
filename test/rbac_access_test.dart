@@ -253,6 +253,9 @@ void main() {
         'Inventory Analytics',
         'Retail POS',
         'Notification Settings',
+        // The bursar may buy AI/expert credit top-ups for the school, but
+        // still sees no academic or announcements modules.
+        'Credits & Billing',
       ]);
       for (final academic in <String>[
         'Students',

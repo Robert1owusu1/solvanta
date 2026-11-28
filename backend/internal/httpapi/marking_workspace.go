@@ -322,10 +322,14 @@ func (s *Server) processStudentPaper(c *gin.Context) {
 			refusePlanLimit(c, domain.LimitAIPagesPerMonth)
 			return
 		}
+		if !s.reserveAICredit(c, draftID) {
+			return
+		}
 		draft := s.pendingAIDraft(draftID, scheme, domain.DraftTargetAssessment, sub.ID, st, st.ClassID, u,
 			source, nil, questions, answers, unassigned)
 		draft.Warnings = append(draft.Warnings, warnings...)
 		if writeFailed(c, s.db(c).SaveMarkingDraft(draft)) {
+			s.settleAICredit(draftID, false, "draft could not be saved")
 			return
 		}
 		s.discardDrafts(c, previous)
@@ -337,6 +341,7 @@ func (s *Server) processStudentPaper(c *gin.Context) {
 			draft.Status = domain.DraftStatusFailed
 			draft.Warnings = append(draft.Warnings, msg)
 			_ = s.db(c).SaveMarkingDraft(draft)
+			s.settleAICredit(draft.ID, false, "AI job could not be queued")
 			fail(c, http.StatusServiceUnavailable, msg)
 			return
 		}
@@ -389,6 +394,7 @@ func (s *Server) discardDrafts(c *gin.Context, drafts []domain.MarkingDraft) {
 	for _, d := range drafts {
 		if d.Status == domain.DraftStatusDraft || d.Status == domain.DraftStatusProcessing {
 			_ = s.db(c).SetMarkingDraftStatus(d.ID, domain.DraftStatusDiscarded)
+			s.settleAICredit(d.ID, false, "draft discarded")
 		}
 	}
 }

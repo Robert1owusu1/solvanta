@@ -19,6 +19,9 @@ const (
 	FeatAIQuestionGen      = "aiQuestionGen"
 	FeatAnalyticsClass     = "analytics.class"
 	FeatTransferToSchool   = "transfer.toSchool"
+	// Expert review is a paid human-review workflow available to both school
+	// and independent workspaces. It is metered with expert_review_credits.
+	FeatExpertReview = "expertReview"
 
 	// Narrow management features an independent workspace may use without
 	// unlocking the school-only staff module.
@@ -54,7 +57,7 @@ var AllFeatures = []string{
 	FeatAssessmentsCreate, FeatMarkingAI, FeatScoresManual, FeatScoresBulkUpload,
 	FeatScoreSheet, FeatExportXlsx, FeatExportPdf, FeatQuestionBank,
 	FeatAIQuestionGen, FeatAnalyticsClass, FeatTransferToSchool,
-	FeatTeamManage, FeatStructureManage, FeatRooms, FeatEvents,
+	FeatTeamManage, FeatStructureManage, FeatRooms, FeatEvents, FeatExpertReview,
 	FeatFees, FeatGate, FeatSMS, FeatStaffManage, FeatAnnouncements,
 	FeatReportApproval, FeatAnalyticsSchool, FeatAudit, FeatParentStudent,
 }

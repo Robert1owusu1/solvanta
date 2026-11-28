@@ -34,6 +34,9 @@ const (
 	// and inventory. It is deliberately not "school staff" for academic data,
 	// and sees no assessment, attendance or audit surface.
 	RoleAccountant = "accountant"
+	// RoleExpert is a platform-level human reviewer: they see only the expert
+	// reviews assigned to them, never a school's roster or finances.
+	RoleExpert = "expert"
 )
 
 // AssessmentType mirrors AssessmentType.name values.

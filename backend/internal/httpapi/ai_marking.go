@@ -184,6 +184,7 @@ func (s *Server) finishAIJob(st store.Store, job domain.AIJob, message string) {
 		job.StartedAt = ""
 	} else {
 		job.Status = domain.AIJobFailed
+		s.settleAICredit(job.DraftID, false, "AI job failed after retries")
 	}
 	_ = st.SaveAIJob(job)
 }
@@ -239,6 +240,7 @@ func (s *Server) runAIJob(j aiJob) {
 		draft.Status = domain.DraftStatusFailed
 		draft.Warnings = append(draft.Warnings, "The marking scheme this paper used no longer exists.")
 		_ = j.st.SaveMarkingDraft(draft)
+		s.settleAICredit(draft.ID, false, "marking scheme disappeared")
 		return
 	}
 	questions := j.st.SchemeQuestions(scheme.ID)
@@ -246,6 +248,7 @@ func (s *Server) runAIJob(j aiJob) {
 		draft.Status = domain.DraftStatusFailed
 		draft.Warnings = append(draft.Warnings, "The marking scheme has no questions.")
 		_ = j.st.SaveMarkingDraft(draft)
+		s.settleAICredit(draft.ID, false, "marking scheme has no questions")
 		return
 	}
 	types := map[int]string{}
@@ -387,7 +390,13 @@ func (s *Server) runAIJob(j aiJob) {
 
 	if err := j.st.SaveMarkingDraft(draft); err != nil {
 		log.Printf("ai marking: save draft %s: %v", draft.ID, err)
+		s.settleAICredit(draft.ID, false, "AI result could not be saved")
 		return
+	}
+	if okCount > 0 {
+		s.settleAICredit(draft.ID, true, "AI marking completed")
+	} else {
+		s.settleAICredit(draft.ID, false, "AI marking produced no marks")
 	}
 	auditAs(j.st, j.actor, "marking.ai.completed", draft.ID,
 		fmt.Sprintf("AI evaluated %d of %d questions for %s against scheme v%d (%s/%s, %d pesewas)",

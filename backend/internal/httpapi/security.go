@@ -12,6 +12,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"solvanta/backend/internal/ai"
+	"solvanta/backend/internal/billing"
 	"solvanta/backend/internal/email"
 	"solvanta/backend/internal/objects"
 	"solvanta/backend/internal/payments"
@@ -67,7 +68,15 @@ type Config struct {
 	// server passes a persistent one so plans survive a restart.
 	Platform store.Platform
 	// Payments collects paid plan upgrades; nil uses the deterministic mock.
+	// Deprecated for new checkouts: Paystack billing owns paid subscriptions.
 	Payments payments.Provider
+	// Paystack is the Paystack client. nil builds one from the environment
+	// (PAYSTACK_SECRET_KEY); with no key the server still boots in testing
+	// mode and paid checkouts report that billing is not configured.
+	Paystack *payments.PaystackClient
+	// BillingStore persists wallets, intents and the credit ledger. nil uses
+	// an in-memory store (development/tests); main passes the PostgreSQL one.
+	BillingStore billing.Store
 	// AI is the answer-evaluation engine. nil builds one from the environment
 	// (GEMINI_API_KEY etc.); tests inject a fake provider here.
 	AI *ai.Engine
@@ -167,7 +176,7 @@ func checkPasswordPolicy(pw string) string {
 
 func validRole(role string) bool {
 	switch role {
-	case "superAdmin", "schoolAdmin", "headteacher", "teacher", "parent", "student", "staff", "educationAuthority", "contentEditor":
+	case "superAdmin", "schoolAdmin", "headteacher", "teacher", "parent", "student", "staff", "educationAuthority", "contentEditor", "accountant", "expert":
 		return true
 	}
 	return false

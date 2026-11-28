@@ -193,14 +193,19 @@ func (s *Server) createMarkingDraft(c *gin.Context) {
 			refusePlanLimit(c, domain.LimitAIPagesPerMonth)
 			return
 		}
+		if !s.reserveAICredit(c, draftID) {
+			return
+		}
 		draft := s.pendingAIDraft(draftID, scheme, kind, body.SubmissionID, st, classID, u,
 			source, body.OcrJobIDs, questions, answers, unassigned)
 		if writeFailed(c, s.db(c).SaveMarkingDraft(draft)) {
+			s.settleAICredit(draftID, false, "draft could not be saved")
 			return
 		}
 		for _, d := range previous {
 			if d.Status == domain.DraftStatusDraft || d.Status == domain.DraftStatusProcessing {
 				_ = s.db(c).SetMarkingDraftStatus(d.ID, domain.DraftStatusDiscarded)
+				s.settleAICredit(d.ID, false, "draft replaced")
 			}
 		}
 		s.audit(c, "marking.ai.queued", draft.ID,
@@ -212,6 +217,7 @@ func (s *Server) createMarkingDraft(c *gin.Context) {
 			draft.Status = domain.DraftStatusFailed
 			draft.Warnings = append(draft.Warnings, msg)
 			_ = s.db(c).SaveMarkingDraft(draft)
+			s.settleAICredit(draft.ID, false, "AI job could not be queued")
 			fail(c, http.StatusServiceUnavailable, msg)
 			return
 		}

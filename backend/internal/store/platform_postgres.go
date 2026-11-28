@@ -53,24 +53,47 @@ func (p *PostgresPlatform) Close() error { return p.db.Close() }
 
 func (p *PostgresPlatform) ensureSchema() error {
 	for _, q := range []string{
-		`CREATE TABLE IF NOT EXISTS public.platform_settings (
-			id              BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
-			billing_mode    TEXT NOT NULL DEFAULT 'testing',
-			live_start_date TEXT NOT NULL DEFAULT '',
-			grace_days      INTEGER NOT NULL DEFAULT 7,
-			updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+		`CREATE TABLE IF NOT EXISTS public.billing_settings (
+			id                                  BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+			billing_mode                        TEXT NOT NULL DEFAULT 'testing',
+			enforcement_enabled                 BOOLEAN NOT NULL DEFAULT FALSE,
+			live_start_date                     TEXT NOT NULL DEFAULT '',
+			grace_days                          INTEGER NOT NULL DEFAULT 7,
+			currency                            TEXT NOT NULL DEFAULT 'GHS',
+			default_billing_cycle               TEXT NOT NULL DEFAULT 'month',
+			ai_credit_price_pesewas             INTEGER NOT NULL DEFAULT 0,
+			expert_review_credit_price_pesewas  INTEGER NOT NULL DEFAULT 0,
+			expert_review_sla_hours             INTEGER NOT NULL DEFAULT 72,
+			low_credit_threshold                INTEGER NOT NULL DEFAULT 5,
+			renewal_reminder_days               INTEGER NOT NULL DEFAULT 7,
+			dunning_days                        TEXT NOT NULL DEFAULT '1,3,5',
+			proration_mode                      TEXT NOT NULL DEFAULT 'next_cycle',
+			school_topup_enabled                BOOLEAN NOT NULL DEFAULT TRUE,
+			sales_phone                         TEXT NOT NULL DEFAULT '',
+			sales_whatsapp                      TEXT NOT NULL DEFAULT '',
+			sales_email                         TEXT NOT NULL DEFAULT '',
+			paystack_callback_url               TEXT NOT NULL DEFAULT '',
+			updated_at                          TIMESTAMPTZ NOT NULL DEFAULT now(),
+			updated_by                          TEXT NOT NULL DEFAULT ''
 		)`,
-		`INSERT INTO public.platform_settings (id, billing_mode, live_start_date, grace_days)
-		 VALUES (TRUE, 'testing', '', 7) ON CONFLICT (id) DO NOTHING`,
+		`INSERT INTO public.billing_settings (id)
+		 VALUES (TRUE) ON CONFLICT (id) DO NOTHING`,
 		`CREATE TABLE IF NOT EXISTS public.plans (
 			id                       TEXT PRIMARY KEY,
 			name                     TEXT NOT NULL,
+			description              TEXT NOT NULL DEFAULT '',
 			kind                     TEXT NOT NULL DEFAULT 'independent',
 			is_free_tier             BOOLEAN NOT NULL DEFAULT false,
 			price_per_student_month  INTEGER NOT NULL DEFAULT 0,
 			price_per_student_term   INTEGER NOT NULL DEFAULT 0,
 			currency                 TEXT NOT NULL DEFAULT 'GHS',
 			active                   BOOLEAN NOT NULL DEFAULT true,
+			billing_period           TEXT NOT NULL DEFAULT 'month',
+			sort_order               INTEGER NOT NULL DEFAULT 0,
+			ai_credits_included      INTEGER NOT NULL DEFAULT 0,
+			expert_review_credits_included INTEGER NOT NULL DEFAULT 0,
+			paystack_plan_code_test  TEXT NOT NULL DEFAULT '',
+			paystack_plan_code_live  TEXT NOT NULL DEFAULT '',
 			features                 JSONB NOT NULL DEFAULT '{}'::jsonb,
 			limits                   JSONB NOT NULL DEFAULT '{}'::jsonb,
 			created_at               TEXT NOT NULL DEFAULT '',
@@ -92,7 +115,22 @@ func (p *PostgresPlatform) ensureSchema() error {
 			billing_cycle TEXT NOT NULL DEFAULT 'month',
 			period_start  TEXT NOT NULL DEFAULT '',
 			period_end    TEXT NOT NULL DEFAULT '',
-			status        TEXT NOT NULL DEFAULT 'testing'
+			status        TEXT NOT NULL DEFAULT 'testing',
+			user_id       TEXT NOT NULL DEFAULT '',
+			source        TEXT NOT NULL DEFAULT 'manual',
+			notes         TEXT NOT NULL DEFAULT '',
+			paystack_customer_code TEXT NOT NULL DEFAULT '',
+			paystack_authorization_code TEXT NOT NULL DEFAULT '',
+			paystack_email_token TEXT NOT NULL DEFAULT '',
+			payer_email   TEXT NOT NULL DEFAULT '',
+			paystack_plan_code TEXT NOT NULL DEFAULT '',
+			next_payment_date TEXT NOT NULL DEFAULT '',
+			cancel_at_period_end BOOLEAN NOT NULL DEFAULT FALSE,
+			grace_until   TEXT NOT NULL DEFAULT '',
+			last_payment_at TEXT NOT NULL DEFAULT '',
+			last_payment_reference TEXT NOT NULL DEFAULT '',
+			created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+			updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 		)`,
 		`CREATE TABLE IF NOT EXISTS public.tenant_usage (
 			tenant_id        TEXT NOT NULL,
@@ -141,9 +179,19 @@ func nowPlatform() string {
 func (p *PostgresPlatform) Settings() domain.PlatformSettings {
 	var s domain.PlatformSettings
 	err := p.db.QueryRowContext(contextTODO(),
-		`SELECT billing_mode, live_start_date, grace_days
-		 FROM public.platform_settings WHERE id = TRUE`).
-		Scan(&s.BillingMode, &s.LiveStartDate, &s.GraceDays)
+		`SELECT billing_mode, enforcement_enabled, live_start_date, grace_days,
+		        currency, default_billing_cycle, ai_credit_price_pesewas,
+		        expert_review_credit_price_pesewas, expert_review_sla_hours,
+		        low_credit_threshold, renewal_reminder_days, dunning_days,
+		        proration_mode, school_topup_enabled, sales_phone, sales_whatsapp,
+		        sales_email, paystack_callback_url, updated_by
+		 FROM public.billing_settings WHERE id = TRUE`).
+		Scan(&s.BillingMode, &s.EnforcementEnabled, &s.LiveStartDate, &s.GraceDays,
+			&s.Currency, &s.DefaultBillingCycle, &s.AICreditPricePesewas,
+			&s.ExpertReviewCreditPricePesewas, &s.ExpertReviewSLAHours,
+			&s.LowCreditThreshold, &s.RenewalReminderDays, &s.DunningDays,
+			&s.ProrationMode, &s.SchoolTopupEnabled, &s.SalesPhone, &s.SalesWhatsApp,
+			&s.SalesEmail, &s.PaystackCallbackURL, &s.UpdatedBy)
 	if err != nil {
 		return domain.DefaultPlatformSettings()
 	}
@@ -152,21 +200,50 @@ func (p *PostgresPlatform) Settings() domain.PlatformSettings {
 
 func (p *PostgresPlatform) SaveSettings(s domain.PlatformSettings) error {
 	_, err := p.db.ExecContext(contextTODO(), `
-		INSERT INTO public.platform_settings (id, billing_mode, live_start_date, grace_days, updated_at)
-		VALUES (TRUE, $1, $2, $3, now())
+		INSERT INTO public.billing_settings
+			(id, billing_mode, enforcement_enabled, live_start_date, grace_days,
+			 currency, default_billing_cycle, ai_credit_price_pesewas,
+			 expert_review_credit_price_pesewas, expert_review_sla_hours,
+			 low_credit_threshold, renewal_reminder_days, dunning_days,
+			 proration_mode, school_topup_enabled, sales_phone, sales_whatsapp,
+			 sales_email, paystack_callback_url, updated_at, updated_by)
+		VALUES (TRUE,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,now(),$19)
 		ON CONFLICT (id) DO UPDATE SET
 			billing_mode = EXCLUDED.billing_mode,
+			enforcement_enabled = EXCLUDED.enforcement_enabled,
 			live_start_date = EXCLUDED.live_start_date,
 			grace_days = EXCLUDED.grace_days,
-			updated_at = now()`,
-		s.BillingMode, s.LiveStartDate, s.GraceDays)
+			currency = EXCLUDED.currency,
+			default_billing_cycle = EXCLUDED.default_billing_cycle,
+			ai_credit_price_pesewas = EXCLUDED.ai_credit_price_pesewas,
+			expert_review_credit_price_pesewas = EXCLUDED.expert_review_credit_price_pesewas,
+			expert_review_sla_hours = EXCLUDED.expert_review_sla_hours,
+			low_credit_threshold = EXCLUDED.low_credit_threshold,
+			renewal_reminder_days = EXCLUDED.renewal_reminder_days,
+			dunning_days = EXCLUDED.dunning_days,
+			proration_mode = EXCLUDED.proration_mode,
+			school_topup_enabled = EXCLUDED.school_topup_enabled,
+			sales_phone = EXCLUDED.sales_phone,
+			sales_whatsapp = EXCLUDED.sales_whatsapp,
+			sales_email = EXCLUDED.sales_email,
+			paystack_callback_url = EXCLUDED.paystack_callback_url,
+			updated_at = now(),
+			updated_by = EXCLUDED.updated_by`,
+		s.BillingMode, s.EnforcementEnabled, s.LiveStartDate, s.GraceDays,
+		s.Currency, s.DefaultBillingCycle, s.AICreditPricePesewas,
+		s.ExpertReviewCreditPricePesewas, s.ExpertReviewSLAHours,
+		s.LowCreditThreshold, s.RenewalReminderDays, s.DunningDays,
+		s.ProrationMode, s.SchoolTopupEnabled, s.SalesPhone, s.SalesWhatsApp,
+		s.SalesEmail, s.PaystackCallbackURL, s.UpdatedBy)
 	return err
 }
 
 func (p *PostgresPlatform) Plans() []domain.Plan {
 	rows, err := p.db.QueryContext(contextTODO(), `
-		SELECT id, name, kind, is_free_tier, price_per_student_month,
-		       price_per_student_term, currency, active, features, limits,
+		SELECT id, name, description, kind, is_free_tier, price_per_student_month,
+		       price_per_student_term, currency, active, billing_period, sort_order,
+		       ai_credits_included, expert_review_credits_included,
+		       paystack_plan_code_test, paystack_plan_code_live, features, limits,
 		       created_at, updated_at
 		FROM public.plans`)
 	if err != nil {
@@ -186,8 +263,10 @@ func (p *PostgresPlatform) Plans() []domain.Plan {
 
 func (p *PostgresPlatform) PlanByID(id string) (domain.Plan, bool) {
 	row := p.db.QueryRowContext(contextTODO(), `
-		SELECT id, name, kind, is_free_tier, price_per_student_month,
-		       price_per_student_term, currency, active, features, limits,
+		SELECT id, name, description, kind, is_free_tier, price_per_student_month,
+		       price_per_student_term, currency, active, billing_period, sort_order,
+		       ai_credits_included, expert_review_credits_included,
+		       paystack_plan_code_test, paystack_plan_code_live, features, limits,
 		       created_at, updated_at
 		FROM public.plans WHERE id = $1`, id)
 	plan, err := scanPlan(row)
@@ -199,9 +278,12 @@ type rowScanner interface{ Scan(...any) error }
 func scanPlan(row rowScanner) (domain.Plan, error) {
 	var plan domain.Plan
 	var features, limits []byte
-	if err := row.Scan(&plan.ID, &plan.Name, &plan.Kind, &plan.IsFreeTier,
-		&plan.PricePerStudentMonth, &plan.PricePerStudentTerm, &plan.Currency,
-		&plan.Active, &features, &limits, &plan.CreatedAt, &plan.UpdatedAt); err != nil {
+	if err := row.Scan(&plan.ID, &plan.Name, &plan.Description, &plan.Kind,
+		&plan.IsFreeTier, &plan.PricePerStudentMonth, &plan.PricePerStudentTerm,
+		&plan.Currency, &plan.Active, &plan.BillingPeriod, &plan.SortOrder,
+		&plan.AICreditsIncluded, &plan.ExpertReviewCreditsIncluded,
+		&plan.PaystackPlanCodeTest, &plan.PaystackPlanCodeLive,
+		&features, &limits, &plan.CreatedAt, &plan.UpdatedAt); err != nil {
 		return domain.Plan{}, err
 	}
 	_ = json.Unmarshal(features, &plan.Features)
@@ -219,19 +301,31 @@ func (p *PostgresPlatform) SavePlan(plan domain.Plan) error {
 	features, _ := json.Marshal(plan.Features)
 	limits, _ := json.Marshal(plan.Limits)
 	_, err := p.db.ExecContext(contextTODO(), `
-		INSERT INTO public.plans (id, name, kind, is_free_tier, price_per_student_month,
-			price_per_student_term, currency, active, features, limits, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12)
+		INSERT INTO public.plans (id, name, description, kind, is_free_tier,
+			price_per_student_month, price_per_student_term, currency, active,
+			billing_period, sort_order, ai_credits_included,
+			expert_review_credits_included, paystack_plan_code_test,
+			paystack_plan_code_live, features, limits, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17::jsonb,$18,$19)
 		ON CONFLICT (id) DO UPDATE SET
-			name = EXCLUDED.name, kind = EXCLUDED.kind, is_free_tier = EXCLUDED.is_free_tier,
+			name = EXCLUDED.name, description = EXCLUDED.description,
+			kind = EXCLUDED.kind, is_free_tier = EXCLUDED.is_free_tier,
 			price_per_student_month = EXCLUDED.price_per_student_month,
 			price_per_student_term = EXCLUDED.price_per_student_term,
 			currency = EXCLUDED.currency, active = EXCLUDED.active,
+			billing_period = EXCLUDED.billing_period, sort_order = EXCLUDED.sort_order,
+			ai_credits_included = EXCLUDED.ai_credits_included,
+			expert_review_credits_included = EXCLUDED.expert_review_credits_included,
+			paystack_plan_code_test = EXCLUDED.paystack_plan_code_test,
+			paystack_plan_code_live = EXCLUDED.paystack_plan_code_live,
 			features = EXCLUDED.features, limits = EXCLUDED.limits,
 			updated_at = EXCLUDED.updated_at`,
-		plan.ID, plan.Name, plan.Kind, plan.IsFreeTier, plan.PricePerStudentMonth,
-		plan.PricePerStudentTerm, plan.Currency, plan.Active, string(features),
-		string(limits), plan.CreatedAt, plan.UpdatedAt)
+		plan.ID, plan.Name, plan.Description, plan.Kind, plan.IsFreeTier,
+		plan.PricePerStudentMonth, plan.PricePerStudentTerm, plan.Currency,
+		plan.Active, plan.BillingPeriod, plan.SortOrder, plan.AICreditsIncluded,
+		plan.ExpertReviewCreditsIncluded, plan.PaystackPlanCodeTest,
+		plan.PaystackPlanCodeLive, string(features), string(limits),
+		plan.CreatedAt, plan.UpdatedAt)
 	return err
 }
 
@@ -269,30 +363,78 @@ func (p *PostgresPlatform) AddPriceHistory(h domain.PlanPriceHistory) error {
 }
 
 func (p *PostgresPlatform) Subscription(tenantID string) (domain.Subscription, bool) {
+	row := p.db.QueryRowContext(contextTODO(), `
+		SELECT tenant_id, plan_id, billing_cycle, period_start, period_end, status,
+		       user_id, source, notes, paystack_customer_code,
+		       paystack_authorization_code, paystack_email_token, payer_email,
+		       paystack_plan_code, next_payment_date, cancel_at_period_end,
+		       grace_until, last_payment_at, last_payment_reference,
+		       created_at, updated_at
+		FROM public.subscriptions WHERE tenant_id = $1`, tenantID)
+	sub, err := scanSubscription(row)
+	return sub, err == nil
+}
+
+type subscriptionRow interface{ Scan(...any) error }
+
+func scanSubscription(row subscriptionRow) (domain.Subscription, error) {
 	var s domain.Subscription
-	err := p.db.QueryRowContext(contextTODO(), `
-		SELECT tenant_id, plan_id, billing_cycle, period_start, period_end, status
-		FROM public.subscriptions WHERE tenant_id = $1`, tenantID).
-		Scan(&s.TenantID, &s.PlanID, &s.BillingCycle, &s.PeriodStart, &s.PeriodEnd, &s.Status)
-	return s, err == nil
+	var created, updated time.Time
+	err := row.Scan(&s.TenantID, &s.PlanID, &s.BillingCycle, &s.PeriodStart,
+		&s.PeriodEnd, &s.Status, &s.UserID, &s.Source, &s.Notes,
+		&s.PaystackCustomerCode, &s.PaystackAuthorizationCode,
+		&s.PaystackEmailToken, &s.PayerEmail, &s.PaystackPlanCode,
+		&s.NextPaymentDate, &s.CancelAtPeriodEnd, &s.GraceUntil,
+		&s.LastPaymentAt, &s.LastPaymentReference, &created, &updated)
+	if err != nil {
+		return domain.Subscription{}, err
+	}
+	s.CreatedAt = created.Format("2006-01-02 15:04")
+	s.UpdatedAt = updated.Format("2006-01-02 15:04")
+	return s, nil
 }
 
 func (p *PostgresPlatform) SaveSubscription(s domain.Subscription) error {
 	_, err := p.db.ExecContext(contextTODO(), `
 		INSERT INTO public.subscriptions
-			(tenant_id, plan_id, billing_cycle, period_start, period_end, status)
-		VALUES ($1,$2,$3,$4,$5,$6)
+			(tenant_id, plan_id, billing_cycle, period_start, period_end, status,
+			 user_id, source, notes, paystack_customer_code,
+			 paystack_authorization_code, paystack_email_token, payer_email,
+			 paystack_plan_code, next_payment_date, cancel_at_period_end,
+			 grace_until, last_payment_at, last_payment_reference, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,now())
 		ON CONFLICT (tenant_id) DO UPDATE SET
 			plan_id = EXCLUDED.plan_id, billing_cycle = EXCLUDED.billing_cycle,
 			period_start = EXCLUDED.period_start, period_end = EXCLUDED.period_end,
-			status = EXCLUDED.status`,
-		s.TenantID, s.PlanID, s.BillingCycle, s.PeriodStart, s.PeriodEnd, s.Status)
+			status = EXCLUDED.status, user_id = EXCLUDED.user_id,
+			source = EXCLUDED.source, notes = EXCLUDED.notes,
+			paystack_customer_code = EXCLUDED.paystack_customer_code,
+			paystack_authorization_code = EXCLUDED.paystack_authorization_code,
+			paystack_email_token = EXCLUDED.paystack_email_token,
+			payer_email = EXCLUDED.payer_email,
+			paystack_plan_code = EXCLUDED.paystack_plan_code,
+			next_payment_date = EXCLUDED.next_payment_date,
+			cancel_at_period_end = EXCLUDED.cancel_at_period_end,
+			grace_until = EXCLUDED.grace_until,
+			last_payment_at = EXCLUDED.last_payment_at,
+			last_payment_reference = EXCLUDED.last_payment_reference,
+			updated_at = now()`,
+		s.TenantID, s.PlanID, s.BillingCycle, s.PeriodStart, s.PeriodEnd,
+		s.Status, s.UserID, s.Source, s.Notes, s.PaystackCustomerCode,
+		s.PaystackAuthorizationCode, s.PaystackEmailToken, s.PayerEmail,
+		s.PaystackPlanCode, s.NextPaymentDate, s.CancelAtPeriodEnd,
+		s.GraceUntil, s.LastPaymentAt, s.LastPaymentReference)
 	return err
 }
 
 func (p *PostgresPlatform) Subscriptions() []domain.Subscription {
 	rows, err := p.db.QueryContext(contextTODO(), `
-		SELECT tenant_id, plan_id, billing_cycle, period_start, period_end, status
+		SELECT tenant_id, plan_id, billing_cycle, period_start, period_end, status,
+		       user_id, source, notes, paystack_customer_code,
+		       paystack_authorization_code, paystack_email_token, payer_email,
+		       paystack_plan_code, next_payment_date, cancel_at_period_end,
+		       grace_until, last_payment_at, last_payment_reference,
+		       created_at, updated_at
 		FROM public.subscriptions ORDER BY tenant_id`)
 	if err != nil {
 		return nil
@@ -300,9 +442,7 @@ func (p *PostgresPlatform) Subscriptions() []domain.Subscription {
 	defer rows.Close()
 	out := []domain.Subscription{}
 	for rows.Next() {
-		var s domain.Subscription
-		if rows.Scan(&s.TenantID, &s.PlanID, &s.BillingCycle, &s.PeriodStart,
-			&s.PeriodEnd, &s.Status) == nil {
+		if s, err := scanSubscription(rows); err == nil {
 			out = append(out, s)
 		}
 	}

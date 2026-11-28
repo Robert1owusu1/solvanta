@@ -2,12 +2,13 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"solvanta/backend/internal/billing"
 	"solvanta/backend/internal/domain"
-	"solvanta/backend/internal/payments"
 )
 
 // Billing, plans and subscriptions (Phase 4). Shipped switched off: the
@@ -185,6 +186,32 @@ func (s *Server) putBilling(c *gin.Context) {
 	if body.GraceDays < 0 {
 		body.GraceDays = 0
 	}
+	if body.Currency == "" {
+		body.Currency = "GHS"
+	}
+	if body.DefaultBillingCycle != domain.CycleTerm {
+		body.DefaultBillingCycle = domain.CycleMonth
+	}
+	if body.AICreditPricePesewas < 0 || body.ExpertReviewCreditPricePesewas < 0 {
+		fail(c, http.StatusBadRequest, "Credit prices cannot be negative")
+		return
+	}
+	if body.ExpertReviewSLAHours <= 0 {
+		body.ExpertReviewSLAHours = 72
+	}
+	if body.LowCreditThreshold < 0 {
+		body.LowCreditThreshold = 0
+	}
+	if body.RenewalReminderDays < 0 {
+		body.RenewalReminderDays = 0
+	}
+	if strings.TrimSpace(body.DunningDays) == "" {
+		body.DunningDays = "1,3,5"
+	}
+	if body.ProrationMode != "immediate" {
+		body.ProrationMode = "next_cycle"
+	}
+	body.UpdatedBy = currentUser(c).ID
 	if err := s.platform.SaveSettings(body); err != nil {
 		fail(c, http.StatusInternalServerError, "Could not save the billing settings")
 		return
@@ -282,12 +309,15 @@ func (s *Server) assignPlan(c *gin.Context) {
 	if body.Status == "" {
 		body.Status = domain.SubActive
 	}
-	if err := s.platform.SaveSubscription(body); err != nil {
-		fail(c, http.StatusInternalServerError, "Could not save the subscription")
+	sub, err := s.billing.ActivateManualSubscription(body.TenantID, body.PlanID,
+		body.BillingCycle, body.Status, body.UserID, currentUser(c).ID)
+	if err != nil {
+		s.billingError(c, err)
 		return
 	}
-	s.audit(c, "subscription.assign", body.TenantID, "Assigned plan "+body.PlanID+" to "+body.TenantID, "")
-	sendJSON(c, body)
+	s.audit(c, "subscription.assign", body.TenantID,
+		"Assigned plan "+body.PlanID+" to "+body.TenantID+" ("+body.Status+")", "")
+	sendJSON(c, sub)
 }
 
 // movePlanPreview counts how many tenants would move from one plan to another.
@@ -394,18 +424,31 @@ func (s *Server) billingPayload(c *gin.Context) gin.H {
 	}
 	billable := u.PeakStudents
 	return gin.H{
-		"billingMode":     settings.BillingMode,
-		"liveOn":          settings.LiveOn(today()),
-		"liveStartDate":   settings.LiveStartDate,
-		"graceDays":       settings.GraceDays,
-		"schoolKind":      sc.EffectiveKind(),
-		"canManagePlan":   s.canManagePlan(c),
-		"teachers":        s.seatCount(c),
-		"paymentProvider": s.payments.Name(),
-		"plan":            plan,
-		"subscription":    sub,
-		"usage":           u,
-		"availablePlans":  s.plansForKind(sc.EffectiveKind()),
+		"billingMode":        settings.BillingMode,
+		"enforcementEnabled": settings.EnforcementEnabled,
+		"liveOn":             settings.LiveOn(today()),
+		"liveStartDate":      settings.LiveStartDate,
+		"graceDays":          settings.GraceDays,
+		"schoolKind":         sc.EffectiveKind(),
+		"canManagePlan":      s.canManagePlan(c),
+		"canBuyCredits":      s.canBuyCredits(c),
+		"teachers":           s.seatCount(c),
+		"paymentProvider":    "paystack",
+		"paystackConfigured": s.billing.Paystack().Configured(),
+		"plan":               plan,
+		"subscription":       sub,
+		"usage":              u,
+		"availablePlans":     s.plansForKind(sc.EffectiveKind()),
+		"wallet":             s.billing.WalletSummary(id),
+		"topupPacks":         s.billing.Packs(sc.EffectiveKind()),
+		"creditPrices": gin.H{
+			"aiMarking":    settings.AICreditPricePesewas,
+			"expertReview": settings.ExpertReviewCreditPricePesewas,
+		},
+		"sales": gin.H{
+			"phone": settings.SalesPhone, "whatsapp": settings.SalesWhatsApp,
+			"email": firstNonEmpty(settings.SalesEmail, salesContactEmail()),
+		},
 		"preview": gin.H{
 			"month": domain.InvoiceAmount(plan, domain.CycleMonth, billable),
 			"term":  domain.InvoiceAmount(plan, domain.CycleTerm, billable),
@@ -419,10 +462,10 @@ func (s *Server) myBilling(c *gin.Context) { sendJSON(c, s.billingPayload(c)) }
 // plan — the "upgrade myself" path. School plans stay a sales arrangement, so
 // only an independent workspace owner (or the platform operator) may call it.
 //
-// In testing mode no money moves: the switch is recorded so the teacher can
-// preview plans. Once live, a paid plan is charged through the PaymentProvider
-// seam (the mock today; a mobile-money gateway later). The reference is
-// idempotent per tenant/plan/date so a retried request cannot charge twice.
+// A free plan, or a platform that is not enforcing yet, activates immediately.
+// A paid live plan returns a Paystack authorization URL; the client opens it
+// and then calls GET /api/billing/verify/:reference (the webhook does the same
+// work server-side, whichever arrives first).
 func (s *Server) subscribePlan(c *gin.Context) {
 	if !s.canManagePlan(c) {
 		fail(c, http.StatusForbidden, "Only the owner of an independent workspace can change its plan")
@@ -431,7 +474,6 @@ func (s *Server) subscribePlan(c *gin.Context) {
 	var body struct {
 		PlanID       string `json:"planId"`
 		BillingCycle string `json:"billingCycle"`
-		PayerPhone   string `json:"payerPhone"`
 	}
 	if !bind(c, &body) {
 		return
@@ -446,50 +488,23 @@ func (s *Server) subscribePlan(c *gin.Context) {
 		cycle = domain.CycleMonth
 	}
 	sc := s.db(c).School()
-	u, _ := s.platform.Usage(sc.ID, billingMonth())
-	if n := len(s.db(c).Students()); n > u.PeakStudents {
-		u.PeakStudents = n
-	}
-	billable := u.PeakStudents
-	amount := domain.InvoiceAmount(plan, cycle, billable)
-
-	status := domain.SubTesting
-	settings := s.platform.Settings()
-	if settings.LiveOn(today()) {
-		if plan.IsFreeTier || amount <= 0 {
-			status = domain.SubFree
-		} else {
-			res, err := s.payments.Charge(c.Request.Context(), payments.ChargeRequest{
-				TenantID:      sc.ID,
-				AmountPesewas: amount,
-				Currency:      firstNonEmpty(plan.Currency, "GHS"),
-				Reference:     "sub-" + sc.ID + "-" + plan.ID + "-" + today(),
-				PayerPhone:    body.PayerPhone,
-				Description:   plan.Name + " plan (" + cycle + ")",
-			})
-			if err != nil || res.Status != "succeeded" {
-				fail(c, http.StatusPaymentRequired,
-					"Payment could not be completed. Please try again or contact "+salesContactEmail())
-				return
-			}
-			status = domain.SubActive
-		}
-	}
-	sub := domain.Subscription{
-		TenantID:     sc.ID,
-		PlanID:       plan.ID,
-		BillingCycle: cycle,
-		PeriodStart:  today(),
-		PeriodEnd:    addBillingPeriod(today(), cycle),
-		Status:       status,
-	}
-	if err := s.platform.SaveSubscription(sub); err != nil {
-		fail(c, http.StatusInternalServerError, "Could not save the plan change")
+	u := currentUser(c)
+	res, err := s.billing.StartCheckout(c.Request.Context(), billing.CheckoutRequest{
+		TenantID: sc.ID, UserID: u.ID, UserEmail: u.Email,
+		Kind: sc.EffectiveKind(), PlanID: plan.ID, BillingCycle: cycle,
+		BillableStudents: s.billableStudents(c),
+	})
+	if err != nil {
+		s.billingError(c, err)
 		return
 	}
 	s.audit(c, "subscription.self", sc.ID,
-		"Workspace owner chose plan "+plan.ID+" ("+cycle+", "+status+", "+itoa(amount)+" pesewas)", "")
-	sendJSON(c, s.billingPayload(c))
+		"Workspace owner chose plan "+plan.ID+" ("+cycle+", reference "+res.Reference+")", "")
+	if res.Activated {
+		sendJSON(c, s.billingPayload(c))
+		return
+	}
+	sendCreated(c, res)
 }
 
 func salesContactEmail() string { return "sales@solvanta.app" }

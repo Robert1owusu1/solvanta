@@ -108,7 +108,7 @@ func TestTeamSeatsCountTheOwner(t *testing.T) {
 			`"limits":{"max_teachers":2}}`, super)
 	do(r, "POST", "/api/subscriptions",
 		`{"tenantId":"`+reg.SchoolID+`","planId":"plan-twoseats","status":"active"}`, super)
-	if rec := do(r, "PUT", "/api/platform/billing", `{"billingMode":"live","graceDays":7}`, super); rec.Code != http.StatusOK {
+	if rec := do(r, "PUT", "/api/platform/billing", `{"billingMode":"live","enforcementEnabled":true,"graceDays":7}`, super); rec.Code != http.StatusOK {
 		t.Fatalf("go live: %d %s", rec.Code, rec.Body.String())
 	}
 
