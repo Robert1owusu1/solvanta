@@ -88,6 +88,27 @@ class AssessmentRepository {
     return null;
   }
 
+  /// Downloads the blank question-import template as CSV bytes.
+  Future<Uint8List> downloadQuestionTemplate() async {
+    return ApiClient().getBytes('/api/assessments/template/questions');
+  }
+
+  /// Uploads a question paper (image/PDF) for OCR. Returns the candidate
+  /// questions extracted from the file, ready for the teacher to review and
+  /// confirm before saving to the assessment.
+  Future<Map<String, dynamic>> uploadQuestions({
+    required String assessmentId,
+    required Uint8List bytes,
+    required String contentType,
+  }) async {
+    final res = await ApiClient().postRaw(
+      '/api/assessments/$assessmentId/questions/upload',
+      bytes,
+      contentType,
+    );
+    return res as Map<String, dynamic>;
+  }
+
   Future<void> saveAssessment(Assessment a) async {
     final all = await _store.loadAssessments();
     final list = <Assessment>[];

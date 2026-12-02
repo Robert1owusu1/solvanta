@@ -1144,6 +1144,13 @@ func (s *Server) Router() *gin.Engine {
 		// Marking schemes for this assessment
 		assessments.POST("/:id/marking-scheme", requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher), s.createMarkingScheme)
 		assessments.GET("/:id/marking-scheme", s.listMarkingSchemesForAssessment)
+		// Download the blank question-import template (CSV).
+		assessments.GET("/template/questions", s.downloadQuestionTemplate)
+		// Upload a question paper (image/PDF): OCR extracts candidate questions
+		// for the teacher to review and confirm.
+		assessments.POST("/:id/questions/upload",
+			requireRole(domain.RoleSuperAdmin, domain.RoleSchoolAdmin, domain.RoleHeadteacher, domain.RoleTeacher),
+			s.uploadQuestions)
 	}
 
 	// Marking schemes for assignments (separate from assessment ones)

@@ -1,16 +1,20 @@
 package httpapi
 
 import (
+	"io"
 	"math"
+	"mime"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"solvanta/backend/internal/domain"
 	"solvanta/backend/internal/marking"
+	"solvanta/backend/internal/ocr"
 )
 
 var validAssessmentTypes = map[string]bool{
@@ -550,6 +554,150 @@ func (s *Server) assessmentResults(c *gin.Context) {
 		"graded":       graded,
 		"totalMarks":   total,
 	})
+}
+
+// questionTemplateCsv returns a blank question-import template: one header row
+// plus one example row showing every column a teacher may fill in. Columns are
+// the Question fields, so a teacher can fill the template in Excel/Sheets and
+// upload it back (or type it straight into the question editor).
+func questionTemplateCsv() string {
+	const cols = "id,type,subjectId,classId,topic,difficulty,cognitiveLevel,marks,stem,options,correctAnswer,explanation,markingScheme"
+	const example = "Q-1,mcq,MATH,JHS1A,Algebra,2,application,4,What is 2+2?,\"3;4;5;6\",\"4\",Basic arithmetic,Arithmetic basics"
+	return "SOLVANTA — Question Import Template\n" +
+		"Fill one row per question. The id column is optional: leave it blank and the server mints one.\n" +
+		"type: mcq | true_false | short_answer | essay | structured\n" +
+		"options: semicolon-separated choices (mcq only). Leave blank for other types.\n" +
+		cols + "\n" + example + "\n"
+}
+
+// downloadQuestionTemplate returns the blank question-import template as CSV.
+// GET /api/assessments/template/questions
+func (s *Server) downloadQuestionTemplate(c *gin.Context) {
+	body := questionTemplateCsv()
+	c.Header("Content-Type", "text/csv; charset=utf-8")
+	c.Header("Content-Disposition", `attachment; filename="question-template.csv"`)
+	c.String(http.StatusOK, body)
+}
+
+// uploadQuestions reads an uploaded question paper (PDF or image), runs OCR,
+// and returns the extracted text split into candidate questions. The teacher
+// reviews and confirms them before they are saved to the assessment.
+// POST /api/assessments/:id/questions/upload
+// Body: the raw file bytes. Content-Type must be image/jpeg, image/png,
+// image/webp or application/pdf.
+func (s *Server) uploadQuestions(c *gin.Context) {
+	a, ok := s.db(c).AssessmentByID(c.Param("id"))
+	if !ok {
+		fail(c, http.StatusNotFound, "Assessment not found")
+		return
+	}
+	u := currentUser(c)
+	if !s.teacherCoversClass(c, u, a.ClassID) {
+		fail(c, http.StatusForbidden, "You may only add questions to your own class assessments")
+		return
+	}
+	// school leaders/teachers only
+	if u.Role != domain.RoleSuperAdmin && u.Role != domain.RoleSchoolAdmin &&
+		u.Role != domain.RoleHeadteacher && u.Role != domain.RoleTeacher {
+		fail(c, http.StatusForbidden, "Only teachers and school staff may upload questions")
+		return
+	}
+
+	ct := c.GetHeader("Content-Type")
+	if ct == "" {
+		fail(c, http.StatusBadRequest, "Set Content-Type to image/jpeg, image/png, image/webp or application/pdf")
+		return
+	}
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "Invalid Content-Type: " + err.Error())
+		return
+	}
+	isImage := mediaType == "image/jpeg" || mediaType == "image/png" ||
+		mediaType == "image/webp"
+	isPDF := mediaType == "application/pdf"
+	if !isImage && !isPDF {
+		fail(c, http.StatusBadRequest,
+			"Unsupported Content-Type "+ct+". Use image/jpeg, image/png, image/webp or application/pdf.")
+		return
+	}
+
+	data, err := io.ReadAll(c.Request.Body)
+	if err != nil || len(data) == 0 {
+		fail(c, http.StatusBadRequest, "No file bytes in the request body")
+		return
+	}
+	if len(data) > 20<<20 {
+		fail(c, http.StatusBadRequest, "File is too large (max 20 MB)")
+		return
+	}
+
+	// Stash the file so OCR can read it back (the OCR providers take raw bytes).
+	key := "q-upload-" + a.ID + "-" + strconv.FormatInt(nowUnix(), 10)
+	if writeFailed(c, s.objects.Put(c.Request.Context(), s.db(c).School().ID, key, mediaType, data)) {
+		return
+	}
+
+	provider := s.ocrs.Provider(a.SubjectID, "")
+	if provider.Kind() == ocr.KindMock {
+		// No real OCR key: tell the teacher what to configure rather than
+		// fabricating questions from nothing.
+		fail(c, http.StatusServiceUnavailable,
+			"OCR is not configured on this server. Set MATHPIX_APP_ID/MATHPIX_APP_KEY or GOOGLE_VISION_API_KEY to extract questions from uploads.")
+		return
+	}
+
+	res, err := provider.Recognize(c.Request.Context(), ocr.Input{
+		PageID:       key,
+		Image:        data,
+		ContentType:  mediaType,
+		SubjectID:    a.SubjectID,
+	})
+	if err != nil {
+		fail(c, http.StatusBadGateway, "OCR could not read the uploaded file: "+err.Error())
+		return
+	}
+	text := strings.TrimSpace(res.Text)
+	if text == "" {
+		fail(c, http.StatusUnprocessableEntity, "No readable text was found on the uploaded pages")
+		return
+	}
+
+	// Split into candidate questions. Each non-blank line becomes one candidate
+	// question stem; the teacher edits and confirms before saving.
+	var candidates []domain.Question
+	n := 0
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		n++
+		candidates = append(candidates, domain.Question{
+			ID:            "",
+			Type:          domain.QTypeShortAnswer,
+			SubjectID:     a.SubjectID,
+			ClassID:       a.ClassID,
+			Topic:         "",
+			Difficulty:    0,
+			Marks:         1,
+			Stem:          line,
+		})
+	}
+
+	c.Header("Content-Type", "application/json")
+	c.JSON(http.StatusOK, gin.H{
+		"assessmentId": a.ID,
+		"provider":     string(provider.Kind()),
+		"questions":    candidates,
+		"unassigned":   []string{},
+		"warnings":     res.Warnings,
+	})
+}
+
+// nowUnix returns the current time as a Unix second integer, for unique upload keys.
+func nowUnix() int64 {
+	return time.Now().Unix()
 }
 
 // --- helpers ---

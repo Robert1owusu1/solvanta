@@ -401,6 +401,32 @@ class ApiClient {
     }
   }
 
+  /// Posts raw bytes with a custom [contentType] and decodes the JSON
+  /// response. Used for question-paper uploads: the server OCRs the file and
+  /// returns candidate questions. Never queued.
+  Future<dynamic> postRaw(
+    String path,
+    Uint8List bytes,
+    String contentType,
+  ) async {
+    try {
+      final res = await _client.post(
+        Uri.parse('$baseUrl$path'),
+        headers: {
+          'Content-Type': contentType,
+          if (token != null && token!.isNotEmpty)
+            'Authorization': 'Bearer $token',
+        },
+        body: bytes,
+      );
+      return _decode(res);
+    } on SocketException {
+      throw ApiException(0, 'Cannot reach $baseUrl');
+    } on http.ClientException catch (e) {
+      throw ApiException(0, e.message);
+    }
+  }
+
   /// Downloads raw bytes with a JSON body (a generated report PDF or ZIP).
   ///
   /// Like [getBytes] this is never queued: the document is produced from
