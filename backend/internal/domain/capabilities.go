@@ -39,6 +39,11 @@ const (
 	// workspace has no parent accounts, so it cannot use them.
 	FeatEvents = "events"
 
+	// Attendance rolls need a physical site, a class register and a teacher
+	// allocated to classes — an independent teacher's workspace has none of
+	// these, so roll-taking stays a school-only module.
+	FeatAttendance = "attendance"
+
 	// Features an independent workspace does NOT get.
 	FeatFees            = "fees"
 	FeatGate            = "gate"
@@ -58,6 +63,7 @@ var AllFeatures = []string{
 	FeatScoreSheet, FeatExportXlsx, FeatExportPdf, FeatQuestionBank,
 	FeatAIQuestionGen, FeatAnalyticsClass, FeatTransferToSchool,
 	FeatTeamManage, FeatStructureManage, FeatRooms, FeatEvents, FeatExpertReview,
+	FeatAttendance,
 	FeatFees, FeatGate, FeatSMS, FeatStaffManage, FeatAnnouncements,
 	FeatReportApproval, FeatAnalyticsSchool, FeatAudit, FeatParentStudent,
 }
@@ -78,6 +84,7 @@ var independentDenied = map[string]bool{
 	FeatParentStudent:   true,
 	FeatRooms:           true,
 	FeatEvents:          true,
+	FeatAttendance:      true,
 }
 
 // SchoolAllows reports whether a school of the given kind may use a feature.

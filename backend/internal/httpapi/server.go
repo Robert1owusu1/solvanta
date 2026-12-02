@@ -1064,7 +1064,7 @@ func (s *Server) Router() *gin.Engine {
 			func(c *gin.Context) { s.decideGuardianLinkRequest(c, false) })
 	}
 
-	attendance := api.Group("/attendance", s.schoolScope())
+	attendance := api.Group("/attendance", s.schoolScope(), s.requireFeature(domain.FeatAttendance))
 	{
 		attendance.GET("", s.listAttendance)
 		attendance.GET("/class/:classId/date/:date", s.attendanceForClassDate)
@@ -1228,8 +1228,8 @@ func (s *Server) Router() *gin.Engine {
 		classAnalysis.GET("/assessment-statistics", s.classAssessmentStatistics)
 		classAnalysis.GET("/subjects", s.classSubjectPerformance)
 		classAnalysis.GET("/assessment-types", s.classAssessmentTypes)
-		classAnalysis.GET("/attendance-breakdown", s.classAttendanceBreakdown)
-		classAnalysis.GET("/attendance-trends", s.classAttendanceTrends)
+		classAnalysis.GET("/attendance-breakdown", s.requireFeature(domain.FeatAttendance), s.classAttendanceBreakdown)
+		classAnalysis.GET("/attendance-trends", s.requireFeature(domain.FeatAttendance), s.classAttendanceTrends)
 		classAnalysis.GET("/performance-trends", s.classPerformanceTrends)
 		classAnalysis.GET("/student-rankings", s.classStudentRankings)
 	}

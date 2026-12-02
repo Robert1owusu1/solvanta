@@ -94,6 +94,12 @@ func TestIndependentWorkspaceCapabilityMatrix(t *testing.T) {
 		{"POST", "/api/announcements", `{"title":"t","body":"b","audience":"school"}`},
 		{"PUT", "/api/sms/settings", `{}`},
 		{"PUT", "/api/records/term_reports/TR-1", `{"id":"TR-1"}`},
+		// Attendance is a school-only module: roll-taking, the roll view and
+		// class attendance analysis are all refused in an independent workspace.
+		{"GET", "/api/attendance", ""},
+		{"PUT", "/api/attendance/class/JHS1A/date/2026-10-13", `[]`},
+		{"GET", "/api/class-analysis/attendance-breakdown?classId=JHS1A", ""},
+		{"GET", "/api/class-analysis/attendance-trends?classId=JHS1A", ""},
 	}
 	for _, d := range denied {
 		if rec := do(r, d.method, d.path, d.body, tok); rec.Code != http.StatusForbidden {

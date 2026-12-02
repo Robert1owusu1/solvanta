@@ -843,6 +843,7 @@ const _moduleFeature = <String, String>{
   'Assessment Reports': Feature.analyticsSchool,
   'Scoring Profiles': Feature.analyticsSchool,
   'Teacher Reports': Feature.analyticsSchool,
+  'Attendance': Feature.attendance,
   'Activity Feed': Feature.audit,
   'Compliance': Feature.analyticsSchool,
 };

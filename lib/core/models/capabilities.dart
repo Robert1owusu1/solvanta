@@ -33,6 +33,10 @@ abstract final class Feature {
   /// Events and RSVPs need parent accounts, which independent workspaces lack.
   static const events = 'events';
 
+  /// Roll-taking needs a physical site and a class register, so attendance
+  /// stays a school-only module for independent teachers.
+  static const attendance = 'attendance';
+
   // Features an independent workspace does NOT get.
   static const fees = 'fees';
   static const gate = 'gate';
@@ -59,6 +63,7 @@ const _independentDenied = {
   Feature.parentStudent,
   Feature.rooms,
   Feature.events,
+  Feature.attendance,
 };
 
 /// The single capability check the client goes through, instead of scattered

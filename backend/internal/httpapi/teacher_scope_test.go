@@ -66,15 +66,15 @@ func TestTeacherScopeMainClassPlusAllocations(t *testing.T) {
 		t.Fatalf("teacher scope after allocation = %v, want JHS1A+JHS2B", got)
 	}
 
-	// Attendance follows the same rule: both allocated classes, not the third.
-	for class, want := range map[string]int{
-		"JHS1A": http.StatusOK, "JHS2B": http.StatusOK, "JHS1C": http.StatusForbidden,
-	} {
+	// Attendance is school-only: an independent workspace is refused before
+	// class scope is even considered. The scoping itself is covered by the
+	// student lists above (main class + allocations, never the third).
+	for _, class := range []string{"JHS1A", "JHS2B", "JHS1C"} {
 		rec := do(r, "PUT", "/api/attendance/class/"+class+"/date/2026-11-10",
 			`{"records":[]}`, teacherTok)
-		if rec.Code != want {
-			t.Errorf("teacher attendance %s: got %d want %d (%s)",
-				class, rec.Code, want, rec.Body.String())
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("teacher attendance %s: got %d want 403 (%s)",
+				class, rec.Code, rec.Body.String())
 		}
 	}
 
@@ -82,9 +82,10 @@ func TestTeacherScopeMainClassPlusAllocations(t *testing.T) {
 	if got := classIDs(owner); !got["JHS1A"] || !got["JHS2B"] || !got["JHS1C"] {
 		t.Errorf("owner scope = %v, want every class", got)
 	}
+	// Attendance is refused for the owner too: it is a school module.
 	if rec := do(r, "PUT", "/api/attendance/class/JHS1C/date/2026-11-10",
-		`{"records":[]}`, owner); rec.Code != http.StatusOK {
-		t.Errorf("owner attendance JHS1C: %d %s", rec.Code, rec.Body.String())
+		`{"records":[]}`, owner); rec.Code != http.StatusForbidden {
+		t.Errorf("owner attendance JHS1C: got %d want 403 (%s)", rec.Code, rec.Body.String())
 	}
 
 	// The structure gate is a separate feature an independent workspace may
