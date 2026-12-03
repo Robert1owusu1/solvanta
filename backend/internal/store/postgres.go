@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -82,9 +83,15 @@ func NewPostgres(dsn string, seed bool) (*Postgres, error) {
 	return p, nil
 }
 
-// applyMigrations runs each migration file not yet recorded in this schema's
-// schema_migrations, each in its own transaction with its record, so a failed
-// file leaves nothing half-applied and is retried on the next boot.
+// applyMigrations runs every migration file not yet recorded in this schema's
+// schema_migrations, together with their records, in one transaction: a
+// failure leaves nothing half-applied and everything is retried next boot.
+//
+// It is written for round trips, not just correctness. Registering a teacher
+// creates a fresh schema and runs every file against it inside the request;
+// against a remote database (Render, Supabase) ~200 round trips of
+// per-file SELECT/BEGIN/EXEC/INSERT/COMMIT took ~30s and outlasted the app's
+// request timeout. This is a constant handful whatever the number of files.
 func applyMigrations(db *sql.DB) error {
 	ctx := contextTODO()
 	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -93,31 +100,55 @@ func applyMigrations(db *sql.DB) error {
 	)`); err != nil {
 		return fmt.Errorf("migrations table: %w", err)
 	}
-	for _, f := range migrations.Files() {
-		var done bool
-		if err := db.QueryRowContext(ctx,
-			`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)`, f.Name).Scan(&done); err != nil {
-			return fmt.Errorf("migration %s: %w", f.Name, err)
+	applied := map[string]bool{}
+	rows, err := db.QueryContext(ctx, `SELECT version FROM schema_migrations`)
+	if err != nil {
+		return fmt.Errorf("migrations applied: %w", err)
+	}
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			rows.Close()
+			return fmt.Errorf("migrations applied: %w", err)
 		}
-		if done {
+		applied[v] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("migrations applied: %w", err)
+	}
+
+	var pending []string
+	var script strings.Builder
+	for _, f := range migrations.Files() {
+		if applied[f.Name] {
 			continue
 		}
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("migration %s: %w", f.Name, err)
-		}
-		if _, err := tx.ExecContext(ctx, f.SQL); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("migration %s: %w", f.Name, err)
-		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO schema_migrations (version) VALUES ($1)`, f.Name); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("migration %s: %w", f.Name, err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("migration %s: %w", f.Name, err)
-		}
+		pending = append(pending, f.Name)
+		// The newline-semicolon ends a file whose last line is a comment or
+		// lacks its own semicolon, so it cannot swallow the next file.
+		script.WriteString(f.SQL)
+		script.WriteString("\n;\n")
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("migrations: %w", err)
+	}
+	// No arguments: the driver sends it as one simple-protocol batch.
+	if _, err := tx.ExecContext(ctx, script.String()); err != nil {
+		tx.Rollback()
+		return fmt.Errorf("migrations %s..%s: %w", pending[0], pending[len(pending)-1], err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO schema_migrations (version) SELECT unnest($1::text[])`, pending); err != nil {
+		tx.Rollback()
+		return fmt.Errorf("migrations record: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("migrations: %w", err)
 	}
 	return nil
 }
